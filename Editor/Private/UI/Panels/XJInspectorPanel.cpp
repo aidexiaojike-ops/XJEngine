@@ -307,6 +307,12 @@ namespace XJ
         if (details.Script.Valid)
             DrawScriptComponent(details);
 
+        if (details.RigidBody.Valid)
+            DrawRigidBodyComponent(details);
+        
+        if (details.Collider.Valid)
+            DrawColliderComponent(details);
+        
         DrawAddComponentButton(details);
     }
     void XJInspectorPanel::DrawTransformComponent(const XJEditorEntityDetailsView& details)
@@ -581,6 +587,20 @@ namespace XJ
                 hasAnyAvailable = true;
                 if (ImGui::MenuItem("Script"))
                     RequestAddComponent(details, XJEditorComponentType::Script);
+            }
+
+            if (!details.RigidBody.Valid)
+            {
+                hasAnyAvailable = true;
+                if (ImGui::MenuItem("Rigid Body"))
+                    RequestAddComponent(details, XJEditorComponentType::RigidBody);
+            }
+
+            if (!details.Collider.Valid)
+            {
+                hasAnyAvailable = true;
+                if (ImGui::MenuItem("Collider"))
+                    RequestAddComponent(details, XJEditorComponentType::Collider);
             }
 
             if (!hasAnyAvailable)
@@ -1628,6 +1648,157 @@ namespace XJ
                 }
             }
             ImGui::EndDragDropTarget();
+        }
+
+        ImGui::TreePop();
+    }
+
+    void XJInspectorPanel::DrawRigidBodyComponent(const XJEditorEntityDetailsView& details)
+    {
+        if (!DrawComponentFrame("Rigid Body", XJEditorComponentType::RigidBody, details))
+            return;
+
+        int motionType = details.RigidBody.MotionType;
+        float mass = details.RigidBody.Mass;
+        float linearDamping = details.RigidBody.LinearDamping;
+        float angularDamping = details.RigidBody.AngularDamping;
+        float gravityFactor = details.RigidBody.GravityFactor;
+        bool allowSleep = details.RigidBody.AllowSleep;
+        bool continuous = details.RigidBody.ContinuousCollision;
+        float friction = details.RigidBody.Friction;
+        float restitution = details.RigidBody.Restitution;
+        bool lockLX = details.RigidBody.LockLinearX;
+        bool lockLY = details.RigidBody.LockLinearY;
+        bool lockLZ = details.RigidBody.LockLinearZ;
+        bool lockAX = details.RigidBody.LockAngularX;
+        bool lockAY = details.RigidBody.LockAngularY;
+        bool lockAZ = details.RigidBody.LockAngularZ;
+        bool enabled = details.RigidBody.Enabled;
+
+        bool changed = false;
+
+        const char* motionTypeNames[] = { "Static", "Kinematic", "Dynamic" };
+        if (ImGui::Combo("Motion Type", &motionType, motionTypeNames, 3))
+            changed = true;
+
+        changed |= ImGui::Checkbox("Enabled", &enabled);
+
+        // 只有 Dynamic 才需要质量；Static/Kinematic 下质量无意义。
+        ImGui::BeginDisabled(motionType != 2);
+        changed |= ImGui::DragFloat("Mass (kg)", &mass, 0.01f, 0.001f, 10000.0f, "%.3f");
+        ImGui::EndDisabled();
+
+        changed |= ImGui::DragFloat("Linear Damping", &linearDamping, 0.001f, 0.0f, 10.0f, "%.3f");
+        changed |= ImGui::DragFloat("Angular Damping", &angularDamping, 0.001f, 0.0f, 10.0f, "%.3f");
+        changed |= ImGui::DragFloat("Gravity Factor", &gravityFactor, 0.01f, -10.0f, 10.0f, "%.3f");
+
+        changed |= ImGui::Checkbox("Allow Sleep", &allowSleep);
+        changed |= ImGui::Checkbox("Continuous Collision", &continuous);
+
+        changed |= ImGui::DragFloat("Friction", &friction, 0.01f, 0.0f, 2.0f, "%.3f");
+        changed |= ImGui::DragFloat("Restitution", &restitution, 0.01f, 0.0f, 1.0f, "%.3f");
+
+        if (ImGui::TreeNode("Axis Locks"))
+        {
+            changed |= ImGui::Checkbox("Lock Linear X", &lockLX);
+            changed |= ImGui::Checkbox("Lock Linear Y", &lockLY);
+            changed |= ImGui::Checkbox("Lock Linear Z", &lockLZ);
+            changed |= ImGui::Checkbox("Lock Angular X", &lockAX);
+            changed |= ImGui::Checkbox("Lock Angular Y", &lockAY);
+            changed |= ImGui::Checkbox("Lock Angular Z", &lockAZ);
+
+            // 六轴全锁会让 Jolt 崩溃（EAllowedDOFs::None 是非法值），
+            // 这里提前警告，Play 时物理系统会拒绝创建。
+            if (lockLX && lockLY && lockLZ && lockAX && lockAY && lockAZ &&
+                motionType != 0)
+            {
+                ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.2f, 1.0f),
+                    "All six axes locked: physics will reject this body. "
+                    "Use Static motion type instead.");
+            }
+
+            ImGui::TreePop();
+        }
+
+        if (changed)
+        {
+            mState.SceneRequests.RequestUpdateRigidBody = true;
+            mState.SceneRequests.UpdateRigidBody.EntityId = details.Id;
+            mState.SceneRequests.UpdateRigidBody.MotionType = motionType;
+            mState.SceneRequests.UpdateRigidBody.Mass = mass;
+            mState.SceneRequests.UpdateRigidBody.LinearDamping = linearDamping;
+            mState.SceneRequests.UpdateRigidBody.AngularDamping = angularDamping;
+            mState.SceneRequests.UpdateRigidBody.GravityFactor = gravityFactor;
+            mState.SceneRequests.UpdateRigidBody.AllowSleep = allowSleep;
+            mState.SceneRequests.UpdateRigidBody.ContinuousCollision = continuous;
+            mState.SceneRequests.UpdateRigidBody.Friction = friction;
+            mState.SceneRequests.UpdateRigidBody.Restitution = restitution;
+            mState.SceneRequests.UpdateRigidBody.LockLinearX = lockLX;
+            mState.SceneRequests.UpdateRigidBody.LockLinearY = lockLY;
+            mState.SceneRequests.UpdateRigidBody.LockLinearZ = lockLZ;
+            mState.SceneRequests.UpdateRigidBody.LockAngularX = lockAX;
+            mState.SceneRequests.UpdateRigidBody.LockAngularY = lockAY;
+            mState.SceneRequests.UpdateRigidBody.LockAngularZ = lockAZ;
+            mState.SceneRequests.UpdateRigidBody.Enabled = enabled;
+        }
+
+        ImGui::TreePop();
+    }
+
+    void XJInspectorPanel::DrawColliderComponent(const XJEditorEntityDetailsView& details)
+    {
+        if (!DrawComponentFrame("Collider", XJEditorComponentType::Collider, details))
+            return;
+
+        // 阶段 3 只读显示。形状增删/逐项编辑属于阶段 6 的编辑器工作，
+        // 届时通过 XJEditorUpdateColliderRequest 整表提交。
+        if (details.Collider.Shapes.empty())
+        {
+            ImGui::TextDisabled("No shapes (physics will skip this collider)");
+        }
+        else
+        {
+            static const char* kShapeTypeNames[] = { "Box", "Sphere", "Capsule" };
+
+            for (size_t index = 0; index < details.Collider.Shapes.size(); ++index)
+            {
+                const auto& shape = details.Collider.Shapes[index];
+                ImGui::PushID(static_cast<int>(index));
+
+                const std::string label = "Shape " + std::to_string(index);
+                ImGui::SeparatorText(label.c_str());
+
+                const int typeIndex =
+                    (shape.Type >= 0 && shape.Type <= 2) ? shape.Type : 0;
+                ImGui::LabelText("Type", "%s", kShapeTypeNames[typeIndex]);
+                ImGui::LabelText("Shape Id", "%u", shape.ShapeId);
+                ImGui::LabelText("Local Pos", "%.3f, %.3f, %.3f",
+                    shape.LocalPosition.x, shape.LocalPosition.y, shape.LocalPosition.z);
+                ImGui::LabelText("Local Euler", "%.1f, %.1f, %.1f",
+                    shape.LocalEuler.x, shape.LocalEuler.y, shape.LocalEuler.z);
+
+                if (typeIndex == 0)
+                {
+                    ImGui::LabelText("Half Extent", "%.3f, %.3f, %.3f",
+                        shape.Size.x, shape.Size.y, shape.Size.z);
+                }
+                else
+                {
+                    ImGui::LabelText("Radius", "%.3f", shape.Radius);
+                    if (typeIndex == 2)
+                        ImGui::LabelText("Half Height", "%.3f", shape.HalfHeight);
+                }
+
+                ImGui::LabelText("Sensor", "%s", shape.IsSensor ? "Yes" : "No");
+
+                ImGui::PopID();
+            }
+        }
+
+        if (details.Collider.MixedSensorFlags)
+        {
+            ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f),
+                "Mixed IsSensor flags: physics will reject this collider.");
         }
 
         ImGui::TreePop();

@@ -3,12 +3,15 @@
 
 #include "ECS/XJSystem.h"
 #include "Physics/XJPhysicsTypes.h"
+#include "Physics/XJPhysicsEntityTypes.h"
 
 #include <glm/gtc/quaternion.hpp>
 #include <glm/vec3.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <vector>
 
 namespace XJ
 {
@@ -46,6 +49,21 @@ namespace XJ
             // 不能在脚本执行中直接改正在模拟的物理世界。
             bool RequestTeleport(XJEntity& entity,
                 const glm::dvec3& position, const glm::dquat& rotation);
+
+            // 提交命令（力/冲量/速度/传送），下一次 FixedUpdate 执行。
+            // 返回 false 表示目标或参数非法。
+            bool EnqueueCommand(const XJPhysicsCommand& command);
+
+            // 脚本门面用的查询入口。未初始化时返回 nullptr。
+            class XJPhysicsQueryService* GetQueryService() const;
+
+            // 本固定步产生的接触事件。下一次 OnFixedUpdate 前有效。
+            // 返回引用避免每帧拷贝；调用方只读。
+            const std::vector<XJPhysicsContactEvent>& GetContactEvents() const;
+
+            // 接触事件出口。每次 FixedUpdate 结束后回调一次（可能为空列表）。
+            void SetContactEventSink(
+                std::function<void(const std::vector<XJPhysicsContactEvent>&)> sink);
 
             struct Statistics
             {

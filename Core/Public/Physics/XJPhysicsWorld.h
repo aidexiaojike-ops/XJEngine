@@ -3,6 +3,7 @@
 
 #include "Physics/XJPhysicsTypes.h"
 
+
 #include <glm/vec3.hpp>
 #include <glm/gtc/quaternion.hpp>
 
@@ -61,6 +62,20 @@ namespace XJ
 
             bool SetLinearVelocity(XJPhysicsBodyId bodyId, const glm::dvec3& velocity);
 
+            // ---- 底层查询（返回原始 BodyID，由 XJPhysicsQueryService 二次处理）----
+            // 返回 false 表示"未命中"；参数非法由上层拦截，不在这里报错。
+            bool CastRayRaw(const glm::dvec3& origin, const glm::dvec3& direction,
+                double maxDistance, uint32_t layerMask, XJPhysicsRawHit& outHit) const;
+
+            // 球形扫掠（不是任意凸体扫掠）。
+            bool CastSphereRaw(const glm::dvec3& center, double radius,
+                const glm::dvec3& direction, double maxDistance,
+                uint32_t layerMask, XJPhysicsRawHit& outHit) const;
+
+            // 球形重叠，返回所有命中的原始 BodyID（可能有重复，去重交给上层）。
+            void OverlapSphereRaw(const glm::dvec3& center, double radius,
+                uint32_t layerMask, std::vector<uint32_t>& outBodyIds) const;
+
 
             // ---- 步进 ----
             XJPhysicsResult Step(double deltaTime);
@@ -74,6 +89,13 @@ namespace XJ
 
             // 当前存活刚体数量，供测试与统计使用。
             uint32_t GetBodyCount() const;
+
+            // 取出上一步收集的原始接触（主线程调用）。
+            void TakeRawContacts(std::vector<XJPhysicsRawContact>& outContacts);
+
+              
+            bool AddForce(XJPhysicsBodyId bodyId, const glm::dvec3& force);
+            bool AddImpulse(XJPhysicsBodyId bodyId, const glm::dvec3& impulse);
 
         private:
             class Impl;

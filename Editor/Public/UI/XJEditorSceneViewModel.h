@@ -83,6 +83,53 @@ namespace XJ
         float OuterAngleDegrees = 30.0f;
     };
 
+    // Inspector 用的刚体只读视图。
+    // Editor 只读 ViewModel、提交请求，不直接改 ECS（AGENTS.md 约束）。
+    struct XJEditorRigidBodyView//刚体窗口
+    {
+        bool Valid = false;
+
+        int MotionType = 2;    // 0 Static, 1 Kinematic, 2 Dynamic
+        float Mass = 1.0f;
+        float LinearDamping = 0.05f;
+        float AngularDamping = 0.05f;
+        float GravityFactor = 1.0f;
+        bool AllowSleep = true;
+        bool ContinuousCollision = false;
+        float Friction = 0.2f;
+        float Restitution = 0.0f;
+        bool LockLinearX = false;
+        bool LockLinearY = false;
+        bool LockLinearZ = false;
+        bool LockAngularX = false;
+        bool LockAngularY = false;
+        bool LockAngularZ = false;
+        bool Enabled = true;
+    };
+
+    struct XJEditorColliderShapeView//碰撞模型
+    {
+        uint32_t ShapeId = 0;
+        int Type = 0;
+        glm::vec3 LocalPosition{ 0.0f };
+        glm::vec3 LocalEuler{ 0.0f };
+        glm::vec3 Size{ 0.5f };
+        float Radius = 0.5f;
+        float HalfHeight = 0.5f;
+        bool IsSensor = false;
+    };
+
+    struct XJEditorColliderView
+    {
+        bool Valid = false;
+        std::vector<XJEditorColliderShapeView> Shapes;
+
+        // 混合 sensor 标志时物理系统会拒绝创建 Body。
+        // Inspector 用这个字段提前给出提示，而不是等 Play 时才报错。
+        bool MixedSensorFlags = false;
+    };
+
+
 
     struct XJEditorMaterialParameterView//材质参数窗口
     {
@@ -158,6 +205,8 @@ namespace XJ
         XJEditorSceneAssetRefView SceneRef;
         XJEditorLightView Light;   
         XJEditorScriptView Script;
+        XJEditorRigidBodyView RigidBody;   
+        XJEditorColliderView Collider;     
     };
 
 }

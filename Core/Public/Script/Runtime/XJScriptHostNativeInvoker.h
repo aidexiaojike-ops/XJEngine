@@ -27,7 +27,15 @@ namespace XJ
                 bool explicitEntity,
                 std::span<const XJScriptValue> arguments,
                 XJScriptNativeContext& context);
-            
+
+            // EntityRef -> XJUUID。失败返回 false。
+            // 走实体服务做 scope/generation 校验，绝不把句柄位模式当 UUID。
+            bool ResolveEntityArgument(const XJScriptValue& value,
+                XJUUID& outEntity) const;
+
+            // XJUUID -> EntityRef。UUID 为 0 时返回空引用。
+            XJScriptNativeInvokeResult MakeEntityRefResult(XJUUID entity) const;
+
             XJScriptHostServices mServices;
     };
 }

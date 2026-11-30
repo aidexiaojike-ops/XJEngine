@@ -7,6 +7,7 @@
 #include "UI/XJEditorSelection.h"
 #include "UI/XJEditorComponentTypes.h"
 #include "UI/XJEditorTransformGizmoViewModel.h"
+#include "UI/XJEditorSelection.h"
 
 #include "Tools/XJEditorTransformEditTypes.h"
 #include "Tools/XJTransformGizmoInteractionTypes.h"
@@ -67,6 +68,8 @@ namespace XJ
             static XJEditorTransformEditResult UpdateTransform(XJScene& scene, const XJEditorUpdateTransformRequest& request);//更改位置
             static void UpdateCamera(XJScene& scene, const XJEditorUpdateCameraRequest& request);//更新摄像机
             static void UpdateLight(XJScene& scene, const XJEditorUpdateLightRequest& request);//更新灯光
+            static void UpdateRigidBody(XJScene& scene, const XJEditorUpdateRigidBodyRequest& request);//更新刚体
+            static void UpdateCollider(XJScene& scene, const XJEditorUpdateColliderRequest& request);//更新碰撞
 
             static XJEditorEntityId CreateEmptyEntity(XJScene& scene, const std::string& name, XJEditorEntityId parentId);//创建一个空的实体
             static bool AddComponent(XJScene& scene, XJEditorEntityId entityId, XJEditorComponentType componentType, const XJAssetRef& sourceScene);//添加组件

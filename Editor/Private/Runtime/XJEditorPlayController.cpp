@@ -11,6 +11,7 @@
 #include "ECS/XJEntity.h"
 #include "ECS/XJScene.h"
 #include "Physics/XJPhysicsSystem.h"
+#include "Script/Host/XJEcsScriptPhysicsService.h"
 
 #include <spdlog/spdlog.h>
 
@@ -40,6 +41,8 @@ namespace XJ
             XJUUID RuntimeCameraId{0};
             XJEditorPlayState State = XJEditorPlayState::Edit;
             std::shared_ptr<XJScriptSystem> Scripts;
+            std::shared_ptr<XJPhysicsSystem> Physics;
+            std::shared_ptr<XJEcsScriptPhysicsService> PhysicsService;
     };
 
     XJEditorPlayController::XJEditorPlayController()
@@ -99,22 +102,44 @@ namespace XJ
             camera.XJSetFar(100.0f);
         }
 
+        // 创建顺序：物理 -> 脚本 -> 工厂系统。
+        // 销毁顺序是逆序，所以脚本 OnDestroy 时物理世界仍然有效。
+        auto physicsSystem = std::make_shared<XJPhysicsSystem>(*candidateScene);
+        auto physicsService =
+            std::make_shared<XJEcsScriptPhysicsService>(*candidateScene, physicsSystem.get());
+
+        // 接触事件 -> 脚本收件箱。放在物理系统这一侧，避免脚本系统知道接触细节。
+        physicsSystem->SetContactEventSink(
+            [weak = std::weak_ptr<XJEcsScriptPhysicsService>(physicsService)](
+                const std::vector<XJPhysicsContactEvent>& events)
+            {
+                auto service = weak.lock();
+                if (!service)
+                    return;
+
+                service->ClearContactEvents();
+                for (const auto& event : events)
+                    service->PushContactEvent(event);
+            });
+
         auto scriptSystem = std::make_shared<XJScriptSystem>(
             *candidateScene,
             registry,
-            std::move(context.ScriptCache));
+            std::move(context.ScriptCache),
+            XJScriptExecutionLimits{},
+            nullptr,
+            physicsService);
         scriptSystem->BeginStatisticsFrame(mImpl->StatisticsFrameId);
 
-        // 物理系统必须在脚本之后注册：
-        // 同一个 fixed step 里，脚本先提交力/传送命令，物理再处理并步进。
-        // 销毁时调度器逆序执行 OnDestroy，因此物理会先于脚本销毁，
-        // 保证脚本的销毁回调不会碰到已经释放的物理世界。
-        auto physicsSystem = std::make_shared<XJPhysicsSystem>(*candidateScene);
-
-        std::vector<std::shared_ptr<XJSystem>> systems;
+        // 更新顺序由 phase 决定，与创建/注册顺序无关：
+        //   PrePhysics  脚本提交命令
+        //   Physics     物理 Step + 写回 + 收集接触
+        //   Default     相机/渲染等其他系统
+        std::vector<std::pair<std::shared_ptr<XJSystem>, XJSystemPhase>> systems;
         systems.reserve(mImpl->SystemFactories.size() + 2);
-        systems.push_back(scriptSystem);
-        systems.push_back(physicsSystem);
+        systems.emplace_back(physicsSystem, XJSystemPhase::Physics);
+        systems.emplace_back(scriptSystem, XJSystemPhase::PrePhysics);
+
         for (const SystemFactory& factory : mImpl->SystemFactories)
         {
             if (!factory)
@@ -126,16 +151,16 @@ namespace XJ
                 spdlog::error("Play failed: a runtime system factory returned null.");
                 return false;
             }
-            systems.push_back(std::move(system));
+            systems.emplace_back(std::move(system), XJSystemPhase::Default);
         }
 
         // 到这里所有可失败准备都已成功，再提交 RuntimeScene 和 Scheduler。
         mImpl->RuntimeCameraId = runtimeCamera->XJGetUUID();
         mImpl->RuntimeScene = std::move(candidateScene);
         mImpl->Scheduler.Clear();
-        for (auto& system : systems)
+        for (auto& entry : systems)
         {
-            if (!mImpl->Scheduler.AddSystem(std::move(system)))
+            if (!mImpl->Scheduler.AddSystem(std::move(entry.first), entry.second))
             {
                 spdlog::error(
                     "Play failed: runtime system "
@@ -177,6 +202,8 @@ namespace XJ
             return false;
         }
         mImpl->Scripts = std::move(scriptSystem);
+        mImpl->Physics = physicsSystem;
+        mImpl->PhysicsService = physicsService;
         mImpl->State = XJEditorPlayState::Playing;
         return true;
     }
@@ -226,6 +253,10 @@ namespace XJ
             mImpl->CachedScriptStatistics = mImpl->Scripts->GetStatistics();
 
         mImpl->Scripts.reset();
+        // 先释放脚本门面，再释放物理系统，最后释放场景：
+        // PhysicsService 持有 XJPhysicsSystem* 裸指针。
+        mImpl->PhysicsService.reset();
+        mImpl->Physics.reset();
         mImpl->RuntimeScene.reset();
         mImpl->RuntimeCameraId = XJUUID{0};
         mImpl->State = XJEditorPlayState::Edit;

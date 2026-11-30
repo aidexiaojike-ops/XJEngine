@@ -1,5 +1,6 @@
 #include "Physics/XJPhysicsSystem.h"
 
+#include "Physics/XJPhysicsQueryService.h"
 #include "Physics/XJPhysicsWorld.h"
 #include "XJJoltConversions.h"
 
@@ -17,6 +18,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+#include <map>
 
 namespace XJ
 {
@@ -177,6 +179,225 @@ namespace XJ
                 const glm::dvec3& position, const glm::dquat& rotation);
             XJPhysicsSystem::Statistics BuildStatistics() const;
 
+            // 对外（XJPhysicsSystem 转发层）读取内部状态。
+            XJPhysicsQueryService* GetQuery() const { return Query.get(); }
+            const std::vector<XJPhysicsContactEvent>& GetContactEvents() const
+            {
+                return ContactEvents;
+            }
+            void SetContactSink(
+                std::function<void(const std::vector<XJPhysicsContactEvent>&)> sink)
+            {
+                ContactSink = std::move(sink);
+            }
+
+             // 子形状对 -> 当前活动接触。Key 用四元组打包。
+            struct SubShapePairKey
+            {
+                uint32_t BodyA = 0;
+                uint32_t BodyB = 0;
+                uint32_t SubA = 0;
+                uint32_t SubB = 0;
+
+                bool operator==(const SubShapePairKey& other) const
+                {
+                    return BodyA == other.BodyA && BodyB == other.BodyB &&
+                        SubA == other.SubA && SubB == other.SubB;
+                }
+            };
+
+            struct SubShapePairKeyHash
+            {
+                size_t operator()(const SubShapePairKey &key)const
+                {
+                    // 简单混合即可，key 规模很小（几十~几百）。
+                    size_t hash = key.BodyA;
+                    hash = hash * 31u ^ key.BodyB;
+                    hash = hash * 31u ^ key.SubA;
+                    hash = hash * 31u ^ key.SubB;
+                    return hash;
+                }
+            };
+
+            struct ActiveContact
+            {
+                XJUUID EntityA{ 0 };
+                XJUUID EntityB{ 0 };
+                glm::dvec3 Point{ 0.0 };
+                glm::dvec3 Normal{ 0.0 };
+                bool Sensor = false;
+            };
+
+            // 命令入队。真正的执行在 FixedUpdate 的开头。
+            bool QueueCommand(const XJPhysicsCommand& command)
+            {
+                if (command.Entity == XJUUID(0))
+                    return false;
+
+                if (command.Type != XJPhysicsCommandType::Teleport &&
+                    (!std::isfinite(command.Vector.x) ||
+                     !std::isfinite(command.Vector.y) ||
+                     !std::isfinite(command.Vector.z)))
+                {
+                    return false;
+                }
+
+                PendingCommands.push_back(command);
+                return true;
+            }
+
+            std::vector<XJPhysicsCommand> PendingCommands;
+
+            std::unordered_map<SubShapePairKey, ActiveContact, SubShapePairKeyHash>
+                ActiveContacts;
+
+                        // 原始 BodyID -> 实体 UUID。
+            // 同时过滤：不存在、已排队销毁、正在销毁。
+            bool ResolveBodyEntity(uint32_t bodyIdValue, XJUUID& outEntity) const
+            {
+                const JPH::BodyID joltId(bodyIdValue);
+                if (joltId.IsInvalid())
+                    return false;
+
+                const auto it = BodyToEntity.find(joltId);
+                if (it == BodyToEntity.end())
+                    return false;
+
+                const entt::entity ecsEntity = it->second;
+
+                // 待销毁实体不参与事件派发：
+                // 脚本可能在上一帧已经请求删除，但 registry 里还活着。
+                if (Scene.IsPendingDestroy(ecsEntity))
+                    return false;
+
+                XJEntity* entity = Scene.GetEntity(ecsEntity);
+                if (!entity || !entity->IsValid())
+                    return false;
+
+                outEntity = entity->XJGetUUID();
+                return outEntity != XJUUID(0);
+            }
+
+            // 处理上一步的原始接触，产出本步的 Enter/Stay/Exit 列表。
+            void ProcessContacts()
+            {
+                ContactEvents.clear();
+
+                if (!RawContacts.empty())
+                {
+                    for (const XJPhysicsRawContact& raw : RawContacts)
+                    {
+                        ProcessSingleContact(raw);
+                    }
+                    RawContacts.clear();
+                }
+
+                // 从活动集合重建"实体对 -> 接触数"，与上一步对比得出相位。
+                std::map<std::pair<uint64_t, uint64_t>, ActiveContact> representative;
+
+                for (const auto& pair : ActiveContacts)
+                {
+                    const ActiveContact& contact = pair.second;
+
+                    const uint64_t a = static_cast<uint64_t>(contact.EntityA);
+                    const uint64_t b = static_cast<uint64_t>(contact.EntityB);
+                    const std::pair<uint64_t, uint64_t> key{ std::min(a, b), std::max(a, b) };
+
+                    representative.emplace(key, contact);
+                }
+
+                const auto alive = [this](XJUUID id) {
+                    auto* entity = Scene.FindEntityByUUID(id);
+                    return entity && entity->IsValid() && !Scene.IsPendingDestroy(entity->GetEcsEntity());
+                };
+                for (const auto& pair : representative)
+                {
+                    if (!alive(pair.second.EntityA) || !alive(pair.second.EntityB))
+                        continue;
+
+                    XJPhysicsContactEvent event;
+                    event.EntityA = XJUUID(pair.first.first);
+                    event.EntityB = XJUUID(pair.first.second);
+
+                    event.Point = pair.second.Point;
+                    event.Normal = pair.second.Normal;
+                    event.Sensor = pair.second.Sensor;
+
+                    if (!PreviousPairs.contains(pair.first))
+                        event.Phase = XJPhysicsContactPhase::Enter;
+                    else
+                        event.Phase = XJPhysicsContactPhase::Stay;
+
+                    ContactEvents.push_back(event);
+                }
+
+                // 上一步有、这一步没有 -> Exit
+                for (const auto& pair : PreviousPairs)
+                {
+                    if (representative.contains(pair.first) || !alive(pair.second.EntityA) || !alive(pair.second.EntityB))
+                        continue;
+
+                    XJPhysicsContactEvent event;
+                    event.Phase = XJPhysicsContactPhase::Exit;
+                    event.Sensor = pair.second.Sensor;
+                    event.EntityA = XJUUID(pair.first.first);
+                    event.EntityB = XJUUID(pair.first.second);
+                    // Exit 没有有效接触点，几何字段保持 0；
+                    // 需要点/法线的逻辑应该读 Enter/Stay 的那一次。
+                    ContactEvents.push_back(event);
+                }
+
+                // 稳定排序，测试和脚本都依赖确定性顺序。
+                std::sort(ContactEvents.begin(), ContactEvents.end(),
+                    [](const XJPhysicsContactEvent& lhs, const XJPhysicsContactEvent& rhs)
+                    {
+                        const uint64_t la = static_cast<uint64_t>(lhs.EntityA);
+                        const uint64_t lb = static_cast<uint64_t>(lhs.EntityB);
+                        const uint64_t ra = static_cast<uint64_t>(rhs.EntityA);
+                        const uint64_t rb = static_cast<uint64_t>(rhs.EntityB);
+                        if (la != ra) return la < ra;
+                        if (lb != rb) return lb < rb;
+                        return static_cast<int>(lhs.Phase) < static_cast<int>(rhs.Phase);
+                    });
+
+                PreviousPairs = std::move(representative);
+            }
+
+            void ProcessSingleContact(const XJPhysicsRawContact& raw)
+            {
+                XJUUID entityA{ 0 };
+                XJUUID entityB{ 0 };
+
+                // Removal can arrive after the entity mapping is gone.
+                SubShapePairKey key{ raw.BodyA, raw.BodyB, raw.SubA, raw.SubB };
+                if (key.BodyA > key.BodyB)
+                {
+                    std::swap(key.BodyA, key.BodyB);
+                    std::swap(key.SubA, key.SubB);
+                }
+
+                if (raw.Op == XJPhysicsRawContactOp::Removed)
+                {
+                    ActiveContacts.erase(key);
+                    return;
+                }
+
+                if (!ResolveBodyEntity(raw.BodyA, entityA) || !ResolveBodyEntity(raw.BodyB, entityB))
+                    return;
+                const bool swapped = entityA > entityB;
+                if (swapped)
+                    std::swap(entityA, entityB);
+                ActiveContact contact;
+                contact.EntityA = entityA;
+                contact.EntityB = entityB;
+                contact.Point = raw.Point;
+                contact.Normal = swapped ? -raw.Normal : raw.Normal;
+                contact.Sensor = raw.Sensor;
+
+                ActiveContacts[key] = contact;
+            }
+
+          
         private:
             bool HasValidScene() const
             {
@@ -225,22 +446,31 @@ namespace XJ
             std::unordered_set<entt::entity> DirtyEntities;
 
             // ---- 命令队列 ----
-            struct TeleportCommand
-            {
-                entt::entity Entity = entt::null;
-                glm::dvec3 Position{ 0.0 };
-                glm::dquat Rotation{ 1.0, 0.0, 0.0, 0.0 };
-            };
-            std::vector<TeleportCommand> PendingTeleports;
+            // （命令结构 XJPhysicsCommand 定义在 XJPhysicsTypes.h，
+            //   和脚本服务共用同一套类型。）
+
+            // ---- 查询门面 ----
+            std::unique_ptr<XJPhysicsQueryService> Query;
+
+            // ---- 接触事件出口 ----
+            std::function<void(const std::vector<XJPhysicsContactEvent>&)> ContactSink;
 
             // ---- 一次性警告去重 ----
             std::unordered_set<entt::entity> WarnedWriteBackFailure;
             std::unordered_set<entt::entity> WarnedScaleChange;
             std::unordered_set<entt::entity> WarnedMissingCollider;
 
+              // 上一步每个"实体对"的有效接触数量，用来判定 Enter/Stay/Exit。
+            std::map<std::pair<uint64_t, uint64_t>, ActiveContact> PreviousPairs;
+
+            std::vector<XJPhysicsRawContact> RawContacts;
+            std::vector<XJPhysicsContactEvent> ContactEvents;   // 本步待派发
+
+
             uint64_t TotalSteps = 0;
             uint64_t FailedWriteBacks = 0;
     };
+    
     void XJPhysicsSystem::Impl::Create()
     {
         if (!HasValidScene())
@@ -264,6 +494,13 @@ namespace XJ
         LastStructureRevision = Scene.GetStructureRevision();
         SyncStructure();
 
+        // 查询门面：把 World 的原始 BodyID 解析成实体 UUID。
+        Query = std::make_unique<XJPhysicsQueryService>(World,
+            [this](uint32_t bodyIdValue, XJUUID& outEntity)
+            {
+                return ResolveBodyEntity(bodyIdValue, outEntity);
+            });
+
         spdlog::info("XJPhysicsSystem created: bodies={}", EntityToBody.size());
     }
 
@@ -282,7 +519,13 @@ namespace XJ
 
         PendingDestroy.clear();
         DirtyEntities.clear();
-        PendingTeleports.clear();
+        PendingCommands.clear();
+        ActiveContacts.clear();
+        PreviousPairs.clear();
+        RawContacts.clear();
+        ContactEvents.clear();
+        Query.reset();
+        ContactSink = nullptr;
         WarnedWriteBackFailure.clear();
         WarnedScaleChange.clear();
         WarnedMissingCollider.clear();
@@ -458,29 +701,51 @@ namespace XJ
             }
         }
 
-        // ---- 4. 处理传送请求 ----
-        if (!PendingTeleports.empty())
+        // ---- 4. 执行命令队列（FIFO，保证同一脚本的提交顺序不乱）----
+        if (!PendingCommands.empty())
         {
-            std::vector<TeleportCommand> teleports = std::move(PendingTeleports);
-            PendingTeleports.clear();
+            std::vector<XJPhysicsCommand> commands = std::move(PendingCommands);
+            PendingCommands.clear();
 
-            for (const TeleportCommand& command : teleports)
+            for (const XJPhysicsCommand& command : commands)
             {
-                const auto it = EntityToBody.find(command.Entity);
-                if (it == EntityToBody.end())
+                // 每个命令执行前重新解析目标：
+                // 队列里排在前面的命令可能已经销毁了实体。
+                XJEntity* target = Scene.FindEntityByUUID(command.Entity);
+                if (!target || !target->IsValid())
                 {
-                    spdlog::warn(
-                        "Teleport request ignored: entity {} has no physics body.",
-                        static_cast<uint32_t>(command.Entity));
+                    spdlog::warn("Physics command ignored: entity {} no longer exists.",
+                        static_cast<uint64_t>(command.Entity));
                     continue;
                 }
 
-                if (!World.SetBodyPose(ToEngineBodyId(it->second),
-                        command.Position, command.Rotation, true))
+                const auto it = EntityToBody.find(target->GetEcsEntity());
+                if (it == EntityToBody.end())
                 {
-                    spdlog::warn(
-                        "Teleport request failed for entity {}.",
-                        static_cast<uint32_t>(command.Entity));
+                    spdlog::warn("Physics command ignored: entity {} has no body.",
+                        static_cast<uint64_t>(command.Entity));
+                    continue;
+                }
+
+                const XJPhysicsBodyId handle = ToEngineBodyId(it->second);
+
+                switch (command.Type)
+                {
+                    case XJPhysicsCommandType::Teleport:
+                        World.SetBodyPose(handle, command.Position, command.Rotation, true);
+                        break;
+
+                    case XJPhysicsCommandType::AddForce:
+                        World.AddForce(handle, command.Vector);
+                        break;
+
+                    case XJPhysicsCommandType::AddImpulse:
+                        World.AddImpulse(handle, command.Vector);
+                        break;
+
+                    case XJPhysicsCommandType::SetLinearVelocity:
+                        World.SetLinearVelocity(handle, command.Vector);
+                        break;
                 }
             }
         }
@@ -498,9 +763,20 @@ namespace XJ
         // ---- 6. 写回 Dynamic 的位姿 ----
         WriteBackTransforms();
 
+        // 取出本步收集的原始接触，然后产出 Enter/Stay/Exit。
+        // 必须在 Step 之后、且在任何实体销毁之前处理，
+        // 这样 ResolveBodyEntity 看到的是本步有效的映射。
+        World.TakeRawContacts(RawContacts);
+        ProcessContacts();
+
         // ---- 7. 缩放变化检测（只警告，不重建形状）----
         DetectScaleChanges();
+
+        // ---- 8. 把本步接触事件交给外部（脚本收件箱等）----
+        if (ContactSink)
+            ContactSink(ContactEvents);
     }
+
     void XJPhysicsSystem::Impl::WriteBackTransforms()
     {
         if (!HasValidScene())
@@ -614,19 +890,24 @@ namespace XJ
             !std::isfinite(position.y) || !std::isfinite(position.z))
             return false;
 
-        TeleportCommand command;
-        command.Entity = entity;
+        XJEntity* target = Scene.GetEntity(entity);
+        if (!target || !target->IsValid())
+            return false;
+
+        XJPhysicsCommand command;
+        command.Type = XJPhysicsCommandType::Teleport;
+        command.Entity = target->XJGetUUID();
         command.Position = position;
         command.Rotation = rotation;
-        PendingTeleports.push_back(command);
-        return true;
+
+        return QueueCommand(command);
     }
 
     XJPhysicsSystem::Statistics XJPhysicsSystem::Impl::BuildStatistics() const
     {
         XJPhysicsSystem::Statistics stats;
         stats.BodyCount = static_cast<uint32_t>(EntityToBody.size());
-        stats.PendingTeleports = static_cast<uint32_t>(PendingTeleports.size());
+        stats.PendingTeleports = static_cast<uint32_t>(PendingCommands.size());
         stats.DirtyEntities = static_cast<uint32_t>(DirtyEntities.size());
         stats.TotalSteps = TotalSteps;
         stats.FailedWriteBacks = FailedWriteBacks;
@@ -678,5 +959,28 @@ namespace XJ
     XJPhysicsSystem::Statistics XJPhysicsSystem::GetStatistics() const
     {
         return mImpl ? mImpl->BuildStatistics() : Statistics{};
+    }
+
+    bool XJPhysicsSystem::EnqueueCommand(const XJPhysicsCommand& command)
+    {
+        return mImpl ? mImpl->QueueCommand(command) : false;
+    }
+
+    XJPhysicsQueryService* XJPhysicsSystem::GetQueryService() const
+    {
+        return mImpl ? mImpl->GetQuery() : nullptr;
+    }
+
+    const std::vector<XJPhysicsContactEvent>& XJPhysicsSystem::GetContactEvents() const
+    {
+        static const std::vector<XJPhysicsContactEvent> kEmpty;
+        return mImpl ? mImpl->GetContactEvents() : kEmpty;
+    }
+
+    void XJPhysicsSystem::SetContactEventSink(
+        std::function<void(const std::vector<XJPhysicsContactEvent>&)> sink)
+    {
+        if (mImpl)
+            mImpl->SetContactSink(std::move(sink));
     }
 }

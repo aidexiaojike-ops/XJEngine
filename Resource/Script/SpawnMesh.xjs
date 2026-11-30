@@ -1,0 +1,53 @@
+class SpawnMesh : ScriptBehaviour
+{
+    public:
+        [[FieldId("1800000001")]] string templateUUID = "";
+        [[FieldId("1800000002")]] Vec3 spawnPosition = Vec3(0.0f, 20.0f, 0.0f);
+        [[FieldId("1800000003")]] int count = 1;
+        [[FieldId("1800000004")]] float interval = 0.0f;
+        [[FieldId("1800000005")]] float mass = 1.0f;
+        [[FieldId("1800000006")]] Vec3 halfExtent = Vec3(1.0f, 0.8f, 0.7f);
+
+    private:
+        int remaining = 0;
+        int timer = 0;
+        EntityRef source = null;
+
+        bool SpawnOne()
+        {
+            EntityRef item = Scene.Spawn("Mesh Instance", spawnPosition);
+            if (!Entity.IsValid(item)) return false;
+            if (!Entity.AddComponent(item, "MeshRenderer")) return false;
+            if (!MeshRenderer.CopyFrom(item, source)) return false;
+            if (!Entity.AddComponent(item, "Collider")) return false;
+            if (!Collider.SetBox(item, halfExtent)) return false;
+            if (!Entity.AddComponent(item, "RigidBody")) return false;
+            return RigidBody.SetMass(item, mass);
+        }
+
+    public:
+        void OnUpdate(float dt)
+        {
+            if (remaining == 0)
+            {
+                if (!Input.WasLeftClicked()) return;
+                if (count <= 0 || interval < 0.0f || mass <= 0.0f) return;
+                if (halfExtent.x <= 0.0f || halfExtent.y <= 0.0f || halfExtent.z <= 0.0f) return;
+                source = Entity.Self();
+                if (templateUUID != "") source = Scene.FindByUUID(templateUUID);
+                if (!Entity.IsValid(source)) { Log.Warn("SpawnMesh: missing template"); return; }
+                timer = 0;
+                if (count > 1 && interval > 0.0f)
+                {
+                    timer = Timer.Repeat(interval);
+                    if (timer == 0) return;
+                }
+                remaining = count;
+            }
+            else if (timer != 0 && !Timer.Ready(timer)) return;
+
+            if (SpawnOne()) remaining -= 1;
+            else { Log.Warn("SpawnMesh: template or component setup failed"); remaining = 0; }
+            if (remaining == 0 && timer != 0) Timer.Cancel(timer);
+        }
+}

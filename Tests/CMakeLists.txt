@@ -517,3 +517,58 @@ if(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
 endif()
 
 add_test(NAME XJPhysicsSystemTests COMMAND $<TARGET_FILE:XJPhysicsSystemTests>)
+
+
+add_executable(XJPhysicsSerializationTests
+    ${CMAKE_CURRENT_SOURCE_DIR}/Physics/XJPhysicsSerializationTests.cpp
+)
+
+target_link_libraries(XJPhysicsSerializationTests PRIVATE Core)
+target_compile_features(XJPhysicsSerializationTests PRIVATE cxx_std_20)
+
+if(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(XJPhysicsSerializationTests PRIVATE -Wa,-mbig-obj)
+endif()
+
+add_test(NAME XJPhysicsSerializationTests COMMAND $<TARGET_FILE:XJPhysicsSerializationTests>)
+
+# ---------------- 阶段 4：Scheduler / Query / Contact ----------------
+
+add_executable(XJSystemSchedulerPhaseTests
+    ${CMAKE_CURRENT_SOURCE_DIR}/ECS/XJSystemSchedulerPhaseTests.cpp
+)
+
+target_link_libraries(XJSystemSchedulerPhaseTests PRIVATE Core)
+target_compile_features(XJSystemSchedulerPhaseTests PRIVATE cxx_std_20)
+
+if(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(XJSystemSchedulerPhaseTests PRIVATE -Wa,-mbig-obj)
+endif()
+
+add_test(NAME XJSystemSchedulerPhaseTests COMMAND $<TARGET_FILE:XJSystemSchedulerPhaseTests>)
+
+add_executable(XJPhysicsQueryTests
+    ${CMAKE_CURRENT_SOURCE_DIR}/Physics/XJPhysicsQueryTests.cpp
+)
+
+target_link_libraries(XJPhysicsQueryTests PRIVATE Core)
+target_compile_features(XJPhysicsQueryTests PRIVATE cxx_std_20)
+
+if(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(XJPhysicsQueryTests PRIVATE -Wa,-mbig-obj)
+endif()
+
+add_test(NAME XJPhysicsQueryTests COMMAND $<TARGET_FILE:XJPhysicsQueryTests>)
+
+add_executable(XJPhysicsContactTests
+    ${CMAKE_CURRENT_SOURCE_DIR}/Physics/XJPhysicsContactTests.cpp
+)
+
+target_link_libraries(XJPhysicsContactTests PRIVATE Core)
+target_compile_features(XJPhysicsContactTests PRIVATE cxx_std_20)
+
+if(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(XJPhysicsContactTests PRIVATE -Wa,-mbig-obj)
+endif()
+
+add_test(NAME XJPhysicsContactTests COMMAND $<TARGET_FILE:XJPhysicsContactTests>)

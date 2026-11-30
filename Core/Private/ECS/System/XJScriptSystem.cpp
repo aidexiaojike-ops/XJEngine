@@ -6,6 +6,8 @@
 #include "ECS/XJEntity.h"
 #include "ECS/XJScene.h"
 #include "Script/Runtime/XJScriptHostNativeInvoker.h"
+#include "Script/Runtime/XJScriptTimers.h"
+#include "Script/Host/XJScriptObjectService.h"
 #include "Script/Host/XJEcsScriptEntityService.h"
 #include "Script/Host/XJEcsScriptTransformService.h"
 #include "Script/Host/XJScriptInputSnapshotService.h"
@@ -30,6 +32,7 @@ namespace XJ
 
             std::shared_ptr<XJScriptAsset> Asset;
             XJScriptInstance Instance;
+            XJScriptTimers Timers;
 
             bool Created = false;
             bool Active = false;
@@ -118,6 +121,8 @@ namespace XJ
             bool Started = false;
             bool Busy = false;
 
+            std::shared_ptr<IXJScriptPhysicsService> PhysicsService;
+            
             bool HasScene() const
             {
                 return Scene && !SceneLifetime.expired();
@@ -130,15 +135,23 @@ namespace XJ
                     std::make_shared<XJEcsScriptTransformService>(
                         EntityService);
 
-                auto log =
-                    std::make_shared<XJSpdlogScriptLogService>();
+                auto log = std::make_shared<XJSpdlogScriptLogService>();
 
                 XJScriptHostServices services;
 
                 services.Entities = EntityService;
+                services.Objects = MakeScriptObjectService(*Scene, EntityService, PhysicsService);
                 services.Transforms = std::move(transforms);
                 services.Input = InputService;
                 services.Log = std::move(log);
+
+                // 物理服务是可选依赖：
+                // 编辑器预览场景没有物理系统，这里留空，
+                // 脚本调用 Physics.* 会得到明确的 false / 0 而不是崩溃。
+                if (PhysicsService)
+                {
+                    services.Physics = PhysicsService;
+                }
 
                 DefaultInvoker =
                     std::make_unique<XJScriptHostNativeInvoker>(
@@ -168,6 +181,14 @@ namespace XJ
 
                 context.Call.FrameId = HostFrameId;
                 context.Call.Phase = phase;
+
+                // 让物理服务知道当前是谁在调用，
+                // 这样 OverlapSphere 的缓存按 (owner, slot) 隔离。
+                if (PhysicsService)
+                {
+                    PhysicsService->SetCurrentCaller(
+                        owner.XJGetUUID(), slotId);
+                }
 
                 return context;
             }
@@ -235,6 +256,7 @@ namespace XJ
 
                     XJScene::ScriptExecutionScope executionScope(*Scene);
                     auto context = MakeNativeContext(*owner, runtime.SlotId, XJScriptPhase::Destroy);
+                    context.Timers = &runtime.Timers;
 
                     const auto result = XJScriptRuntime::Execute(
                         runtime.Instance,
@@ -333,6 +355,7 @@ namespace XJ
                             entity,
                             runtime.SlotId,
                             XJScriptPhase::Create);
+                        nativeContext.Timers = &runtime.Timers;
 
                         const auto result = XJScriptRuntime::Execute(
                             runtime.Instance,
@@ -464,6 +487,7 @@ namespace XJ
                         continue;
 
                     const auto& module = *runtime.Asset->Module;
+                    if (!fixed) runtime.Timers.Advance(deltaTime);
                     const auto function = fixed
                         ? module.OnFixedUpdate
                         : module.OnUpdate;
@@ -477,6 +501,7 @@ namespace XJ
 
                     XJScene::ScriptExecutionScope executionScope(*Scene);
                     auto context = MakeNativeContext(*owner,runtime.SlotId,fixed ? XJScriptPhase::FixedUpdate : XJScriptPhase::Update);
+                    context.Timers = &runtime.Timers;
 
                     const auto result = XJScriptRuntime::Execute(
                         runtime.Instance,
@@ -505,7 +530,8 @@ namespace XJ
         XJAssetRegistry& registry,
         std::unordered_map<XJAssetHandle, XJScriptAssetCacheEntry> preparedCache,
         XJScriptExecutionLimits limits,
-        XJScriptNativeInvoker* nativeInvoker)
+        XJScriptNativeInvoker* nativeInvoker,
+        std::shared_ptr<IXJScriptPhysicsService> physicsService)
         : mImpl(std::make_unique<Impl>())
     {
         mImpl->Scene = &scene;
@@ -513,6 +539,7 @@ namespace XJ
         mImpl->Registry = &registry;
         mImpl->ScriptCache = std::move(preparedCache);
         mImpl->Limits = limits;
+        mImpl->PhysicsService = std::move(physicsService);
 
         if (nativeInvoker)
             mImpl->Invoker = nativeInvoker;

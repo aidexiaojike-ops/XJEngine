@@ -8,7 +8,6 @@
 
 #include "Tools/XJEditorTransformToolTypes.h"
 #include "Tools/XJEditorTransformEditTypes.h"
-
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -73,6 +72,48 @@ namespace XJ
         float InnerAngleDegrees = 20.0f;
         float OuterAngleDegrees = 30.0f;
     };
+
+    struct XJEditorUpdateRigidBodyRequest//更新刚体参数请求
+    {
+        XJEditorEntityId EntityId = XJ_INVALID_EDITOR_ENTITY_ID;
+
+        int MotionType = 2;
+        float Mass = 1.0f;
+        float LinearDamping = 0.05f;
+        float AngularDamping = 0.05f;
+        float GravityFactor = 1.0f;
+        bool AllowSleep = true;
+        bool ContinuousCollision = false;
+        float Friction = 0.2f;
+        float Restitution = 0.0f;
+        bool LockLinearX = false;
+        bool LockLinearY = false;
+        bool LockLinearZ = false;
+        bool LockAngularX = false;
+        bool LockAngularY = false;
+        bool LockAngularZ = false;
+        bool Enabled = true;
+    };
+
+    struct XJEditorColliderShapeRequest
+    {
+        uint32_t ShapeId = 0;
+        int Type = 0;
+        glm::vec3 LocalPosition{0.0f};
+        glm::vec3 LocalEuler{0.0f};
+        glm::vec3 Size{0.5f};
+        float Radius = 0.5f;
+        float HalfHeight = 0.5f;
+        bool IsSensor = false;
+    };
+
+    // The UI submits editor DTOs; the service converts them to ECS shapes.
+    struct XJEditorUpdateColliderRequest
+    {
+        XJEditorEntityId EntityId = XJ_INVALID_EDITOR_ENTITY_ID;
+        std::vector<XJEditorColliderShapeRequest> Shapes;
+    };
+
 
     struct XJEditorSetMeshRendererMeshRequest//设置渲染mesh 
     {
@@ -204,6 +245,12 @@ namespace XJ
 
         bool RequestSetScriptSlotEnabled = false;
         XJEditorSetScriptSlotEnabledRequest SetScriptSlotEnabled;
+
+        bool RequestUpdateRigidBody = false;
+        XJEditorUpdateRigidBodyRequest UpdateRigidBody;
+
+        bool RequestUpdateCollider = false;
+        XJEditorUpdateColliderRequest UpdateCollider;
     };
 
 

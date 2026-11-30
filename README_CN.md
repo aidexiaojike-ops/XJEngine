@@ -46,7 +46,7 @@ XJEngine 是一个基于 Vulkan 和 EnTT 的实验性 C++20 游戏引擎与编�
 | **Transform Gizmo 交互** | 九部件 Local/World Gizmo、近似固定屏幕尺寸、手柄拾取、悬停/活动高亮，以及可一次性提交/取消并进入 Undo 的单轴移动、旋转和缩放拖拽 |
 | **Scene 辅助显示** | 自适应世界网格、灯光与相机线框、选中 Mesh 轮廓、AABB + 三角形及相机线框拾取、以命中表面点为轨道旋转中心 |
 | **Play 模式** | 运行时场景克隆、Play/Pause/Resume/Stop、运行时检查与脚本槽修改，不直接编辑源场景 |
-| **物理** | Play 会话内的 `XJPhysicsSystem` 驱动 Jolt `XJPhysicsWorld`，由 `XJRigidBodyComponent` + `XJColliderComponent` 配置（盒/球/胶囊、多形状、传感器、轴向锁、阻尼、CCD）；动态刚体每固定步写回 Transform |
+| **物理** | Play 中的 Jolt 模拟；场景持久化刚体及盒、球、胶囊碰撞体，支持多形状、传感器、轴向锁和 CCD；提供射线检测、球形扫掠与重叠查询、实体对接触事件 |
 | **诊断** | 基于 spdlog 的 Console、视口性能快照、帧历史与材质上传统计 |
 
 ## 快速开始
@@ -174,11 +174,15 @@ Windows 下用户 UI 状态跟随可执行文件目录，不依赖启动工作�
 ### Play 模式与脚本
 
 - Play 将编辑场景克隆为运行时场景；Pause/Resume 控制模拟，Stop 恢复编辑器选择。
-- `XJPhysicsSystem` 在克隆的运行时场景中于脚本系统之后执行，默认固定步频为 60 Hz。每步同步刚体、处理排队的传送请求、步进 Jolt，并把动态刚体的位姿写回 Transform。Stop 时先释放 Jolt 世界，再销毁脚本系统。
-- 在 C++ 中用 `XJColliderComponent` 配置盒、球和胶囊形状。只有碰撞体时创建静态刚体；添加 `XJRigidBodyComponent` 可配置运动属性。刚体缺少碰撞体时会被跳过并记录警告。运行时修改组件后，调用 `MarkPhysicsDirty` 可在下一固定步重建刚体；调用 `RequestTeleport` 可请求在该步模拟前修改位姿。
 - 运行时 Hierarchy/Inspector 读取运行场景快照。可通过运行时请求增删脚本组件/槽、启停与替换脚本；调度器在安全点同步，暂停期间也可处理。
 - 脚本输入要求处于 **Playing**，Game 与应用窗口聚焦，且无活动 UI 控件、文本输入或弹窗。按下/释放边沿仅在 Update 可见，重新获得焦点首帧抑制边沿。
 - 保存 `.xjs` 后，Content Browser 接收保存结果与编译诊断。磁盘保存成功仍可能存在编译错误，Play 预检会拒绝无效脚本；脚本编辑器仅在收到保存成功响应后清除 dirty 状态。
+
+### 物理配置与示例
+
+- 在 Edit 模式下，通过 Inspector 的 **Add Component** 添加 **Collider**（默认是盒形），也可再添加 **Rigid Body**。只有 Collider 时创建静态刚体；只有 Rigid Body 没有 Collider 时跳过。Inspector 可编辑运动类型、质量、阻尼、重力系数、摩擦、恢复系数、休眠、CCD 和轴向锁；单个碰撞形状只能查看。
+- 保存场景会将两个组件写入 `.xjscene` v4。Play 在克隆场景中模拟，默认固定步频为 60 Hz。每步先运行脚本 `OnFixedUpdate`，再由物理系统执行排队命令、步进 Jolt、将动态位姿写回 Transform 并发布接触事件。Stop 时先销毁脚本系统，再释放物理世界。
+- 打开 [`SpawnMeshDemo.xjscene`](Resource/Scenes/SpawnMeshDemo.xjscene)，进入 Play，聚焦 **Game Preview** 后点击鼠标左键。[`SpawnMesh.xjs`](Resource/Script/SpawnMesh.xjs) 会生成使用模板网格和材质的实体，并为它添加动态刚体和盒形碰撞体。可调整脚本槽的 `count`、`interval`、`mass`、`spawnPosition` 与 `halfExtent` 字段。Stop 后丢弃运行时生成的实体。
 
 ## 引擎架构
 
@@ -200,6 +204,13 @@ File -> Scanner / Importer -> Asset (CPU) -> Factory -> Render Resource (GPU)
 - 相机使用世界位置/旋转，本地前方为 `-Z`、上方为 `+Y`。View Matrix 读取不修改 ECS 或轨道参数，Free/Orbit 控制器提交带校验的世界姿态修改。
 - 场景格式 **v4** 保存本地 TRS 与相机轨道模式/目标/半径。加载 v2/v3 时将旧 yaw/pitch 相机姿态迁移为父级相对变换，无法表示的姿态会被拒绝。
 - `XJSystemScheduler` 提供事务式 Start/Stop、带逐帧上限的固定步进和延迟运行时修改安全点；`XJInput` 提供键盘/鼠标保持、按下、释放快照与轴向查询。
+- 调度器按 `PrePhysics → Physics → PostPhysics → Default` 顺序执行更新，同一阶段内保持注册顺序。创建仍按注册顺序执行，销毁顺序相反。
+
+### 物理
+
+- `XJPhysicsSystem` 将 ECS 接入 Jolt。运行时从 C++ 直接修改 `XJRigidBodyComponent` 或 `XJColliderComponent` 后，调用 `MarkPhysicsDirty` 在下一固定步重建刚体。
+- `XJPhysicsQueryService` 提供带层掩码的射线检测、球形扫掠和球形重叠查询。扫掠与射线命中包含实体 UUID、命中点、法线和距离；重叠查询返回去重且排序的 UUID。
+- 固定步后按实体对报告 `Enter`、`Stay` 或 `Exit`，并标记是否为传感器接触。复合碰撞体的多个子形状按实体对合并，不分别报告。
 
 ### 渲染与材质
 
@@ -225,7 +236,9 @@ File -> Scanner / Importer -> Asset (CPU) -> Factory -> Render Resource (GPU)
 - 管线：Lexer → Parser → 语义分析 → 编译器 → 字节码验证器 → Runtime。执行受指令预算、调用深度、类型/溢出检查、故障隔离、堆栈跟踪和重入保护约束。
 - `XJScriptValue` 支持 bool/int/float/string、`Vec3` 与 `EntityRef`。向量支持算术、标量乘除、分量写入、复合赋值和前后缀增减。
 - `XJScriptSystem` 调用 `OnCreate`、`OnUpdate`、`OnFixedUpdate` 和 `OnDestroy`；每实体可挂载多个可启停脚本槽，使用稳定 UUID 与 `[[FieldId("...")]]` 字段覆盖。
-- `XJScriptHostNativeInvoker` 注入实体、Transform、输入与日志服务，携带 Owner/槽/帧/阶段上下文，服务保持到 `OnDestroy` 完成。
+- `XJScriptHostNativeInvoker` 注入实体、Transform、输入、物理与日志服务，携带 Owner/槽/帧/阶段上下文。脚本可通过 `Physics.Raycast` 做射线检测，通过 `Physics.OverlapSphere` 与 `Physics.OverlapEntityAt` 枚举球形重叠结果，并通过 `RigidBody` 提交力、冲量、传送和线速度命令。
+- `Physics.ContactEventCount` 和 `Physics.ContactEventAt` 读取脚本所属实体在最近一个固定步收到的接触事件。`ContactEventAt` 返回接触的另一方实体，不返回接触阶段或几何信息。
+- `Scene.Spawn`、`Entity.AddComponent`、`MeshRenderer.CopyFrom`、`Collider.SetBox` 和 `RigidBody.SetMass` 支持运行时生成与配置实体。脚本可用 `Input.WasLeftClicked` 读取左键边沿，也可使用槽内的 `Timer.Delay`、`Timer.Repeat`、`Timer.Ready`、`Timer.Cancel`；生成示例使用重复计时器按间隔生成实体。
 - Transform API 读写本地位置/欧拉角/缩放并读取世界值；`TrySetWorldPosition`、`TrySetWorldEulerAngles`、`TrySetWorldScale` 报告写入失败且不部分修改状态。支持当前 Owner 或显式 `EntityRef`，`Transform.RotateY` 绕本地 Y 轴旋转。
 - `Scene.FindByUUID` 接收十进制或 `0x` 十六进制字符串；`Entity.Self`、`Entity.IsValid`、`Entity.GetUUID` 使用会话隔离句柄并保护失效/跨会话引用，格式有效但未找到实体的 UUID 返回 null。
 - 编译、验证与分发共用 Native 签名目录；带类型的值序列化拒绝非有限数值。`EntityRef` 不允许持久化、暴露为 public 字段或保存为非空字节码常量。
@@ -343,6 +356,7 @@ ctest --test-dir build -C Release --output-on-failure
 - `XJOutlineNormalsTests` 验证选中 Mesh 轮廓使用的 CPU 平滑法线生成，包括按位置共享的顶点。
 - `XJPhysicsWorldTests` 无需 GPU 直接驱动 `XJPhysicsWorld`：动态盒体落到静态平面后稳定在预期高度、X/Z 不漂移、最终静止并休眠；反复初始化/关闭可正确复用进程级 Jolt 运行时；非法输入（未初始化即创建、重复初始化、零/负步长、零半长、负质量、零平面法线）会被拒绝。
 - `XJPhysicsSystemTests` 覆盖 ECS 桥接：只有 Collider 的实体自动成为静态刚体；Collider + Dynamic 刚体落到其上并稳定；`Enabled=false` 时不创建刚体，重新标记后创建；只有刚体没有 Collider 会被忽略；混合传感器标志与六轴全锁被拒绝；传送在下一个固定步生效；销毁实体同时移除刚体；反复创建/销毁不残留刚体。
+- `XJPhysicsSerializationTests` 检查物理组件的保存/加载和不含物理组件的旧场景；`XJSystemSchedulerPhaseTests` 检查阶段顺序与生命周期回滚；`XJPhysicsQueryTests` 覆盖层过滤、扫掠与射线检测、重叠查询和复合碰撞体命中去重；`XJPhysicsContactTests` 覆盖实体对接触状态、传感器和脚本收件箱；`XJScriptSystemTests` 还验证 `SpawnMesh.xjs` 可编译。
 
 这些测试不能替代手动 Vulkan 验证或视口视觉检查。预览事务已有 Controller/Service 级覆盖；视口输入占用、取消触发条件和生命周期路径仍需手动集成检查。
 
@@ -356,7 +370,7 @@ ctest --test-dir build -C Release --output-on-failure
 ## 当前限制
 
 - Gizmo 编辑每次拖动仅限一个手柄和一个实体。平面/自由移动、多轴手柄、吸附、拖动中数值输入、Move/Rotate/Scale 操作切换和多选编辑尚未实现。旋转需要旋转环有足够可见度，移动/缩放轴接近正对视线时需要调整视角。缩放倍率始终为正，拖拽缩放不能穿过零或翻转本地反射符号。
-- 编辑器仅在 Play 中运行物理模拟。物理组件尚不能在 Inspector 中编辑或保存到 `.xjscene`。静态平面由底层 `XJPhysicsWorld` API 提供，不是 ECS 碰撞体类型。碰撞/触发器事件、关节、射线检测和角色控制器尚未实现。
+- 编辑器仅在 Play 中运行物理模拟。Inspector 可增删 Collider 组件，但其形状列表仅供查看。静态平面目前不是 ECS 碰撞体类型，球形扫掠也尚未暴露给脚本；两者均可通过 C++ API 使用。关节与角色控制器尚未实现。
 - 仅实现 Final 视口渲染，诊断渲染模式尚不可用。
 - Windows SDK/DLL 构建流程仍需针对 Linux/macOS 适配。
 - Lit 为基础前向光照；完整 PBR、阴影、后处理和骨骼动画尚未实现。
@@ -372,6 +386,8 @@ ctest --test-dir build -C Release --output-on-failure
 - [x] 统一四元数变换、场景 v4 迁移与 Local/World 数值编辑
 - [x] 自适应世界网格与 Transform Gizmo 可视化
 - [x] Gizmo 手柄拾取/高亮与可提交/取消的 Local/World 单轴移动、旋转和缩放拖拽
+- [x] 场景持久化物理组件、Play 中的查询与接触事件、脚本生成刚体
+- [ ] Inspector 中逐项编辑 Collider 形状
 - [ ] Gizmo 平面/自由移动、吸附、操作切换与多选编辑
 - [ ] 更多视口渲染模式
 - [ ] PBR、阴影与后处理
@@ -388,7 +404,7 @@ ctest --test-dir build -C Release --output-on-failure
 - 遵循周边命名与 include guard 风格。诊断日志统一使用 `spdlog::`；需要异常传播时先记录，再抛出标准异常。
 - 提交聚焦的 Pull Request，补充相关测试并同步中英文文档；通过 [GitHub Issues](https://github.com/aidexiaojike-ops/XJEngine/issues) 提供复现步骤、构建配置与日志。
 
-依赖包括 GLFW、EnTT、GLM、spdlog、stb_image、tinyobjloader、tinygltf、Dear ImGui、nlohmann/json、SPIRV-Reflect、Jolt Physics 5.7.0 和 Vulkan SDK。Jolt 由 [`cmake/JoltPhysics.cmake`](cmake/JoltPhysics.cmake) 构建为私有静态库并链接到 Core，公开头文件中不出现任何 Jolt 声明。`XJPhysicsWorld` 提供静态平面、静态/动态盒体、动态球体、通用多形状刚体创建、传送/速度设置、定步长模拟与位姿/速度查询。`XJPhysicsSystem` 在 Play 期间将其接入 ECS；物理组件尚未序列化。感谢这些项目的作者与维护者，内置项目见 `ThirdParty/`。
+依赖包括 GLFW、EnTT、GLM、spdlog、stb_image、tinyobjloader、tinygltf、Dear ImGui、nlohmann/json、SPIRV-Reflect、Jolt Physics 5.7.0 和 Vulkan SDK。Jolt 由 [`cmake/JoltPhysics.cmake`](cmake/JoltPhysics.cmake) 构建为私有静态库并链接到 Core，公开引擎 API 不暴露 Jolt 头文件。感谢这些项目的作者与维护者，内置项目见 `ThirdParty/`。
 
 ## 许可证
 

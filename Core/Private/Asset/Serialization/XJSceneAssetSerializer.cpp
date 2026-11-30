@@ -12,6 +12,10 @@
 #include "ECS/XJReservedUUID.h"
 #include "Script/Serialization/XJScriptValueCodec.h"
 #include "Camera/XJCameraMath.h"
+#include "ECS/Component/XJColliderComponent.h"
+#include "ECS/Component/XJRigidBodyComponent.h"
+
+
 
 #include <stdexcept>
 #include <fstream>
@@ -50,7 +54,9 @@ namespace XJ
     {
         return JsonReadVec3Or(j, fallback);
     }
-
+    /// @brief  序列化
+    /// @param  
+    /// @return 
     static nlohmann::json SerializeTransform(const XJSceneTransformData& t)
     {
         return {
@@ -106,6 +112,57 @@ namespace XJ
             {"outerAngleDegrees", l.OuterAngleDegrees}
         };
     }
+
+    static nlohmann::json SerializeRigidBody(const XJSceneRigidBodyData& rb)
+    {
+        // 和 SerializeLight / SerializeCamera 一致：组件存在就全字段写出。
+        // key 集合固定，JSON diff 稳定，读取侧统一用 JsonReadXxxOr 兜底。
+        return {
+            {"uuid", UUIDToString(rb.UUID)},
+            {"type", "RigidBodyComponent"},
+            {"motionType", rb.MotionType},
+            {"mass", rb.Mass},
+            {"linearDamping", rb.LinearDamping},
+            {"angularDamping", rb.AngularDamping},
+            {"gravityFactor", rb.GravityFactor},
+            {"allowSleep", rb.AllowSleep},
+            {"continuousCollision", rb.ContinuousCollision},
+            {"friction", rb.Friction},
+            {"restitution", rb.Restitution},
+            {"lockLinearX", rb.LockLinearX},
+            {"lockLinearY", rb.LockLinearY},
+            {"lockLinearZ", rb.LockLinearZ},
+            {"lockAngularX", rb.LockAngularX},
+            {"lockAngularY", rb.LockAngularY},
+            {"lockAngularZ", rb.LockAngularZ},
+            {"enabled", rb.Enabled}
+        };
+    }
+
+    static nlohmann::json SerializeCollider(const XJSceneColliderData& collider)
+    {
+        auto shapes = nlohmann::json::array();
+        for (const auto& shape : collider.Shapes)
+        {
+            shapes.push_back({
+                {"shapeId", shape.ShapeId},
+                {"type", shape.Type},
+                {"localPos", SerializeVec3(shape.LocalPosition)},
+                {"localEuler", SerializeVec3(shape.LocalEuler)},
+                {"size", SerializeVec3(shape.Size)},
+                {"radius", shape.Radius},
+                {"halfHeight", shape.HalfHeight},
+                {"isSensor", shape.IsSensor}
+            });
+        }
+
+        return {
+            {"uuid", UUIDToString(collider.UUID)},
+            {"type", "ColliderComponent"},
+            {"shapes", std::move(shapes)}
+        };
+    }
+
 
     static nlohmann::json SerializeScriptValue(const XJScriptValue& value)
     {
@@ -220,9 +277,17 @@ namespace XJ
             j["components"]["script"] = SerializeScript(e.Script);
         }
 
+        if (e.HasRigidBody)
+            j["components"]["rigidBody"] = SerializeRigidBody(e.RigidBody);
+
+        if (e.HasCollider)
+            j["components"]["collider"] = SerializeCollider(e.Collider);
+
         return j;
     }
-
+    /// @brief 反序列化
+    /// @param 
+    /// @return 
     static XJSceneTransformData DeserializeTransform(const nlohmann::json& j)
     {
         XJSceneTransformData t;
@@ -287,6 +352,71 @@ namespace XJ
         l.InnerAngleDegrees = JsonReadFloatOr(j, "innerAngleDegrees", l.InnerAngleDegrees);
         l.OuterAngleDegrees = JsonReadFloatOr(j, "outerAngleDegrees", l.OuterAngleDegrees);
         return l;
+    }
+
+    static XJSceneRigidBodyData DeserializeRigidBody(const nlohmann::json& j)
+    {
+        XJSceneRigidBodyData rb;
+        if (!j.is_object())
+            return rb;
+
+        rb.UUID = ReadUUID(j, "uuid");
+        rb.MotionType = JsonReadIntOr(j, "motionType", rb.MotionType);
+        rb.Mass = JsonReadFloatOr(j, "mass", rb.Mass);
+        rb.LinearDamping = JsonReadFloatOr(j, "linearDamping", rb.LinearDamping);
+        rb.AngularDamping = JsonReadFloatOr(j, "angularDamping", rb.AngularDamping);
+        rb.GravityFactor = JsonReadFloatOr(j, "gravityFactor", rb.GravityFactor);
+        rb.AllowSleep = JsonReadBoolOr(j, "allowSleep", rb.AllowSleep);
+        rb.ContinuousCollision = JsonReadBoolOr(j, "continuousCollision", rb.ContinuousCollision);
+        rb.Friction = JsonReadFloatOr(j, "friction", rb.Friction);
+        rb.Restitution = JsonReadFloatOr(j, "restitution", rb.Restitution);
+        rb.LockLinearX = JsonReadBoolOr(j, "lockLinearX", false);
+        rb.LockLinearY = JsonReadBoolOr(j, "lockLinearY", false);
+        rb.LockLinearZ = JsonReadBoolOr(j, "lockLinearZ", false);
+        rb.LockAngularX = JsonReadBoolOr(j, "lockAngularX", false);
+        rb.LockAngularY = JsonReadBoolOr(j, "lockAngularY", false);
+        rb.LockAngularZ = JsonReadBoolOr(j, "lockAngularZ", false);
+        rb.Enabled = JsonReadBoolOr(j, "enabled", true);
+        return rb;
+    }
+
+    static XJSceneColliderData DeserializeCollider(const nlohmann::json& j)
+    {
+        XJSceneColliderData collider;
+        if (!j.is_object())
+            return collider;
+
+        collider.UUID = ReadUUID(j, "uuid");
+
+        // shapes 缺失或类型不对 -> 空列表。物理系统会拒绝创建空碰撞体，
+        // 但这不影响场景本身加载，其他组件照常。
+        if (!j.contains("shapes") || !j["shapes"].is_array())
+            return collider;
+
+        for (const auto& shapeJson : j["shapes"])
+        {
+            if (!shapeJson.is_object())
+                continue;
+
+            XJSceneColliderShapeData shape;
+            shape.ShapeId = JsonReadUInt32Or(shapeJson, "shapeId", 0);
+            shape.Type = JsonReadIntOr(shapeJson, "type", 0);
+
+            if (shapeJson.contains("localPos"))
+                shape.LocalPosition = DeserializeVec3(shapeJson["localPos"], shape.LocalPosition);
+            if (shapeJson.contains("localEuler"))
+                shape.LocalEuler = DeserializeVec3(shapeJson["localEuler"], shape.LocalEuler);
+            if (shapeJson.contains("size"))
+                shape.Size = DeserializeVec3(shapeJson["size"], shape.Size);
+
+            shape.Radius = JsonReadFloatOr(shapeJson, "radius", shape.Radius);
+            shape.HalfHeight = JsonReadFloatOr(shapeJson, "halfHeight", shape.HalfHeight);
+            shape.IsSensor = JsonReadBoolOr(shapeJson, "isSensor", false);
+
+            collider.Shapes.push_back(shape);
+        }
+
+        return collider;
     }
 
     static XJSceneScriptData DeserializeScript(const nlohmann::json& json)
@@ -406,6 +536,20 @@ namespace XJ
             e.HasScript = true;
             e.Script = DeserializeScript(components["script"]);
         }
+
+        // 旧场景没有这两个 key，contains 为 false，Has* 保持 false。
+        if (components.contains("rigidBody"))
+        {
+            e.HasRigidBody = true;
+            e.RigidBody = DeserializeRigidBody(components["rigidBody"]);
+        }
+
+        if (components.contains("collider"))
+        {
+            e.HasCollider = true;
+            e.Collider = DeserializeCollider(components["collider"]);
+        }
+
         return e;
     }
 
@@ -642,6 +786,55 @@ namespace XJ
                 data.Script.Slots.push_back(std::move(item));
             }
         }
+
+        if (entity.HasComponent<XJRigidBodyComponent>())
+        {
+            const auto& rb = entity.GetComponent<XJRigidBodyComponent>();
+
+            data.HasRigidBody = true;
+            data.RigidBody.UUID = rb.XJGetUUID();
+            data.RigidBody.MotionType = static_cast<int>(rb.MotionType);
+            data.RigidBody.Mass = rb.Mass;
+            data.RigidBody.LinearDamping = rb.LinearDamping;
+            data.RigidBody.AngularDamping = rb.AngularDamping;
+            data.RigidBody.GravityFactor = rb.GravityFactor;
+            data.RigidBody.AllowSleep = rb.AllowSleep;
+            data.RigidBody.ContinuousCollision = rb.ContinuousCollision;
+            data.RigidBody.Friction = rb.Friction;
+            data.RigidBody.Restitution = rb.Restitution;
+            data.RigidBody.LockLinearX = rb.LockLinearX;
+            data.RigidBody.LockLinearY = rb.LockLinearY;
+            data.RigidBody.LockLinearZ = rb.LockLinearZ;
+            data.RigidBody.LockAngularX = rb.LockAngularX;
+            data.RigidBody.LockAngularY = rb.LockAngularY;
+            data.RigidBody.LockAngularZ = rb.LockAngularZ;
+            data.RigidBody.Enabled = rb.Enabled;
+        }
+
+        if (entity.HasComponent<XJColliderComponent>())
+        {
+            const auto& collider = entity.GetComponent<XJColliderComponent>();
+
+            data.HasCollider = true;
+            data.Collider.UUID = collider.XJGetUUID();
+            data.Collider.Shapes.reserve(collider.Shapes.size());
+
+            for (const auto& shape : collider.Shapes)
+            {
+                XJSceneColliderShapeData shapeData;
+                shapeData.ShapeId = shape.ShapeId;
+                shapeData.Type = static_cast<int>(shape.Type);
+                shapeData.LocalPosition = shape.LocalPosition;
+                shapeData.LocalEuler = shape.LocalEulerDegrees;
+                shapeData.Size = shape.Size;
+                shapeData.Radius = shape.Radius;
+                shapeData.HalfHeight = shape.HalfHeight;
+                shapeData.IsSensor = shape.IsSensor;
+
+                data.Collider.Shapes.push_back(shapeData);
+            }
+        }
+
 
         return data;
     }

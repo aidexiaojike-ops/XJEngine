@@ -76,6 +76,20 @@
     "source": "Mesh/Plane.glb",
     "type": 1
   },
+  "610917028000000001": {
+    "handle": 610917028000000001,
+    "imported": "",
+    "name": "SpawnMesh",
+    "source": "Script/SpawnMesh.xjs",
+    "type": 6
+  },
+  "610917028000000002": {
+    "handle": 610917028000000002,
+    "imported": "",
+    "name": "SpawnMeshDemo",
+    "source": "Scenes/SpawnMeshDemo.xjscene",
+    "type": 4
+  },
   "7030299552070515421": {
     "handle": 7030299552070515421,
     "imported": "",

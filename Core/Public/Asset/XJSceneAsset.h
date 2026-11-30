@@ -53,6 +53,69 @@ namespace XJ
         float InnerAngleDegrees = 20.0f;
         float OuterAngleDegrees = 30.0f;
     };
+     // ---------------- 物理：碰撞体 ----------------
+
+    // 单个碰撞形状的磁盘数据。
+    // 字段与 ECS 侧的 XJColliderShape 一一对应，
+    // 但这里用 int 存枚举，避免资产层依赖渲染/物理枚举。
+    struct XJSceneColliderShapeData
+    {
+        uint32_t ShapeId = 0;
+
+        // 对应 XJColliderShapeType：0=Box, 1=Sphere, 2=Capsule
+        int Type = 0;
+
+        glm::vec3 LocalPosition{ 0.0f };
+        glm::vec3 LocalEuler{ 0.0f };
+
+        // Box：三个轴的半长
+        glm::vec3 Size{ 0.5f };
+
+        // Sphere / Capsule
+        float Radius = 0.5f;
+
+        // Capsule：圆柱段半高（不含两端半球）
+        float HalfHeight = 0.5f;
+
+        bool IsSensor = false;
+    };
+
+    struct XJSceneColliderData
+    {
+        XJUUID UUID = 0;
+        std::vector<XJSceneColliderShapeData> Shapes;
+    };
+
+    // ---------------- 物理：刚体 ----------------
+
+    struct XJSceneRigidBodyData
+    {
+        XJUUID UUID = 0;
+
+        // 对应 XJMotionType：0=Static, 1=Kinematic, 2=Dynamic
+        int MotionType = 2;
+
+        float Mass = 1.0f;
+        float LinearDamping = 0.05f;
+        float AngularDamping = 0.05f;
+        float GravityFactor = 1.0f;
+
+        bool AllowSleep = true;
+        bool ContinuousCollision = false;
+
+        // Body 级物理材质（阶段 2 决定的存放位置）
+        float Friction = 0.2f;
+        float Restitution = 0.0f;
+
+        bool LockLinearX = false;
+        bool LockLinearY = false;
+        bool LockLinearZ = false;
+        bool LockAngularX = false;
+        bool LockAngularY = false;
+        bool LockAngularZ = false;
+
+        bool Enabled = true;
+    };
 
     //脚本
     struct XJSceneScriptSlotData
@@ -93,11 +156,18 @@ namespace XJ
         bool HasLight = false;
         bool HasScript = false;
 
+        // 物理组件标志。默认 false 是旧场景兼容的关键：
+        // 没有这两个 key 的旧文件读进来后保持 false，不会凭空生成物理体。
+        bool HasRigidBody = false;
+        bool HasCollider = false;
+
         XJSceneTransformData Transform;
         XJSceneMeshRendererData MeshRenderer;
         XJSceneCameraData Camera;
         XJSceneLightData Light;
         XJSceneScriptData Script;
+        XJSceneRigidBodyData RigidBody;
+        XJSceneColliderData Collider;
     };
 
     class XJSceneAsset : public XJAsset
