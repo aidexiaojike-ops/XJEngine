@@ -14,6 +14,14 @@
 #include <Jolt/Physics/Collision/ObjectLayer.h>
 #include <Jolt/Physics/PhysicsSettings.h>
 #include <Jolt/Physics/PhysicsSystem.h>
+#include <Jolt/Physics/Body/BodyLock.h>
+#include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/CollideShape.h>
+#include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
+#include <Jolt/Physics/Collision/NarrowPhaseQuery.h>
+#include <Jolt/Physics/Collision/RayCast.h>
+#include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Collision/ShapeCast.h>
 
 #include <spdlog/spdlog.h>
 
@@ -24,6 +32,111 @@ namespace XJ
 {
     namespace
     {
+
+        enum class XJContactOp : uint8_t
+        {
+            Added,
+            Persisted,
+            Removed
+        };
+
+        // 工作线程只写这个结构，绝不触碰 ECS。
+        //
+        // 为什么必须带两个 SubShapeID：
+        // 复合碰撞体（Compound）的每个子形状独立产生接触，
+        // 只记录 Body 对会让"一个子形状分离"被误判成整体 Exit。
+        struct XJRawContact
+        {
+            XJContactOp Op = XJContactOp::Added;
+
+            uint32_t BodyA = 0;
+            uint32_t BodyB = 0;
+            uint32_t SubA = 0;
+            uint32_t SubB = 0;
+
+            glm::dvec3 Point{ 0.0 };
+            glm::dvec3 Normal{ 0.0 };
+            bool Sensor = false;
+        };
+
+        // Jolt 的 ContactListener 实现。
+        // 约束：OnContactXxx 在物理工作线程执行，
+        //       这里只允许"加锁 + 写队列"，任何 ECS 访问都会数据竞争。
+        class XJContactCollector final : public JPH::ContactListener
+        {
+            public:
+                void Clear()
+                {
+                    std::lock_guard<std::mutex> lock(mMutex);
+                    mQueue.clear();
+                }
+
+                // 主线程调用：把队列整体换出来，锁只持有很短时间。
+                void SwapOut(std::vector<XJRawContact>& outQueue)
+                {
+                    std::lock_guard<std::mutex> lock(mMutex);
+                    outQueue.swap(mQueue);
+                }
+
+                void OnContactAdded(const JPH::Body& inBody1, const JPH::Body& inBody2,
+                    const JPH::ContactManifold& inManifold,
+                    JPH::ContactSettings& ioSettings) override
+                {
+                    PushManifold(XJContactOp::Added, inBody1, inBody2, inManifold, ioSettings);
+                }
+
+                void OnContactPersisted(const JPH::Body& inBody1, const JPH::Body& inBody2,
+                    const JPH::ContactManifold& inManifold,
+                    JPH::ContactSettings& ioSettings) override
+                {
+                    PushManifold(XJContactOp::Persisted, inBody1, inBody2, inManifold, ioSettings);
+                }
+
+                void OnContactRemoved(const JPH::SubShapeIDPair& inSubShapePair) override
+                {
+                    XJRawContact record;
+                    record.Op = XJContactOp::Removed;
+                    record.BodyA = inSubShapePair.GetBody1ID().GetIndexAndSequenceNumber();
+                    record.BodyB = inSubShapePair.GetBody2ID().GetIndexAndSequenceNumber();
+                    record.SubA = inSubShapePair.GetSubShapeID1().GetValue();
+                    record.SubB = inSubShapePair.GetSubShapeID2().GetValue();
+
+                    std::lock_guard<std::mutex> lock(mMutex);
+                    mQueue.push_back(record);
+                }
+
+            private:
+                void PushManifold(XJContactOp op, const JPH::Body& inBody1,
+                    const JPH::Body& inBody2, const JPH::ContactManifold& inManifold,
+                    const JPH::ContactSettings& ioSettings)
+                {
+                    if (inManifold.mRelativeContactPointsOn1.empty())
+                        return;
+
+                    XJRawContact record;
+                    record.Op = op;
+                    record.BodyA = inBody1.GetID().GetIndexAndSequenceNumber();
+                    record.BodyB = inBody2.GetID().GetIndexAndSequenceNumber();
+                    record.SubA = inManifold.mSubShapeID1.GetValue();
+                    record.SubB = inManifold.mSubShapeID2.GetValue();
+
+                    // 取第一个接触点即可：事件的语义是"两个实体是否在接触"，
+                    // 不需要派发每一条流形点。
+                    const JPH::RVec3 point =
+                        inManifold.GetWorldSpaceContactPointOn1(0);
+                    record.Point = ToGlmDVec3(point);
+                    record.Normal = ToGlmDVec3(inManifold.mWorldSpaceNormal);
+
+                    record.Sensor = ioSettings.mIsSensor ||
+                        inBody1.IsSensor() || inBody2.IsSensor();
+
+                    std::lock_guard<std::mutex> lock(mMutex);
+                    mQueue.push_back(record);
+                }
+
+                std::mutex mMutex;
+                std::vector<XJRawContact> mQueue;
+        };
         // 阶段 1 只用两个对象层：静止和可动。
         // 阶段 5 做碰撞矩阵时，这一整段会被 XJPhysicsLayerConfig 替换。
         namespace ObjectLayers//对象层 (ObjectLayer)//它定义了“谁”和“谁”在逻辑上应该发生碰撞。
@@ -161,6 +274,36 @@ namespace XJ
                 desc.LockAngularX && desc.LockAngularY && desc.LockAngularZ;
         }
 
+        // 把引擎的位掩码翻译成 Jolt 的对象层过滤。
+        // 第 n 位 <-> ObjectLayer n，和 XJPhysicsLayer 的约定一致。
+        class XJLayerMaskObjectLayerFilter final : public JPH::ObjectLayerFilter
+        {
+            public: 
+                explicit XJLayerMaskObjectLayerFilter(uint32_t mask) : mMask(mask){}
+
+                bool ShouldCollide(JPH::ObjectLayer inLayer) const override
+                {
+                    if(inLayer >= 32)
+                        return false;
+                    // 位掩码判断必须用按位与：第 n 位对应 ObjectLayer n。
+                    return (mMask & (uint32_t{1} << inLayer)) != 0;
+                }
+
+            private:    
+                uint32_t mMask;
+        };
+        // 命中点的表面法线需要锁住 Body 才能查询。
+        // 查询失败时退回 -direction，保证调用方拿到一个合理的单位向量。
+        glm::dvec3 ResolveRaycastNormal(const JPH::PhysicsSystem& system, const JPH::BodyID& bodyId, const JPH::SubShapeID& subShapeId,
+            JPH::RVec3Arg point, const glm::dvec3& fallbackDirection)
+        {
+            JPH::BodyLockRead lock(system.GetBodyLockInterface(), bodyId);
+            if (!lock.Succeeded())
+                return -glm::normalize(fallbackDirection);
+
+            const JPH::Vec3 normal = lock.GetBody().GetWorldSpaceSurfaceNormal(subShapeId, point);
+            return ToGlmDVec3(normal);
+        }
 
     }
 
@@ -188,9 +331,11 @@ namespace XJ
             XJObjectVsBroadPhaseLayerFilter ObjectVsBroadPhaseLayerFilter;//对象层能否与某个宽阶段层碰撞
             XJObjectLayerPairFilter ObjectLayerPairFilter;//两个对象层之间是否碰撞
             //Jolt 核心组件   作用和生命周期
+            XJContactCollector ContactCollector;
             std::unique_ptr<JPH::PhysicsSystem> System;
             std::unique_ptr<JPH::TempAllocatorImpl> TempAllocator;
             std::unique_ptr<JPH::JobSystem> JobSystem;
+            std::vector<XJRawContact> PendingRawContacts;
             XJPhysicsResult CreateBody(const XJPhysicsBodyDesc& desc, XJPhysicsBodyId& outBodyId);
 
             
@@ -326,6 +471,7 @@ namespace XJ
             Config.MaxContactConstraints, BroadPhaseLayerInterface,
             ObjectVsBroadPhaseLayerFilter, ObjectLayerPairFilter);
 
+        System->SetContactListener(&ContactCollector);
         System->SetGravity(ToJoltVec3(Config.Gravity));
 
         Initialized = true;
@@ -337,11 +483,25 @@ namespace XJ
 
     void XJPhysicsWorld::Impl::Shutdown()
     {
+        // 幂等：显式 Shutdown 之后再析构会走到这里，必须安全返回。
+        // 否则第二次调用时 System 已是 nullptr，
+        // 下面的 SetContactListener 会解引用空指针。
+        if (!System && !TempAllocator && !JobSystem && !RuntimeAcquired)
+            return;
+
+        // 先解绑，避免 World 销毁过程中回调进入已释放的对象。
+        if (System)
+        {
+            System->SetContactListener(nullptr);
+            ContactCollector.Clear();
+        }
+
         // 顺序：先销毁引擎侧拥有的 Jolt 对象，再释放全局运行时。
         System.reset();
         TempAllocator.reset();
         JobSystem.reset();
 
+        PendingRawContacts.clear();
         BodyCount = 0;
         Initialized = false;
 
@@ -530,6 +690,8 @@ namespace XJ
         const JPH::EPhysicsUpdateError error = mImpl->System->Update(
             float(deltaTime), 1, mImpl->TempAllocator.get(), mImpl->JobSystem.get());//步进时长  碰撞检测子步数  每帧临时内存池  多线程作业后端
 
+        // 把工作线程收集到的原始接触换到主线程缓冲区。
+        mImpl->ContactCollector.SwapOut(mImpl->PendingRawContacts);
         // 缓存不够不是致命错误，加大 MaxBodyPairs / MaxContactConstraints 即可。
         // 这里只提示，不中断模拟。
         if (error != JPH::EPhysicsUpdateError::None)//容量警告，不中断
@@ -540,6 +702,105 @@ namespace XJ
 
         return XJPhysicsResult::Success;
     }
+
+    bool XJPhysicsWorld::CastRayRaw(const glm::dvec3& origin, const glm::dvec3& direction, double maxDistance, uint32_t LayerMask,
+        XJPhysicsRawHit& outHit)const
+    {
+        if(!mImpl || !mImpl->IsReady())
+            return false;
+
+        // RRayCast 的 direction 是"起点 + 方向向量"，长度即射线长度。
+        const glm::dvec3 scaledDirection = direction * maxDistance;
+        const JPH::RRayCast ray(ToJoltRVec3(origin), ToJoltVec3(scaledDirection));
+
+        JPH::RayCastSettings settings;// 默认：命中最接近的表面，不返回背面
+        JPH::ClosestHitCollisionCollector<JPH::CastRayCollector> collector;
+
+        const XJLayerMaskObjectLayerFilter objectFilter(LayerMask);
+        mImpl->System->GetNarrowPhaseQuery().CastRay(ray, settings, collector, {}, objectFilter);
+
+        if(!collector.HadHit())
+            return false;
+
+        const JPH::RayCastResult& result = collector.mHit;
+        const JPH::RVec3 point = ray.GetPointOnRay(result.mFraction);
+
+        outHit.BodyIdValue = result.mBodyID.GetIndexAndSequenceNumber();
+        outHit.Point = ToGlmDVec3(point);
+        // 注意：距离是 fraction * 射线总长度，不是 fraction 本身。
+        outHit.Distance = double(result.mFraction) * maxDistance;
+        outHit.Normal = ResolveRaycastNormal(*mImpl->System, result.mBodyID, result.mSubShapeID2, point, direction);
+
+        return true;
+    }
+
+    bool XJPhysicsWorld::CastSphereRaw(const glm::dvec3& center, double radius,
+        const glm::dvec3& direction, double maxDistance, uint32_t layerMask,
+        XJPhysicsRawHit& outHit) const
+    {
+        if(!mImpl || !mImpl->IsReady())
+            return false;
+
+        JPH::SphereShape tempShape{ float(radius) };
+
+        // 球心在 center，沿 direction 扫掠 maxDistance。
+        const JPH::RShapeCast shapeCast = JPH::RShapeCast::sFromWorldTransform(
+            &tempShape,
+            JPH::Vec3::sReplicate(1.0f),
+            JPH::RMat44::sTranslation(ToJoltRVec3(center)),
+            ToJoltVec3(direction * maxDistance));
+
+        JPH::ShapeCastSettings settings;
+        JPH::ClosestHitCollisionCollector<JPH::CastShapeCollector> collector;
+
+        const XJLayerMaskObjectLayerFilter objectFilter(layerMask);
+        mImpl->System->GetNarrowPhaseQuery().CastShape(shapeCast, settings, ToJoltRVec3(center), collector, {}, objectFilter);
+
+        if(!collector.HadHit())
+            return false;
+
+        const JPH::ShapeCastResult& result = collector.mHit;
+
+        outHit.BodyIdValue = result.mBodyID2.GetIndexAndSequenceNumber();
+        outHit.Distance = double(result.mFraction) * maxDistance;
+
+        // Jolt reports the target surface point relative to the supplied base offset.
+        const glm::dvec3 contactAxis = ToGlmDVec3(
+            result.mPenetrationAxis.NormalizedOr(JPH::Vec3::sZero()));
+        outHit.Point = center + glm::dvec3(ToGlmVec3(result.mContactPointOn2));
+
+        // 球扫掠的接触法线：Jolt 约定用 -penetrationAxis 归一化。
+        outHit.Normal = -contactAxis;
+        return true;
+    }
+
+    void XJPhysicsWorld::OverlapSphereRaw(const glm::dvec3& center, double radius,
+        uint32_t layerMask, std::vector<uint32_t>& outBodyIds) const
+    {
+        outBodyIds.clear();
+        if (!mImpl || !mImpl->IsReady())
+            return;
+
+        JPH::SphereShape tempShape{ float(radius) };
+        JPH::CollideShapeSettings settings;   // mMaxSeparationDistance = 0 表示只收重叠
+        JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> collector;
+
+        const XJLayerMaskObjectLayerFilter objectFilter(layerMask);
+        mImpl->System->GetNarrowPhaseQuery().CollideShape(
+            &tempShape,
+            JPH::Vec3::sReplicate(1.0f),
+            JPH::RMat44::sTranslation(ToJoltRVec3(center)),
+            settings,
+            ToJoltRVec3(center),
+            collector,
+            {},
+            objectFilter);
+
+        outBodyIds.reserve(collector.mHits.size());
+        for (const JPH::CollideShapeResult& hit : collector.mHits)
+            outBodyIds.push_back(hit.mBodyID2.GetIndexAndSequenceNumber());
+    }
+    
 
     bool XJPhysicsWorld::GetBodyPose(XJPhysicsBodyId bodyId,
         glm::dvec3& outPosition, glm::dquat& outRotation) const//读取刚体位姿
@@ -634,6 +895,74 @@ namespace XJ
 
         bodies.SetLinearVelocity(joltId, ToJoltVec3(velocity));
         return true;
+    }
+
+    
+    bool XJPhysicsWorld::AddForce(XJPhysicsBodyId bodyId, const glm::dvec3& force)
+    {
+        if (!mImpl || !mImpl->IsReady() || !bodyId.IsValid())
+            return false;
+
+        const JPH::BodyID joltId(bodyId.Value);
+        JPH::BodyInterface& bodies = mImpl->System->GetBodyInterface();
+        if (!bodies.IsAdded(joltId))
+            return false;
+
+        bodies.AddForce(joltId, ToJoltVec3(force), JPH::EActivation::Activate);
+        return true;
+    }
+
+    bool XJPhysicsWorld::AddImpulse(XJPhysicsBodyId bodyId, const glm::dvec3& impulse)
+    {
+        if (!mImpl || !mImpl->IsReady() || !bodyId.IsValid())
+            return false;
+
+        const JPH::BodyID joltId(bodyId.Value);
+        JPH::BodyInterface& bodies = mImpl->System->GetBodyInterface();
+        if (!bodies.IsAdded(joltId))
+            return false;
+
+        bodies.AddImpulse(joltId, ToJoltVec3(impulse));
+        return true;
+    }
+
+    void XJPhysicsWorld::TakeRawContacts(std::vector<XJPhysicsRawContact>& outContacts)
+    {
+        outContacts.clear();
+        if (!mImpl || !mImpl->IsReady())
+            return;
+
+        // XJRawContact 是工作线程侧的私有结构，这里逐字段转换成
+        // 公开的 XJPhysicsRawContact，避免把内部枚举暴露出去。
+        outContacts.reserve(mImpl->PendingRawContacts.size());
+        for (const XJRawContact& raw : mImpl->PendingRawContacts)
+        {
+            XJPhysicsRawContact contact;
+            contact.BodyA = raw.BodyA;
+            contact.BodyB = raw.BodyB;
+            contact.SubA = raw.SubA;
+            contact.SubB = raw.SubB;
+            contact.Point = raw.Point;
+            contact.Normal = raw.Normal;
+            contact.Sensor = raw.Sensor;
+
+            switch (raw.Op)
+            {
+                case XJContactOp::Added:
+                    contact.Op = XJPhysicsRawContactOp::Added;
+                    break;
+                case XJContactOp::Persisted:
+                    contact.Op = XJPhysicsRawContactOp::Persisted;
+                    break;
+                case XJContactOp::Removed:
+                    contact.Op = XJPhysicsRawContactOp::Removed;
+                    break;
+            }
+
+            outContacts.push_back(contact);
+        }
+
+        mImpl->PendingRawContacts.clear();
     }
 
 }

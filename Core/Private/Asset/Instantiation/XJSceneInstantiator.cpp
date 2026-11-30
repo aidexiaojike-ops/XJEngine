@@ -11,6 +11,8 @@
 #include "ECS/Component/XJTransformComponent.h"
 #include "ECS/Component/XJLightComponent.h"
 #include "ECS/Component/XJScriptComponent.h"
+#include "ECS/Component/XJColliderComponent.h"
+#include "ECS/Component/XJRigidBodyComponent.h"
 #include "ECS/XJEntity.h"
 #include "ECS/XJScene.h"
 #include "Render/Resource/XJMaterialFactory.h"
@@ -21,6 +23,8 @@
 #include <exception>
 #include <unordered_map>
 #include <unordered_set>
+
+#include <algorithm>
 
 namespace XJ
 {
@@ -183,6 +187,8 @@ namespace XJ
     {
         std::unordered_set<XJUUID> entityIds;
         std::unordered_set<XJUUID> scriptComponentIds;
+        std::unordered_set<XJUUID> rigidBodyComponentIds;
+        std::unordered_set<XJUUID> colliderComponentIds;
         entityIds.reserve(asset.Entities.size());
 
         for(const auto& entityData : asset.Entities)
@@ -221,6 +227,70 @@ namespace XJ
                     return false;
                 }
             }
+
+            // 物理组件的 UUID 必须非零且唯一，和 ScriptComponent 的规则一致。
+            // 注意：这里只校验"数据完整性"，不校验"配置是否合理"。
+            // 例如 Dynamic 质量为 0、六轴全锁，这些是配置问题，
+            // 交给 XJPhysicsSystem 在 Play 时拒绝并输出错误，
+            // 不能因为配置不合理就让整个场景打不开。
+            if (entityData.HasRigidBody)
+            {
+                if (entityData.RigidBody.UUID == 0 ||
+                    !rigidBodyComponentIds.insert(entityData.RigidBody.UUID).second)
+                {
+                    spdlog::error(
+                        "Scene validation failed: invalid or duplicate RigidBodyComponent UUID, entity={}",
+                        static_cast<uint64_t>(entityData.UUID));
+                    return false;
+                }
+
+                // 越界的 motionType 是数据损坏，不是配置问题。
+                if (entityData.RigidBody.MotionType < 0 ||
+                    entityData.RigidBody.MotionType > 2)
+                {
+                    spdlog::error(
+                        "Scene validation failed: invalid RigidBody motionType={}, entity={}",
+                        entityData.RigidBody.MotionType,
+                        static_cast<uint64_t>(entityData.UUID));
+                    return false;
+                }
+            }
+
+            if (entityData.HasCollider)
+            {
+                if (entityData.Collider.UUID == 0 ||
+                    !colliderComponentIds.insert(entityData.Collider.UUID).second)
+                {
+                    spdlog::error(
+                        "Scene validation failed: invalid or duplicate ColliderComponent UUID, entity={}",
+                        static_cast<uint64_t>(entityData.UUID));
+                    return false;
+                }
+
+                std::unordered_set<uint32_t> shapeIds;
+                for (const auto& shape : entityData.Collider.Shapes)
+                {
+                    if (shape.Type < 0 || shape.Type > 2)
+                    {
+                        spdlog::error(
+                            "Scene validation failed: invalid collider shape type={}, entity={}",
+                            shape.Type,
+                            static_cast<uint64_t>(entityData.UUID));
+                        return false;
+                    }
+
+                    // ShapeId 允许为 0（老数据），非 0 时必须唯一。
+                    if (shape.ShapeId != 0 && !shapeIds.insert(shape.ShapeId).second)
+                    {
+                        spdlog::error(
+                            "Scene validation failed: duplicate collider shapeId={}, entity={}",
+                            shape.ShapeId,
+                            static_cast<uint64_t>(entityData.UUID));
+                        return false;
+                    }
+                }
+            }
+
         }
         for (const auto& entityData : asset.Entities)
         {
@@ -481,6 +551,13 @@ namespace XJ
                 scene.DestroyEntity(entity);
                 return nullptr;
             }
+
+            if(data.HasRigidBody)
+                ApplyRigidBody(data, *entity);
+            
+            if(data.HasCollider)
+                ApplyCollider(data, *entity);
+            
         }
         catch (const std::exception& exception)
         {
@@ -719,5 +796,61 @@ namespace XJ
         light.XJSetRange(data.Light.Range);
         light.XJSetOuterAngleDegrees(data.Light.OuterAngleDegrees);
         light.XJSetInnerAngleDegrees(data.Light.InnerAngleDegrees);
+    }
+
+    void XJSceneInstantiator::ApplyRigidBody(const XJSceneEntityData& data, XJEntity& entity)
+    {
+        auto& rigidBody = entity.AddComponent<XJRigidBodyComponent>();
+
+        if(data.RigidBody.UUID != 0)
+            rigidBody.XJSetUUID(data.RigidBody.UUID);
+
+        // 校验阶段已经拦过越界值，这里 clamp 只是防御性兜底，
+        // 防止有人绕过 ValidateAsset 直接调用 Instantiate。
+        rigidBody.MotionType = static_cast<XJMotionType>(
+            std::clamp(data.RigidBody.MotionType, 0, 2));
+
+        rigidBody.Mass = data.RigidBody.Mass;
+        rigidBody.LinearDamping = data.RigidBody.LinearDamping;
+        rigidBody.AngularDamping = data.RigidBody.AngularDamping;
+        rigidBody.GravityFactor = data.RigidBody.GravityFactor;
+        rigidBody.AllowSleep = data.RigidBody.AllowSleep;
+        rigidBody.ContinuousCollision = data.RigidBody.ContinuousCollision;
+        rigidBody.Friction = data.RigidBody.Friction;
+        rigidBody.Restitution = data.RigidBody.Restitution;
+        rigidBody.LockLinearX = data.RigidBody.LockLinearX;
+        rigidBody.LockLinearY = data.RigidBody.LockLinearY;
+        rigidBody.LockLinearZ = data.RigidBody.LockLinearZ;
+        rigidBody.LockAngularX = data.RigidBody.LockAngularX;
+        rigidBody.LockAngularY = data.RigidBody.LockAngularY;
+        rigidBody.LockAngularZ = data.RigidBody.LockAngularZ;
+        rigidBody.Enabled = data.RigidBody.Enabled;
+    }
+
+    void XJSceneInstantiator::ApplyCollider(const XJSceneEntityData& data, XJEntity& entity)
+    {
+        auto& collider = entity.AddComponent<XJColliderComponent>();
+
+        if (data.Collider.UUID != 0)
+            collider.XJSetUUID(data.Collider.UUID);
+
+        collider.Shapes.clear();
+        collider.Shapes.reserve(data.Collider.Shapes.size());
+
+        for (const auto& source : data.Collider.Shapes)
+        {
+            XJColliderShape shape;
+            shape.ShapeId = source.ShapeId;
+            shape.Type = static_cast<XJColliderShapeType>(
+                std::clamp(source.Type, 0, 2));
+            shape.LocalPosition = source.LocalPosition;
+            shape.LocalEulerDegrees = source.LocalEuler;
+            shape.Size = source.Size;
+            shape.Radius = source.Radius;
+            shape.HalfHeight = source.HalfHeight;
+            shape.IsSensor = source.IsSensor;
+
+            collider.Shapes.push_back(shape);
+        }
     }
 }

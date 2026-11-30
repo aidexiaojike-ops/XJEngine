@@ -132,7 +132,49 @@ namespace XJ
         // > 0 = 线程池，指定工作线程数。
         uint32_t WorkerThreadCount = 0;
     };
-    
+
+    // ---------------- 碰撞层 ----------------
+
+    // 对象层编号（与 XJJoltWorld.cpp 里的 ObjectLayers 保持一致）。
+    // 位掩码的第 n 位对应第 n 层，查询接口用它过滤。
+    namespace XJPhysicsLayer
+    {
+        constexpr uint32_t NonMovingBit = 1u << 0;   // 静态物体
+        constexpr uint32_t MovingBit    = 1u << 1;   // 动态/运动学物体
+        constexpr uint32_t All          = NonMovingBit | MovingBit;
+    }
+
+    // World 层返回的原始命中，BodyIdValue 是 Jolt BodyID 的 32 位打包值。
+    // 这个结构只用于 World <-> QueryService 之间，不直接暴露给游戏逻辑。
+    struct XJPhysicsRawHit
+    {
+        uint32_t BodyIdValue = 0;
+        glm::dvec3 Point{0.0};
+        glm::dvec3 Normal{0.0};
+        double Distance = 0.0;
+    };
+
+    enum class XJPhysicsRawContactOp
+    {
+        Added = 0,
+        Persisted,
+        Removed
+    };
+
+
+    // World -> PhysicsSystem 之间的接触原始数据（不含 Jolt 类型）。
+    struct XJPhysicsRawContact
+    {
+        XJPhysicsRawContactOp Op = XJPhysicsRawContactOp::Added;
+        uint32_t BodyA = 0;
+        uint32_t BodyB = 0;
+        uint32_t SubA = 0;
+        uint32_t SubB = 0;
+        glm::dvec3 Point{ 0.0 };
+        glm::dvec3 Normal{ 0.0 };
+        bool Sensor = false;
+    };
+
 
 }
 #endif

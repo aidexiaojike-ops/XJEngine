@@ -12,6 +12,8 @@
 #include "ECS/Component/XJSceneAssetComponents.h"
 #include "ECS/Component/XJLightComponent.h"
 #include "ECS/Component/XJScriptComponent.h"
+#include "ECS/Component/XJColliderComponent.h"
+#include "ECS/Component/XJRigidBodyComponent.h"
 
 #include "Asset/Loader/XJMeshAssetLoader.h"
 #include "Asset/XJAssetRegistry.h"
@@ -1146,6 +1148,54 @@ namespace XJ
             details.Light.OuterAngleDegrees = light.XJGetOuterAngleDegrees();
         }
 
+        if (entity->HasComponent<XJRigidBodyComponent>())
+        {
+            const auto& rigidBody = entity->GetComponent<XJRigidBodyComponent>();
+
+            details.RigidBody.Valid = true;
+            details.RigidBody.MotionType = static_cast<int>(rigidBody.MotionType);
+            details.RigidBody.Mass = rigidBody.Mass;
+            details.RigidBody.LinearDamping = rigidBody.LinearDamping;
+            details.RigidBody.AngularDamping = rigidBody.AngularDamping;
+            details.RigidBody.GravityFactor = rigidBody.GravityFactor;
+            details.RigidBody.AllowSleep = rigidBody.AllowSleep;
+            details.RigidBody.ContinuousCollision = rigidBody.ContinuousCollision;
+            details.RigidBody.Friction = rigidBody.Friction;
+            details.RigidBody.Restitution = rigidBody.Restitution;
+            details.RigidBody.LockLinearX = rigidBody.LockLinearX;
+            details.RigidBody.LockLinearY = rigidBody.LockLinearY;
+            details.RigidBody.LockLinearZ = rigidBody.LockLinearZ;
+            details.RigidBody.LockAngularX = rigidBody.LockAngularX;
+            details.RigidBody.LockAngularY = rigidBody.LockAngularY;
+            details.RigidBody.LockAngularZ = rigidBody.LockAngularZ;
+            details.RigidBody.Enabled = rigidBody.Enabled;
+        }
+
+        if (entity->HasComponent<XJColliderComponent>())
+        {
+            const auto& collider = entity->GetComponent<XJColliderComponent>();
+
+            details.Collider.Valid = true;
+            details.Collider.MixedSensorFlags = !collider.HasConsistentSensorFlag();
+            details.Collider.Shapes.reserve(collider.Shapes.size());
+
+            for (const auto& shape : collider.Shapes)
+            {
+                XJEditorColliderShapeView view;
+                view.ShapeId = shape.ShapeId;
+                view.Type = static_cast<int>(shape.Type);
+                view.LocalPosition = shape.LocalPosition;
+                view.LocalEuler = shape.LocalEulerDegrees;
+                view.Size = shape.Size;
+                view.Radius = shape.Radius;
+                view.HalfHeight = shape.HalfHeight;
+                view.IsSensor = shape.IsSensor;
+
+                details.Collider.Shapes.push_back(view);
+            }
+        }
+
+
         if (entity->HasComponent<XJScriptComponent>())
         {
             const auto& component = entity->GetComponent<XJScriptComponent>();
@@ -1323,6 +1373,69 @@ namespace XJ
         camera.XJSetFar(request.FarPlane);
     }
 
+    void XJEditorSceneService::UpdateRigidBody(XJScene& scene, const XJEditorUpdateRigidBodyRequest& request)
+    {
+        XJEntity* entity = FindEntityById(scene, request.EntityId);
+        if (!entity || !entity->IsValid())
+            return;
+
+        if (!entity->HasComponent<XJRigidBodyComponent>())
+            return;
+
+        auto& rigidBody = entity->GetComponent<XJRigidBodyComponent>();
+
+        // 越界值直接夹紧，不静默写入非法枚举，
+        // 因为 XJPhysicsSystem 拿到越界 MotionType 会走 default 分支当 Static。
+        rigidBody.MotionType = static_cast<XJMotionType>(
+            std::clamp(request.MotionType, 0, 2));
+
+        // 质量必须为正；非法输入保持原值，避免把"用户正在输入的 0"写进去。
+        if (request.Mass > 0.0f)
+            rigidBody.Mass = request.Mass;
+
+        rigidBody.LinearDamping = std::max(request.LinearDamping, 0.0f);
+        rigidBody.AngularDamping = std::max(request.AngularDamping, 0.0f);
+        rigidBody.GravityFactor = request.GravityFactor;
+        rigidBody.AllowSleep = request.AllowSleep;
+        rigidBody.ContinuousCollision = request.ContinuousCollision;
+        rigidBody.Friction = request.Friction;
+        rigidBody.Restitution = request.Restitution;
+        rigidBody.LockLinearX = request.LockLinearX;
+        rigidBody.LockLinearY = request.LockLinearY;
+        rigidBody.LockLinearZ = request.LockLinearZ;
+        rigidBody.LockAngularX = request.LockAngularX;
+        rigidBody.LockAngularY = request.LockAngularY;
+        rigidBody.LockAngularZ = request.LockAngularZ;
+        rigidBody.Enabled = request.Enabled;
+    }
+
+    void XJEditorSceneService::UpdateCollider(XJScene& scene, const XJEditorUpdateColliderRequest& request)
+    {
+        XJEntity* entity = FindEntityById(scene, request.EntityId);
+        if (!entity || !entity->IsValid())
+            return;
+
+        if (!entity->HasComponent<XJColliderComponent>())
+            return;
+
+        auto& collider = entity->GetComponent<XJColliderComponent>();
+        collider.Shapes.clear();
+        collider.Shapes.reserve(request.Shapes.size());
+        for (const XJEditorColliderShapeRequest& requestShape : request.Shapes)
+        {
+            XJColliderShape shape;
+            shape.ShapeId = requestShape.ShapeId;
+            shape.Type = static_cast<XJColliderShapeType>(requestShape.Type);
+            shape.LocalPosition = requestShape.LocalPosition;
+            shape.LocalEulerDegrees = requestShape.LocalEuler;
+            shape.Size = requestShape.Size;
+            shape.Radius = requestShape.Radius;
+            shape.HalfHeight = requestShape.HalfHeight;
+            shape.IsSensor = requestShape.IsSensor;
+            collider.Shapes.push_back(shape);
+        }
+    }
+
     XJEditorEntityId XJEditorSceneService::CreateEmptyEntity(XJScene& scene, const std::string& name, XJEditorEntityId parentId)
     {
         XJEntity* entity = scene.CreateEntity(name.empty() ? "Empty Entity" : name);
@@ -1408,6 +1521,38 @@ namespace XJ
                 entity->AddComponent<XJScriptComponent>();
                 return true;
             }
+            
+            case XJEditorComponentType::RigidBody:
+            {
+                if (entity->HasComponent<XJRigidBodyComponent>())
+                    return false;
+
+                // 默认 Dynamic + 1kg，这是"加了就想看到它掉下来"的直觉预期。
+                auto& rigidBody = entity->AddComponent<XJRigidBodyComponent>();
+                rigidBody.MotionType = XJMotionType::Dynamic;
+                rigidBody.Mass = 1.0f;
+                rigidBody.Enabled = true;
+                return true;
+            }
+
+            case XJEditorComponentType::Collider:
+            {
+                if (entity->HasComponent<XJColliderComponent>())
+                    return false;
+
+                // 默认给一个 0.5m 半长的 Box，加完立刻可用，
+                // 不需要用户先去填形状列表才不会报错。
+                auto& collider = entity->AddComponent<XJColliderComponent>();
+
+                XJColliderShape shape;
+                shape.ShapeId = 1;          // 非 0，方便后续 UI 引用
+                shape.Type = XJColliderShapeType::Box;
+                shape.Size = glm::vec3(0.5f);
+                shape.IsSensor = false;
+
+                collider.Shapes.push_back(shape);
+                return true;
+            }
 
             default:
                 return false;
@@ -1487,6 +1632,25 @@ namespace XJ
                 entity->RemoveComponent<XJScriptComponent>();
                 return true;
             }
+
+            case XJEditorComponentType::RigidBody:
+            {
+                if (!entity->HasComponent<XJRigidBodyComponent>())
+                    return false;
+
+                entity->RemoveComponent<XJRigidBodyComponent>();
+                return true;
+            }
+
+            case XJEditorComponentType::Collider:
+            {
+                if (!entity->HasComponent<XJColliderComponent>())
+                    return false;
+
+                entity->RemoveComponent<XJColliderComponent>();
+                return true;
+            }
+
 
             default:
                 return false;

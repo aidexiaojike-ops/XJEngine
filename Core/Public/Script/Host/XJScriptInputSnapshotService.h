@@ -19,6 +19,7 @@ namespace XJ
                 std::array<bool, KEY_LAST + 1> Held{};
                 std::array<bool, KEY_LAST + 1> Pressed{};
                 std::array<bool, KEY_LAST + 1> Released{};
+                bool LeftPressed = false;
             };
 
             XJScriptInputSnapshotService()
@@ -58,6 +59,7 @@ namespace XJ
                 bool enabled)
             {
                 KeyboardSnapshot snapshot;
+                snapshot.LeftPressed = input.IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
                 for (const auto& [name, key] : mKeys)
                 {
                     snapshot.Held[key] = input.IsKeyDown(key);
@@ -80,6 +82,11 @@ namespace XJ
                 mState = {};
                 mEnabled = false;
                 mAllowEdges = false;
+            }
+
+            bool WasLeftClicked(XJScriptPhase phase) const override
+            {
+                return mAllowEdges && phase == XJScriptPhase::Update && mState.LeftPressed;
             }
 
             XJScriptHostResult<double> GetAxis(std::string_view name) const override//获取轴

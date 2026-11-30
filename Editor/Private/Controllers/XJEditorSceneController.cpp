@@ -796,6 +796,8 @@ namespace XJ
             uiState.SceneRequests.RequestUpdateTransform ||
             uiState.SceneRequests.RequestUpdateCamera ||
             uiState.SceneRequests.RequestUpdateLight ||
+            uiState.SceneRequests.RequestUpdateRigidBody ||
+            uiState.SceneRequests.RequestUpdateCollider ||
             uiState.SceneRequests.RequestAddScriptSlot ||
             uiState.SceneRequests.RequestRemoveScriptSlot ||
             uiState.SceneRequests.RequestSetScriptSlotEnabled ||
@@ -1136,6 +1138,29 @@ namespace XJ
 
             NotifyAfterMutation();
         }
+
+        if (uiState.SceneRequests.RequestUpdateRigidBody)
+        {
+            auto request = uiState.SceneRequests.UpdateRigidBody;
+            uiState.SceneRequests.RequestUpdateRigidBody = false;
+            uiState.SceneRequests.UpdateRigidBody = {};
+
+            XJEditorSceneService::UpdateRigidBody(*mScene, request);
+            NotifyAfterMutation();
+        }
+
+        if (uiState.SceneRequests.RequestUpdateCollider)
+        {
+            auto request = uiState.SceneRequests.UpdateCollider;
+            uiState.SceneRequests.RequestUpdateCollider = false;
+            uiState.SceneRequests.UpdateCollider = {};
+
+            XJEditorSceneService::UpdateCollider(*mScene, request);
+            NotifyAfterMutation();
+        }
+
+        
+        
         //通过ID删除资产
         if (!uiState.SceneRequests.RequestDeleteEntities.empty())
         {
@@ -1219,6 +1244,11 @@ namespace XJ
         //灯光
         uiState.SceneRequests.RequestUpdateLight = false;
         uiState.SceneRequests.UpdateLight = {};
+        //物理
+        uiState.SceneRequests.RequestUpdateRigidBody = false;
+        uiState.SceneRequests.UpdateRigidBody = {};
+        uiState.SceneRequests.RequestUpdateCollider = false;
+        uiState.SceneRequests.UpdateCollider = {};
 
         uiState.SceneRequests.RequestCreateEntity = false;
         uiState.SceneRequests.CreateEntity = {};
@@ -1297,15 +1327,11 @@ namespace XJ
     void XJEditorSceneController::NotifyAfterMutation()
     {
         // ProcessRequests 在帧末根据这个标记提交一次历史快照。
-        mHistoryMutationOccurred = true;
-        MarkSceneDirty();
-
-        // Keep editing responsive: inspector drags/text input may generate many
-        // mutations per second. Persist only through explicit save requests.
-
+        mHistoryMutationOccurred = true;   // ① 标记本帧有改动 → 帧末生成 Undo 快照
+        MarkSceneDirty();                  // ② 场景标记为已修改（标题栏 * 号）
         if (mAfterMutationCallback)
-            mAfterMutationCallback();
-        ++mSceneRevision;
+            mAfterMutationCallback();      // ③ 触发回调 → 重建 SelectedEntityDetails
+        ++mSceneRevision;                  // ④ 递增修订号
     }
 
     void XJEditorSceneController::ClearSceneReferences()

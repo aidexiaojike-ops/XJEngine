@@ -1,4 +1,6 @@
 #include "Asset/XJAssetRegistry.h"
+#include "Asset/Importer/XJScriptAssetCompiler.h"
+#include "Script/Runtime/XJScriptTimers.h"
 
 #include "ECS/System/XJScriptSystem.h"
 #include "ECS/Component/XJScriptComponent.h"
@@ -310,6 +312,18 @@ void TestLifecycleEdges(XJ::XJAssetRegistry& registry)
 
 int main()
 {
+    const auto example = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path() / "Resource/Script/SpawnMesh.xjs";
+    const auto asset = XJ::XJScriptAssetCompiler::CompileFile(example);
+    if (asset) for (const auto& diagnostic : asset->Diagnostics) spdlog::warn("SpawnMesh: {}", diagnostic.Message);
+    Check(asset && asset->IsCompiled(), "SpawnMesh example compiles");
+    XJ::XJScriptTimers timers;
+    const auto repeat = timers.Start(0.5, true), delay = timers.Start(0.5, false);
+    timers.Advance(0.25);
+    Check(!timers.Consume(repeat) && !timers.Consume(delay), "timers wait for deadline");
+    timers.Advance(0.25);
+    Check(timers.Consume(repeat) && timers.Consume(delay), "timers fire on deadline");
+    timers.Advance(0.5);
+    Check(timers.Consume(repeat) && !timers.Consume(delay) && timers.Cancel(repeat), "repeat and delay lifetimes");
     const auto root = std::filesystem::temp_directory_path() / "XJScriptSystemTests";
     std::error_code ec;
     std::filesystem::remove_all(root, ec);

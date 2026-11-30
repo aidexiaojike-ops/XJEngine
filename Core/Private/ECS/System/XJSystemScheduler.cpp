@@ -30,28 +30,33 @@ namespace XJ
         Clear();
     }
 
-    bool XJSystemScheduler::AddSystem(std::shared_ptr<XJSystem> system)
+    bool XJSystemScheduler::AddSystem(std::shared_ptr<XJSystem> system, XJSystemPhase phase)
     {
-        if (!system)
+        if (!system || mRunning || mTransitioning)
             return false;
 
-        if(mRunning || mTransitioning || mUpdating || mCreatedSystemCount != 0)
-        {
-            spdlog::error("AddSystem rejected: " "scheduler lifecycle is active.");
-            return false;
-        }
+        const size_t index = mSystems.size();
 
+         // 同阶段内保持注册顺序：upper_bound 找到第一个 Phase 更大的位置。
+        const auto position = std::upper_bound(mUpdateOrder.begin(), mUpdateOrder.end(), phase, [](XJSystemPhase value, const UpdateEntry& entry)
+            {
+                return value < entry.Phase;
+            }
+        );
+
+        // 先完成可能抛异常的容量申请，保证下面两步不会因 rehash/扩容失败
+        // 而让 mSystems 与 mUpdateOrder 脱同步。
+        mSystems.reserve(index + 1);
+
+        mUpdateOrder.insert(position, UpdateEntry{phase, index});
         mSystems.push_back(std::move(system));
 
         return true;
     }
 
-    bool XJSystemScheduler::AddSystem(std::unique_ptr<XJSystem> system)
+    bool XJSystemScheduler::AddSystem(std::unique_ptr<XJSystem> system, XJSystemPhase phase)
     {
-        if (!system)
-            return false;
-
-        return AddSystem(std::shared_ptr<XJSystem>(std::move(system)));
+        return AddSystem(std::shared_ptr<XJSystem>(std::move(system)), phase);
     }
 
     bool XJSystemScheduler::SetSafePointCallback(SafePointCallback callback)
@@ -218,8 +223,9 @@ namespace XJ
 
         mUpdating = true;
 
-        for (size_t index = 0; index < mSystems.size(); ++index)
+        for (const UpdateEntry& entry : mUpdateOrder)
         {
+            const size_t index = entry.Index;
             const auto& system = mSystems[index];
 
             if (!system)
@@ -251,8 +257,9 @@ namespace XJ
 
         while (mFixedUpdateAccumulator >= mConfig.FixedDeltaTime && fixedStepCount < mConfig.MaxFixedStepsPerFrame)
         {
-            for (size_t index = 0; index < mSystems.size(); ++index)
+            for (const UpdateEntry& entry : mUpdateOrder)
             {
+                const size_t index = entry.Index;
                 const auto& system = mSystems[index];
 
                 if (!system)
@@ -305,6 +312,7 @@ namespace XJ
 
     void XJSystemScheduler::Clear() noexcept
     {
+        mUpdateOrder.clear();
         if (mUpdating || mTransitioning)
         {
             spdlog::error("System scheduler Clear rejected " "during callback execution.");

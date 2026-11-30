@@ -1,0 +1,258 @@
+#include "Asset/Instantiation/XJSceneInstantiator.h"
+#include "Asset/Serialization/XJSceneAssetSerializer.h"
+#include "Asset/XJSceneAsset.h"
+
+#include "ECS/Component/XJColliderComponent.h"
+#include "ECS/Component/XJRigidBodyComponent.h"
+#include "ECS/Component/XJTransformComponent.h"
+#include "ECS/XJEntity.h"
+#include "ECS/XJScene.h"
+
+#include <spdlog/spdlog.h>
+
+#include <glm/glm.hpp>
+
+#include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <string_view>
+
+namespace
+{
+    void Check(bool condition, std::string_view message)
+    {
+        if (!condition)
+        {
+            spdlog::error("FAILED: {}", message);
+            std::exit(EXIT_FAILURE);
+        }
+    }
+
+    std::filesystem::path TempScenePath(const char* fileName)
+    {
+        return std::filesystem::temp_directory_path() / fileName;
+    }
+
+    // 造一个带物理组件的场景
+    XJ::XJSceneAsset BuildPhysicsScene()
+    {
+        XJ::XJScene scene;
+
+        XJ::XJEntity* ground = scene.CreateEntityWithTransform("Ground");
+        ground->GetComponent<XJ::XJTransformComponent>()
+            .SetLocalPosition(glm::dvec3(0.0, -0.5, 0.0));
+
+        auto& groundCollider = ground->AddComponent<XJ::XJColliderComponent>();
+        XJ::XJColliderShape groundShape;
+        groundShape.ShapeId = 1;
+        groundShape.Type = XJ::XJColliderShapeType::Box;
+        groundShape.Size = glm::vec3(20.0f, 0.5f, 20.0f);
+        groundCollider.Shapes.push_back(groundShape);
+
+        XJ::XJEntity* box = scene.CreateEntityWithTransform("Box");
+        box->GetComponent<XJ::XJTransformComponent>()
+            .SetLocalPosition(glm::dvec3(0.0, 5.0, 0.0));
+
+        auto& boxCollider = box->AddComponent<XJ::XJColliderComponent>();
+        XJ::XJColliderShape boxShape;
+        boxShape.ShapeId = 7;
+        boxShape.Type = XJ::XJColliderShapeType::Capsule;
+        boxShape.LocalPosition = glm::vec3(0.0f, 0.25f, 0.0f);
+        boxShape.LocalEulerDegrees = glm::vec3(0.0f, 45.0f, 0.0f);
+        boxShape.Size = glm::vec3(0.5f);
+        boxShape.Radius = 0.4f;
+        boxShape.HalfHeight = 0.75f;
+        boxShape.IsSensor = true;
+        boxCollider.Shapes.push_back(boxShape);
+
+        auto& rb = box->AddComponent<XJ::XJRigidBodyComponent>();
+        rb.MotionType = XJ::XJMotionType::Kinematic;
+        rb.Mass = 3.5f;
+        rb.LinearDamping = 0.11f;
+        rb.AngularDamping = 0.22f;
+        rb.GravityFactor = 0.5f;
+        rb.AllowSleep = false;
+        rb.ContinuousCollision = true;
+        rb.Friction = 0.77f;
+        rb.Restitution = 0.33f;
+        rb.LockLinearX = true;
+        rb.LockAngularZ = true;
+        rb.Enabled = false;
+
+        return *XJ::XJSceneAssetSerializer::BuildFromScene(scene);
+    }
+
+    void TestRoundTrip()
+    {
+        const XJ::XJSceneAsset source = BuildPhysicsScene();
+
+        const std::filesystem::path path = TempScenePath("xj_physics_roundtrip.xjscene");
+        Check(XJ::XJSceneAssetSerializer::SaveToFile(source, path), "scene saved");
+
+        auto loaded = XJ::XJSceneAssetSerializer::LoadFromFile(path);
+        Check(loaded != nullptr, "scene loaded");
+        Check(loaded->Entities.size() == source.Entities.size(), "entity count preserved");
+
+        // 找到 Box 实体，逐字段比对
+        const XJ::XJSceneEntityData* boxData = nullptr;
+        for (const auto& entity : loaded->Entities)
+        {
+            if (entity.Name == "Box")
+            {
+                boxData = &entity;
+                break;
+            }
+        }
+
+        Check(boxData != nullptr, "box entity found");
+        Check(boxData->HasRigidBody, "rigid body flag preserved");
+        Check(boxData->HasCollider, "collider flag preserved");
+
+        Check(boxData->RigidBody.MotionType == 1, "motion type preserved");
+        Check(std::abs(boxData->RigidBody.Mass - 3.5f) < 1.0e-5f, "mass preserved");
+        Check(std::abs(boxData->RigidBody.LinearDamping - 0.11f) < 1.0e-5f, "linear damping");
+        Check(std::abs(boxData->RigidBody.AngularDamping - 0.22f) < 1.0e-5f, "angular damping");
+        Check(std::abs(boxData->RigidBody.GravityFactor - 0.5f) < 1.0e-5f, "gravity factor");
+        Check(!boxData->RigidBody.AllowSleep, "allow sleep preserved");
+        Check(boxData->RigidBody.ContinuousCollision, "ccd preserved");
+        Check(std::abs(boxData->RigidBody.Friction - 0.77f) < 1.0e-5f, "friction preserved");
+        Check(std::abs(boxData->RigidBody.Restitution - 0.33f) < 1.0e-5f, "restitution");
+        Check(boxData->RigidBody.LockLinearX, "lock linear x preserved");
+        Check(!boxData->RigidBody.LockLinearY, "lock linear y preserved");
+        Check(boxData->RigidBody.LockAngularZ, "lock angular z preserved");
+        Check(!boxData->RigidBody.Enabled, "enabled preserved");
+
+        Check(boxData->Collider.Shapes.size() == 1, "shape count preserved");
+        const auto& shape = boxData->Collider.Shapes.front();
+        Check(shape.ShapeId == 7, "shape id preserved");
+        Check(shape.Type == 2, "shape type preserved");
+        Check(std::abs(shape.LocalPosition.y - 0.25f) < 1.0e-5f, "shape local pos");
+        Check(std::abs(shape.LocalEuler.y - 45.0f) < 1.0e-5f, "shape local euler");
+        Check(std::abs(shape.Radius - 0.4f) < 1.0e-5f, "shape radius");
+        Check(std::abs(shape.HalfHeight - 0.75f) < 1.0e-5f, "shape half height");
+        Check(shape.IsSensor, "shape sensor flag");
+
+        // 再实例化一次，确认组件回来了
+        XJ::XJScene restored;
+        XJ::XJSceneInstantiateContext context;
+        Check(XJ::XJSceneInstantiator::Instantiate(*loaded, restored, &context),
+            "scene instantiated");
+
+        XJ::XJEntity* restoredBox = nullptr;
+        for (const auto& pair : restored.GetEntities())
+        {
+            if (pair.second && pair.second->XJGetName() == "Box")
+            {
+                restoredBox = pair.second.get();
+                break;
+            }
+        }
+
+        Check(restoredBox != nullptr, "restored box found");
+        Check(restoredBox->HasComponent<XJ::XJRigidBodyComponent>(), "rigid body restored");
+        Check(restoredBox->HasComponent<XJ::XJColliderComponent>(), "collider restored");
+
+        const auto& restoredBody = restoredBox->GetComponent<XJ::XJRigidBodyComponent>();
+        Check(restoredBody.MotionType == XJ::XJMotionType::Kinematic, "restored motion type");
+        Check(std::abs(restoredBody.Mass - 3.5f) < 1.0e-5f, "restored mass");
+        Check(!restoredBody.Enabled, "restored enabled flag");
+
+        const auto& restoredCollider =
+            restoredBox->GetComponent<XJ::XJColliderComponent>();
+        Check(restoredCollider.Shapes.size() == 1, "restored shape count");
+        Check(restoredCollider.Shapes.front().Type == XJ::XJColliderShapeType::Capsule,
+            "restored shape type");
+
+        std::error_code removeError;
+        std::filesystem::remove(path, removeError);
+    }
+
+    // 旧场景（完全没有物理字段）必须能正常打开，且不生成物理组件
+    void TestLegacySceneWithoutPhysics()
+    {
+        const std::filesystem::path path = TempScenePath("xj_physics_legacy.xjscene");
+
+        {
+            std::ofstream out(path, std::ios::trunc);
+            Check(out.is_open(), "legacy scene file created");
+            out << R"({
+  "version": 4,
+  "asset": { "handle": "1", "type": "Scene", "name": "Legacy" },
+  "objects": [
+    {
+      "uuid": "100",
+      "type": "Entity",
+      "name": "PlainBox",
+      "parent": null,
+      "children": [],
+      "components": {
+        "transform": {
+          "uuid": "101",
+          "type": "TransformComponent",
+          "pos": [1.0, 2.0, 3.0],
+          "rot": [0.0, 0.0, 0.0],
+          "scale": [1.0, 1.0, 1.0]
+        }
+      }
+    }
+  ]
+})";
+        }
+
+        auto loaded = XJ::XJSceneAssetSerializer::LoadFromFile(path);
+        Check(loaded != nullptr, "legacy scene loaded");
+        Check(loaded->Entities.size() == 1, "legacy entity count");
+
+        const auto& entity = loaded->Entities.front();
+        Check(!entity.HasRigidBody, "legacy entity has no rigid body");
+        Check(!entity.HasCollider, "legacy entity has no collider");
+        Check(entity.HasTransform, "legacy transform still present");
+
+        XJ::XJScene restored;
+        XJ::XJSceneInstantiateContext context;
+        Check(XJ::XJSceneInstantiator::Instantiate(*loaded, restored, &context),
+            "legacy scene instantiated");
+
+        Check(restored.GetEntities().size() == 1, "legacy entity instantiated");
+
+        std::error_code removeError;
+        std::filesystem::remove(path, removeError);
+    }
+
+    // 反复保存/加载/实例化，检查没有状态残留
+    void TestRepeatedRoundTrip()
+    {
+        for (int round = 0; round < 5; ++round)
+        {
+            const XJ::XJSceneAsset source = BuildPhysicsScene();
+
+            const std::filesystem::path path =
+                TempScenePath("xj_physics_repeat.xjscene");
+
+            Check(XJ::XJSceneAssetSerializer::SaveToFile(source, path),
+                "repeat save succeeds");
+
+            auto loaded = XJ::XJSceneAssetSerializer::LoadFromFile(path);
+            Check(loaded != nullptr, "repeat load succeeds");
+
+            XJ::XJScene restored;
+            XJ::XJSceneInstantiateContext context;
+            Check(XJ::XJSceneInstantiator::Instantiate(*loaded, restored, &context),
+                "repeat instantiate succeeds");
+
+            std::error_code removeError;
+            std::filesystem::remove(path, removeError);
+        }
+    }
+}
+
+int main()
+{
+    TestRoundTrip();
+    TestLegacySceneWithoutPhysics();
+    TestRepeatedRoundTrip();
+
+    spdlog::info("XJPhysicsSerializationTests passed");
+    return EXIT_SUCCESS;
+}

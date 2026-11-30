@@ -14,21 +14,13 @@ namespace XJ
     class XJAssetRegistry;
     class XJScene;
     struct XJInputState;
+    class IXJScriptPhysicsService;
 
     
     class XJScriptSystem final
         : public XJSystem
     {
         public:
-            XJScriptSystem(
-                XJScene& scene,
-                XJAssetRegistry& registry,
-                std::unordered_map<
-                    XJAssetHandle,
-                    XJScriptAssetCacheEntry>
-                    preparedCache = {},
-                XJScriptExecutionLimits limits = {},
-                XJScriptNativeInvoker* nativeInvoker = nullptr);
 
             ~XJScriptSystem() override;
 
@@ -43,6 +35,14 @@ namespace XJ
             // 必须在主线程、VM 未执行时调用。暂停状态也可以调用。
             void SynchronizeSlots();
             void PublishInput(const XJInputState& input, bool enabled);
+
+            XJScriptSystem(
+                XJScene& scene,
+                XJAssetRegistry& registry,
+                std::unordered_map<XJAssetHandle, XJScriptAssetCacheEntry> preparedCache = {},
+                XJScriptExecutionLimits limits = {},
+                XJScriptNativeInvoker* nativeInvoker = nullptr,
+                std::shared_ptr<IXJScriptPhysicsService> physicsService = nullptr);
         private:
             class Impl;
             std::unique_ptr<Impl> mImpl;

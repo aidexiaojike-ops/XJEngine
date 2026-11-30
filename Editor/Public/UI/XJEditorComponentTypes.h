@@ -13,6 +13,8 @@ namespace XJ
         SceneAssetRef,
         Light,
         Script,
+        RigidBody,   
+        Collider,    
     };
 }
 

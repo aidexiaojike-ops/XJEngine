@@ -46,7 +46,7 @@ XJEngine is an experimental C++20 game engine and editor built on Vulkan and EnT
 | **Transform Gizmo interaction** | Nine-part Local/World Gizmo with approximately constant screen size, handle picking, hover/active highlights and single-axis move, rotate and scale dragging with one-shot commit/cancel and Undo |
 | **Scene helpers** | Adaptive world grid, light and camera wireframes, selected-mesh outline, AABB + triangle and camera-wireframe picking, picked-surface orbit pivot |
 | **Play mode** | Runtime scene cloning, Play/Pause/Resume/Stop, runtime inspection and script-slot mutations without editing the source scene |
-| **Physics** | Jolt-backed `XJPhysicsWorld` inside a `XJPhysicsSystem` Play session, driven by `XJRigidBodyComponent` + `XJColliderComponent` (box/sphere/capsule, multi-shape, sensors, axis locks, damping, CCD); dynamic bodies write back to Transform each fixed step |
+| **Physics** | Jolt simulation in Play; scene-persisted rigid bodies and box/sphere/capsule colliders, compound shapes, sensors, axis locks and CCD; ray casts, sphere sweeps/overlaps and entity-pair contact events |
 | **Diagnostics** | spdlog-backed Console, viewport performance snapshots, frame history and material upload statistics |
 
 ## Quick Start
@@ -174,11 +174,15 @@ Operation behavior:
 ### Play mode and scripts
 
 - Play clones the editing scene into a runtime scene; Pause/Resume control simulation and Stop restores the editor selection.
-- `XJPhysicsSystem` runs after scripts on the cloned runtime scene at a default fixed rate of 60 Hz. It synchronizes bodies, applies queued teleports, steps Jolt and writes dynamic poses back to Transform. Stop releases the Jolt world before script teardown.
-- Configure box, sphere and capsule shapes in C++ with `XJColliderComponent`. A collider alone creates a static body; add `XJRigidBodyComponent` to configure motion. A rigid body without a collider is skipped with a warning. Call `MarkPhysicsDirty` after runtime component edits to rebuild the body on the next fixed step, or `RequestTeleport` to queue a pose change before that step's simulation.
 - Runtime Hierarchy/Inspector read runtime snapshots. Script components/slots can be added or removed, enabled/disabled and replaced through runtime requests; synchronization occurs at scheduler safe points, including while paused.
 - Script input requires **Playing**, focused Game and application windows, and no active UI control, text input or popup. Press/release edges are Update-only and suppressed on focus acquisition.
 - Saving `.xjs` source reports the save result and compiler diagnostics to Content Browser. A successful disk save can still contain compile errors; Play preflight rejects invalid scripts. The script editor clears its dirty state only after a successful save response.
+
+### Physics setup and demo
+
+- In Edit mode, use Inspector's **Add Component** to add a **Collider** (a box by default) and optionally a **Rigid Body**. A collider alone creates a static body; a rigid body without a collider is skipped. You can edit motion type, mass, damping, gravity factor, friction, restitution, sleep, CCD and axis locks in Inspector. Individual collider shapes are displayed but not editable there.
+- Save the scene to persist both components in `.xjscene` v4. Play simulates a clone of the scene at a default fixed rate of 60 Hz. Script `OnFixedUpdate` runs before physics, which applies queued commands, steps Jolt, writes dynamic poses back to Transform and publishes contacts. On Stop, script teardown runs before the physics world is released.
+- Open [`SpawnMeshDemo.xjscene`](Resource/Scenes/SpawnMeshDemo.xjscene), enter Play, focus **Game Preview**, then left-click. [`SpawnMesh.xjs`](Resource/Script/SpawnMesh.xjs) spawns an entity using the template mesh and materials and gives it a dynamic rigid body with a box collider. Edit the script slot's `count`, `interval`, `mass`, `spawnPosition` and `halfExtent` fields to vary the result. Stop discards the spawned entities.
 
 ## Architecture
 
@@ -200,6 +204,13 @@ File -> Scanner / Importer -> Asset (CPU) -> Factory -> Render Resource (GPU)
 - Cameras use world position/rotation, local forward `-Z` and up `+Y`. View-matrix reads do not mutate ECS or orbit settings; Free/Orbit controllers submit checked world-pose changes.
 - Scene format **v4** stores local TRS and camera orbit mode/target/radius. Loading v2/v3 migrates legacy yaw/pitch camera poses to parent-relative transforms and rejects unrepresentable poses.
 - `XJSystemScheduler` provides transactional Start/Stop, fixed-step updates with a per-frame cap, and safe-point callbacks for deferred runtime mutations. `XJInput` exposes keyboard/mouse held/pressed/released snapshots and axis queries.
+- The scheduler runs updates in `PrePhysics → Physics → PostPhysics → Default` order, preserving registration order within each phase. Creation still follows registration order and teardown reverses it.
+
+### Physics
+
+- `XJPhysicsSystem` bridges ECS and Jolt. After direct C++ runtime edits to `XJRigidBodyComponent` or `XJColliderComponent`, call `MarkPhysicsDirty` to rebuild the body on the next fixed step.
+- `XJPhysicsQueryService` exposes layer-filtered ray casts, sphere sweeps and sphere overlaps. Cast hits include entity UUID, point, normal and distance; overlaps return deduplicated UUIDs in sorted order.
+- Contacts are reported after a fixed step as `Enter`, `Stay` or `Exit` for entity pairs, with a sensor flag. Compound collider shapes are grouped by entity pair rather than reported separately.
 
 ### Rendering and materials
 
@@ -225,7 +236,9 @@ File -> Scanner / Importer -> Asset (CPU) -> Factory -> Render Resource (GPU)
 - Pipeline: lexer -> parser -> semantic analyzer -> compiler -> bytecode verifier -> runtime. Execution uses instruction budgets, call-depth limits, type/overflow checks, fault isolation, stack traces and re-entrancy protection.
 - `XJScriptValue` supports bool/int/float/string, `Vec3` and `EntityRef`. Vectors support arithmetic, scalar multiplication/division, writable components, compound assignment and prefix/postfix updates.
 - `XJScriptSystem` dispatches `OnCreate`, `OnUpdate`, `OnFixedUpdate` and `OnDestroy`. Entities can hold multiple enabled/disabled slots with stable UUIDs and `[[FieldId("...")]]` field overrides.
-- `XJScriptHostNativeInvoker` injects entity, transform, input and logging services with owner/slot/frame/phase context; services remain available through `OnDestroy`.
+- `XJScriptHostNativeInvoker` injects entity, transform, input, physics and logging services with owner/slot/frame/phase context. Scripts can raycast with `Physics.Raycast`, enumerate sphere overlaps with `Physics.OverlapSphere` and `Physics.OverlapEntityAt`, and queue force, impulse, teleport and linear velocity commands through `RigidBody`.
+- `Physics.ContactEventCount` and `Physics.ContactEventAt` read the script owner's latest fixed-step contact inbox. `ContactEventAt` returns the other entity, not the contact phase or geometry.
+- `Scene.Spawn`, `Entity.AddComponent`, `MeshRenderer.CopyFrom`, `Collider.SetBox` and `RigidBody.SetMass` support runtime object setup. `Input.WasLeftClicked` detects a left-click edge. Each slot can use `Timer.Delay`, `Timer.Repeat`, `Timer.Ready` and `Timer.Cancel`; the spawn demo uses a repeating timer for timed batches.
 - Transform APIs read/write local position/Euler angles/scale and read world values; `TrySetWorldPosition`, `TrySetWorldEulerAngles` and `TrySetWorldScale` report rejected writes without partial changes. Calls support the owner or an explicit `EntityRef`; `Transform.RotateY` rotates about local Y.
 - `Scene.FindByUUID` accepts decimal or `0x` hexadecimal strings. `Entity.Self`, `Entity.IsValid` and `Entity.GetUUID` use session-scoped handles with stale/cross-session protection; a valid UUID with no match returns null.
 - The native signature catalogue is shared by compilation, verification and dispatch. Typed value serialization rejects non-finite numbers; `EntityRef` cannot be persisted, exposed as a public field or stored as a non-null bytecode constant.
@@ -343,6 +356,7 @@ Coverage includes:
 - `XJOutlineNormalsTests` checks the CPU-generated smooth normals used by selected-mesh outlines, including vertices shared by position.
 - `XJPhysicsWorldTests` drives `XJPhysicsWorld` without a GPU: a dynamic box falls onto a static plane, settles at the expected height without X/Z drift, comes to rest and sleeps; repeated initialize/shutdown rounds reuse the process-wide Jolt runtime; and invalid input (creation before init, double initialize, zero/negative delta time, zero half extent, negative mass, zero plane normal) is rejected.
 - `XJPhysicsSystemTests` covers the ECS bridge: a collider-only entity becomes a static body, a collider + dynamic rigid body falls and settles on it, `Enabled=false` creates no body until re-marked dirty, a rigid body without a collider is ignored, mixed sensor flags and six-axis locks are rejected, teleports apply on the next fixed step, destroying an entity removes its body, and repeated create/destroy rounds leave no bodies behind.
+- `XJPhysicsSerializationTests` checks physics component round trips and legacy scenes without physics. `XJSystemSchedulerPhaseTests` checks phase order and lifecycle rollback. `XJPhysicsQueryTests` covers layer filtering, casts, overlaps and compound-hit deduplication. `XJPhysicsContactTests` covers entity-pair contact transitions, sensors and the script inbox. `XJScriptSystemTests` also compiles `SpawnMesh.xjs`.
 
 These tests do not replace manual Vulkan validation or visual viewport checks. Preview transactions are covered at controller/service level; viewport input capture, cancellation triggers and lifecycle paths still need manual integration checks.
 
@@ -356,7 +370,7 @@ These tests do not replace manual Vulkan validation or visual viewport checks. P
 ## Current Limitations
 
 - Gizmo editing is limited to one handle and one entity per drag. Plane/free movement, multi-axis handles, snapping, numeric entry during a drag, a Move/Rotate/Scale operation switch and multi-selection editing are not implemented. Rotation requires a sufficiently visible ring, and nearly view-aligned move/scale axes require a different viewing angle. Scale factors stay positive, so drag-scaling cannot cross zero or flip local reflection signs.
-- The editor runs physics only during Play. Physics components are not yet editable in the Inspector or saved in `.xjscene`. Static planes are available through the lower-level `XJPhysicsWorld` API, not as ECS colliders. Collision/trigger events, joints, ray casts and character controllers are not implemented.
+- The editor simulates physics only during Play. Inspector can add/remove the Collider component but only shows its individual shapes. Static planes are available through the C++ world API, not as ECS collider shapes. Sphere sweeps are C++-only. Joints and character controllers are not implemented.
 - Only Final viewport rendering is implemented; diagnostic render modes remain unavailable.
 - The Windows SDK/DLL build setup still needs platform-specific adaptation for Linux/macOS.
 - Lit is basic forward lighting; full PBR, shadows, post-processing and skeletal animation are not implemented.
@@ -372,6 +386,8 @@ Status, not a release schedule:
 - [x] Unified quaternion transforms, scene v4 migration and Local/World numeric editing
 - [x] Adaptive world grid and Transform Gizmo visualization
 - [x] Gizmo handle picking/highlights and Local/World single-axis move, rotate and scale dragging with commit/cancel
+- [x] Scene-persisted physics components, Play queries and contacts, and scripted rigid-body spawning
+- [ ] Per-shape Collider editing in Inspector
 - [ ] Gizmo plane/free movement, snapping, operation switching and multi-selection editing
 - [ ] Additional viewport render modes
 - [ ] PBR, shadows and post-processing
@@ -388,7 +404,7 @@ Status, not a release schedule:
 - Follow surrounding naming/include-guard conventions. Log diagnostics with `spdlog::`; when propagation is required, log and then throw a standard exception.
 - Submit focused pull requests with relevant tests and matching English/Chinese documentation. Report reproduction steps, build configuration and logs through [GitHub Issues](https://github.com/aidexiaojike-ops/XJEngine/issues).
 
-Dependencies include GLFW, EnTT, GLM, spdlog, stb_image, tinyobjloader, tinygltf, Dear ImGui, nlohmann/json, SPIRV-Reflect, Jolt Physics 5.7.0 and the Vulkan SDK. Jolt is built as a private static library by [`cmake/JoltPhysics.cmake`](cmake/JoltPhysics.cmake) and linked to Core, so no Jolt header appears in public engine headers. `XJPhysicsWorld` exposes static planes, static/dynamic boxes, dynamic spheres, a generic multi-shape body creation path, teleport/velocity setters, fixed-step simulation and pose/velocity queries. `XJPhysicsSystem` bridges it into the ECS during Play; physics components are not serialized yet. Thanks to their authors and maintainers; see `ThirdParty/` for the bundled projects.
+Dependencies include GLFW, EnTT, GLM, spdlog, stb_image, tinyobjloader, tinygltf, Dear ImGui, nlohmann/json, SPIRV-Reflect, Jolt Physics 5.7.0 and the Vulkan SDK. Jolt is built as a private static library by [`cmake/JoltPhysics.cmake`](cmake/JoltPhysics.cmake) and linked to Core without exposing Jolt headers in public engine APIs. Thanks to their authors and maintainers; see `ThirdParty/` for the bundled projects.
 
 ## License
 

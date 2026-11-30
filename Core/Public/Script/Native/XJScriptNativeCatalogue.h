@@ -25,15 +25,33 @@ namespace XJ
         // 200..223：12 个 Transform 操作，每个包含 Owner/EntityRef 两种形式。
         TransformApiBegin = 200,
 
+        // ---- Physics ----
+        // 必须放在 200..223 段之外：那段被 Invoke 直接路由到 InvokeTransform，
+        // 而且 Transform 循环会生成同号 ID，导致 catalogue 判定重复。
+        PhysicsRaycast = 600,
+        PhysicsOverlapSphere,
+        PhysicsOverlapEntityAt,
+
+        PhysicsAddForce,
+        PhysicsAddImpulse,
+        PhysicsTeleport,
+        PhysicsSetVelocity,
+
+        PhysicsContactEventCount,
+        PhysicsContactEventAt,
+
         SceneFindByUUID = 300,
         EntityIsValid = 301,
         EntityGetUUID = 302,
         EntitySelf = 303,
+        SceneSpawn = 304, EntityAddComponent, MeshCopyFrom, ColliderSetBox, RigidBodySetMass,
+        TimerDelay = 700, TimerRepeat, TimerReady, TimerCancel,
 
         InputGetAxis = 400,
         InputIsKeyHeld = 401,
         InputWasKeyPressed = 402,
         InputWasKeyReleased = 403,
+        InputLeftClicked = 404,
 
         LogInfo = 500,
         LogWarn = 501,
@@ -190,6 +208,16 @@ namespace XJ
 
         std::vector<XJScriptNativeDescriptor> descriptors
         {
+            {Id::SceneSpawn, "Scene", "Spawn", Type::EntityRef, {Type::String, Type::Vec3}},
+            {Id::EntityAddComponent, "Entity", "AddComponent", Type::Bool, {Type::EntityRef, Type::String}},
+            {Id::MeshCopyFrom, "MeshRenderer", "CopyFrom", Type::Bool, {Type::EntityRef, Type::EntityRef}},
+            {Id::ColliderSetBox, "Collider", "SetBox", Type::Bool, {Type::EntityRef, Type::Vec3}},
+            {Id::RigidBodySetMass, "RigidBody", "SetMass", Type::Bool, {Type::EntityRef, Type::Float}},
+            {Id::InputLeftClicked, "Input", "WasLeftClicked", Type::Bool, {}},
+            {Id::TimerDelay, "Timer", "Delay", Type::Int, {Type::Float}},
+            {Id::TimerRepeat, "Timer", "Repeat", Type::Int, {Type::Float}},
+            {Id::TimerReady, "Timer", "Ready", Type::Bool, {Type::Int}},
+            {Id::TimerCancel, "Timer", "Cancel", Type::Bool, {Type::Int}},
             {
                 Id::TransformRotateY,
                 "Transform",
@@ -261,6 +289,76 @@ namespace XJ
                 "WasKeyReleased",
                 Type::Bool,
                 {Type::String}
+            },
+
+            // ---- Physics ----
+            // 查询：命中返回 EntityRef，未命中返回空引用。
+            {
+                Id::PhysicsRaycast,
+                "Physics",
+                "Raycast",
+                Type::EntityRef,
+                {Type::Vec3, Type::Vec3, Type::Float, Type::Int}
+            },
+            {
+                Id::PhysicsOverlapSphere,
+                "Physics",
+                "OverlapSphere",
+                Type::Int,
+                {Type::Vec3, Type::Float, Type::Int}
+            },
+            {
+                Id::PhysicsOverlapEntityAt,
+                "Physics",
+                "OverlapEntityAt",
+                Type::EntityRef,
+                {Type::Int}
+            },
+
+            // 命令：入队，下一次固定步执行。
+            {
+                Id::PhysicsAddForce,
+                "RigidBody",
+                "AddForce",
+                Type::Bool,
+                {Type::EntityRef, Type::Vec3}
+            },
+            {
+                Id::PhysicsAddImpulse,
+                "RigidBody",
+                "AddImpulse",
+                Type::Bool,
+                {Type::EntityRef, Type::Vec3}
+            },
+            {
+                Id::PhysicsTeleport,
+                "RigidBody",
+                "Teleport",
+                Type::Bool,
+                {Type::EntityRef, Type::Vec3, Type::Vec3}
+            },
+            {
+                Id::PhysicsSetVelocity,
+                "RigidBody",
+                "SetVelocity",
+                Type::Bool,
+                {Type::EntityRef, Type::Vec3}
+            },
+
+            // 接触事件收件箱。
+            {
+                Id::PhysicsContactEventCount,
+                "Physics",
+                "ContactEventCount",
+                Type::Int,
+                {}
+            },
+            {
+                Id::PhysicsContactEventAt,
+                "Physics",
+                "ContactEventAt",
+                Type::Int,
+                {Type::Int}
             },
 
             {

@@ -1,5 +1,10 @@
 #include "Script/Runtime/XJScriptHostNativeInvoker.h"
 
+#include "ECS/Component/XJTransformComponent.h"
+#include "Physics/XJPhysicsEntityTypes.h"
+#include "Script/Runtime/XJScriptTimers.h"
+
+#include <string>
 #include <utility>
 
 namespace XJ
@@ -172,6 +177,24 @@ namespace XJ
 
         switch (functionId)
         {
+            case Id::InputLeftClicked:
+                return mServices.Input ? NativeResult::Success(mServices.Input->WasLeftClicked(context.Call.Phase)) : Unavailable("Input");
+            case Id::TimerDelay: case Id::TimerRepeat: case Id::TimerReady: case Id::TimerCancel:
+                if (!context.Timers) return Unavailable("Timer");
+                if (functionId == Id::TimerReady) return NativeResult::Success(context.Timers->Consume(std::get<int64_t>(arguments[0])));
+                if (functionId == Id::TimerCancel) return NativeResult::Success(context.Timers->Cancel(std::get<int64_t>(arguments[0])));
+                return NativeResult::Success(context.Timers->Start(std::get<double>(arguments[0]), functionId == Id::TimerRepeat));
+            case Id::SceneSpawn: case Id::EntityAddComponent: case Id::MeshCopyFrom: case Id::ColliderSetBox: case Id::RigidBodySetMass:
+            {
+                auto* objects = mServices.Objects.get();
+                if (!objects) return Unavailable("Scene objects");
+                if (functionId == Id::SceneSpawn) return NativeResult::Success(objects->Spawn(std::get<std::string>(arguments[0]), std::get<XJScriptVec3>(arguments[1])));
+                auto target = std::get<XJScriptEntityRef>(arguments[0]);
+                if (functionId == Id::EntityAddComponent) return NativeResult::Success(objects->AddComponent(target, std::get<std::string>(arguments[1])));
+                if (functionId == Id::MeshCopyFrom) return NativeResult::Success(objects->CopyRenderer(target, std::get<XJScriptEntityRef>(arguments[1])));
+                if (functionId == Id::ColliderSetBox) return NativeResult::Success(objects->SetBox(target, std::get<XJScriptVec3>(arguments[1])));
+                return NativeResult::Success(objects->SetMass(target, std::get<double>(arguments[1])));
+            }
             case Id::TransformRotateY:
             {
                 if (!mServices.Transforms)
@@ -274,6 +297,148 @@ namespace XJ
                         context.Call.Phase));
             }
 
+            // ---------------- Physics ----------------
+
+            case Id::PhysicsRaycast:
+            {
+                if (!mServices.Physics)
+                    return Unavailable("Physics");
+
+                const XJUUID hit = mServices.Physics->Raycast(
+                    std::get<XJScriptVec3>(arguments[0]),
+                    std::get<XJScriptVec3>(arguments[1]),
+                    std::get<double>(arguments[2]),
+                    static_cast<uint32_t>(std::get<int64_t>(arguments[3])));
+
+                return MakeEntityRefResult(hit);
+            }
+
+            case Id::PhysicsOverlapSphere:
+            {
+                if (!mServices.Physics)
+                    return Unavailable("Physics");
+
+                const uint32_t count = mServices.Physics->OverlapSphere(
+                    std::get<XJScriptVec3>(arguments[0]),
+                    std::get<double>(arguments[1]),
+                    static_cast<uint32_t>(std::get<int64_t>(arguments[2])));
+
+                return NativeResult::Success(static_cast<int64_t>(count));
+            }
+
+            case Id::PhysicsOverlapEntityAt:
+            {
+                if (!mServices.Physics)
+                    return Unavailable("Physics");
+
+                const int64_t index = std::get<int64_t>(arguments[0]);
+                if (index < 0)
+                {
+                    return NativeResult::Failure(
+                        XJScriptNativeErrorCode::InvalidArguments,
+                        "OverlapEntityAt index must be non-negative");
+                }
+
+                const XJUUID entity =
+                    mServices.Physics->OverlapEntityAt(static_cast<uint32_t>(index));
+
+                return MakeEntityRefResult(entity);
+            }
+
+            case Id::PhysicsAddForce:
+            case Id::PhysicsAddImpulse:
+            case Id::PhysicsSetVelocity:
+            {
+                if (!mServices.Physics)
+                    return Unavailable("Physics");
+
+                XJUUID target{};
+                if (!ResolveEntityArgument(arguments[0], target))
+                {
+                    return NativeResult::Failure(
+                        XJScriptNativeErrorCode::MissingEntity,
+                        "Entity reference is invalid or expired");
+                }
+
+                const auto& vector = std::get<XJScriptVec3>(arguments[1]);
+
+                bool applied = false;
+                if (functionId == Id::PhysicsAddForce)
+                    applied = mServices.Physics->AddForce(target, vector);
+                else if (functionId == Id::PhysicsAddImpulse)
+                    applied = mServices.Physics->AddImpulse(target, vector);
+                else
+                    applied = mServices.Physics->SetLinearVelocity(target, vector);
+
+                return NativeResult::Success(applied);
+            }
+
+            case Id::PhysicsTeleport:
+            {
+                if (!mServices.Physics)
+                    return Unavailable("Physics");
+
+                XJUUID target{};
+                if (!ResolveEntityArgument(arguments[0], target))
+                {
+                    return NativeResult::Failure(
+                        XJScriptNativeErrorCode::MissingEntity,
+                        "Entity reference is invalid or expired");
+                }
+
+                const bool applied = mServices.Physics->Teleport(
+                    target,
+                    std::get<XJScriptVec3>(arguments[1]),
+                    std::get<XJScriptVec3>(arguments[2]));
+
+                return NativeResult::Success(applied);
+            }
+
+            case Id::PhysicsContactEventCount:
+            {
+                if (!mServices.Physics)
+                    return Unavailable("Physics");
+
+                return NativeResult::Success(
+                    static_cast<int64_t>(mServices.Physics->ContactEventCount()));
+            }
+
+            case Id::PhysicsContactEventAt:
+            {
+                if (!mServices.Physics)
+                    return Unavailable("Physics");
+
+                const int64_t index = std::get<int64_t>(arguments[0]);
+                if (index < 0)
+                {
+                    return NativeResult::Failure(
+                        XJScriptNativeErrorCode::InvalidArguments,
+                        "ContactEventAt index must be non-negative");
+                }
+
+                XJPhysicsContactEvent event;
+                if (!mServices.Physics->ContactEventAt(
+                        static_cast<uint32_t>(index), event))
+                {
+                    return NativeResult::Failure(
+                        XJScriptNativeErrorCode::InvalidArguments,
+                        "Contact event index is out of range");
+                }
+
+                // 返回对方实体（EntityA 为调用方时返回 EntityB，反之亦然）。
+                // 脚本最常问的是"我和谁撞了"。
+                XJUUID owner{0};
+                if (!ResolveEntityArgument(context.Call.Owner, owner) ||
+                    (event.EntityA != owner && event.EntityB != owner))
+                    return NativeResult::Failure(XJScriptNativeErrorCode::InvalidArguments,
+                        "Contact event does not belong to caller");
+
+                const XJUUID other =
+                    (owner != 0 && event.EntityA == owner) ? event.EntityB : event.EntityA;
+
+                return MakeEntityRefResult(other);
+            }
+
             case Id::LogInfo:
             case Id::LogWarn:
             case Id::LogError:
@@ -306,6 +471,54 @@ namespace XJ
         return NativeResult::Failure(
             XJScriptNativeErrorCode::UnsupportedFunction,
             "Native function is not handled by the host dispatcher");
+    }
+
+    bool XJScriptHostNativeInvoker::ResolveEntityArgument(
+        const XJScriptValue& value, XJUUID& outEntity) const
+    {
+        outEntity = XJUUID(0);
+
+        if (!mServices.Entities)
+            return false;
+
+        const auto& reference = std::get<XJScriptEntityRef>(value);
+        if (reference.IsNull())
+            return false;
+
+        // 通过实体服务解析：它会校验 ScopeId 和 Generation，
+        // 并且能感知实体是否已被销毁。
+        const auto uuidText = mServices.Entities->GetUUID(reference);
+        if (!uuidText.IsValid() || !uuidText.Value.has_value())
+            return false;
+
+        try
+        {
+            const uint64_t raw = std::stoull(*uuidText.Value);
+            if (raw == 0)
+                return false;
+
+            outEntity = XJUUID(raw);
+            return true;
+        }
+        catch (const std::exception&)
+        {
+            return false;
+        }
+    }
+
+    XJScriptNativeInvokeResult XJScriptHostNativeInvoker::MakeEntityRefResult(
+        XJUUID entity) const
+    {
+        if (entity == XJUUID(0) || !mServices.Entities)
+            return NativeResult::Success(XJScriptEntityRef{});
+
+        const auto found = mServices.Entities->FindByUUID(
+            std::to_string(static_cast<uint64_t>(entity)));
+
+        if (!found.IsValid() || !found.Value.has_value())
+            return NativeResult::Success(XJScriptEntityRef{});
+
+        return NativeResult::Success(*found.Value);
     }
     
 }

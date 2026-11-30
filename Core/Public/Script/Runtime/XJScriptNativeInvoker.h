@@ -13,6 +13,7 @@
 namespace XJ
 {
     class XJEntity;
+    class XJScriptTimers;
 
     // Native 调用时由 ScriptSystem 提供的引擎上下文。
     // VM 本身不直接依赖 ECS。
@@ -23,6 +24,7 @@ namespace XJ
 
         // 新 Dispatcher 使用这个上下文，不从 VM 访问 ECS。
         XJScriptCallContext Call;
+        XJScriptTimers* Timers = nullptr;
     };
 
     enum class XJScriptNativeErrorCode
