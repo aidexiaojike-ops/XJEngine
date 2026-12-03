@@ -1,4 +1,9 @@
 #include "Services/XJEditorAssetService.h"
+#include "Services/XJEditorSceneService.h"
+#include "ECS/XJEntity.h"
+#include "ECS/Component/XJLightComponent.h"
+#include "ECS/Component/XJRigidBodyComponent.h"
+#include "ECS/Component/XJTransformComponent.h"
 
 #include "Asset/XJAssetRegistry.h"
 #include "Asset/Importer/XJScriptAssetCompiler.h"
@@ -48,6 +53,7 @@ namespace
         state.Selection.SelectedAsset = 0;
         state.Selection.HighlightedEntities.clear();
         state.RuntimeScriptRequests.push_back({});
+        state.RuntimeInspectorEdits.push_back({});
 
         // Resume/Pause 不得覆盖进入 Play 前保存的编辑器选择。
         workspace.SetRuntimeScene(runtime.get());
@@ -58,12 +64,40 @@ namespace
               "expired runtime scene is not exposed as a dangling pointer");
         workspace.SetRuntimeScene(nullptr);
         workspace.SetMode(XJ::XJEditorWorkspaceMode::Edit);
-        Check(!state.RuntimeInspection && state.RuntimeScriptRequests.empty(),
+        Check(!state.RuntimeInspection && state.RuntimeScriptRequests.empty() && state.RuntimeInspectorEdits.empty(),
               "stop clears runtime inspection and queued commands");
         Check(state.Selection.SelectedEntity == 123 &&
               state.Selection.SelectedAsset == 456 &&
               state.Selection.HighlightedEntities.count(123) == 1,
               "stop restores editor selection and highlights");
+    }
+    void TestRuntimeInspectorFields()
+    {
+        XJ::XJScene editor, runtime;
+        const XJ::XJUUID id{321};
+        auto* original = editor.CreateEntityWithUUIDAndTransform(id, "Original");
+        auto* live = runtime.CreateEntityWithUUIDAndTransform(id, "Live");
+        auto& light = live->AddComponent<XJ::XJLightComponent>();
+        XJ::XJRuntimeInspectorEdit edit;
+        edit.EntityId = 321;
+        edit.LocalPosition = glm::vec3{1,2,3};
+        edit.LocalRotationDegrees = glm::vec3{0,30,0};
+        edit.LocalScale = glm::vec3{2,3,4};
+        edit.LightIntensity = 0.0f;
+        XJ::XJEditorSceneService::ApplyRuntimeInspectorEdit(runtime, edit);
+        const auto& transform = live->GetComponent<XJ::XJTransformComponent>();
+        Check(transform.GetLocalPosition() == *edit.LocalPosition &&
+              transform.GetLocalScale() == *edit.LocalScale &&
+              glm::length(transform.GetLocalEulerAngles() - *edit.LocalRotationDegrees) < 0.001f &&
+              light.XJGetIntensity() == 0.0f, "runtime local transform and zero light intensity applied");
+        Check(original->GetComponent<XJ::XJTransformComponent>().GetLocalPosition() == glm::vec3{0},
+              "same UUID in editor scene remains unchanged");
+        live->AddComponent<XJ::XJRigidBodyComponent>();
+        edit.LocalPosition = glm::vec3{99};
+        edit.LightIntensity = 4.0f;
+        XJ::XJEditorSceneService::ApplyRuntimeInspectorEdit(runtime, edit);
+        Check(transform.GetLocalPosition() == glm::vec3{1,2,3} && light.XJGetIntensity() == 4.0f,
+              "physics transform remains read-only while light is editable");
     }
 }
 
@@ -112,6 +146,7 @@ int main()
           "saved source compiles");
 
     TestRuntimeBinding();
+    TestRuntimeInspectorFields();
     std::filesystem::remove_all(root, ec);
     spdlog::info("XJEditor script asset tests passed.");
     return EXIT_SUCCESS;

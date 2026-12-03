@@ -155,8 +155,7 @@ namespace XJ
         const auto& gizmo = mState->TransformGizmo;
 
         if (!gizmo.Visible ||
-            mState->WorkspaceReadOnly ||
-            mState->RuntimeInspection ||
+            (mState->WorkspaceReadOnly && !mState->RuntimeInspection) ||
             !mState->TransformTools.CanChangeSpace ||
             gizmo.EntityId !=
                 mState->Selection.SelectedEntity ||

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ECS/XJUUID.h"
+#include "Physics/XJPhysicsTypes.h"
 #include <glm/vec3.hpp>
 #include <glm/gtc/quaternion.hpp>
 
@@ -62,6 +63,33 @@ namespace XJ
         glm::dvec3 Vector{ 0.0 };                         // 力 / 冲量 / 速度
         glm::dvec3 Position{ 0.0 };                       // Teleport 目标
         glm::dquat Rotation{ 1.0, 0.0, 0.0, 0.0 };        // Teleport 目标
+    };
+
+    
+    // 关节配置。
+    // 两个实体都用 UUID 指向，保持和命令队列一致的风格。
+    struct XJPhysicsJointDesc
+    {
+        XJPhysicsJointType Type = XJPhysicsJointType::Fixed;
+
+        XJUUID EntityA{ 0 };
+        XJUUID EntityB{ 0 };
+
+        // 世界空间锚点。Fixed / Point / Distance 用这两个点。
+        glm::dvec3 WorldAnchorA{ 0.0 };
+        glm::dvec3 WorldAnchorB{ 0.0 };
+
+        // Hinge 专用：铰链轴与参考法线（世界空间，需正交）。
+        glm::dvec3 HingeAxis{ 0.0, 1.0, 0.0 };
+        glm::dvec3 HingeNormal{ 1.0, 0.0, 0.0 };
+
+        // Hinge 角度限制（弧度）。默认不限制。
+        double LimitMinRadians = -3.14159265358979323846;
+        double LimitMaxRadians = 3.14159265358979323846;
+
+        // Distance 专用：允许的距离范围。负值表示用初始距离。
+        double MinDistance = -1.0;
+        double MaxDistance = -1.0;
     };
 
 }

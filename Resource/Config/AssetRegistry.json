@@ -55,6 +55,13 @@
     "source": "Script/MoveTarget.xjs",
     "type": 6
   },
+  "3932127361484636162": {
+    "handle": 3932127361484636162,
+    "imported": "",
+    "name": "PlayerMove",
+    "source": "Scenes/PlayerMove.xjscene",
+    "type": 4
+  },
   "536870913": {
     "handle": 536870913,
     "imported": "",
@@ -124,6 +131,13 @@
     "name": "Lit",
     "source": "Shader/Lit.xjshader",
     "type": 5
+  },
+  "8156790039258714641": {
+    "handle": 8156790039258714641,
+    "imported": "",
+    "name": "PlayerPush",
+    "source": "Script/PlayerPush.xjs",
+    "type": 6
   },
   "8557768953746195919": {
     "handle": 8557768953746195919,

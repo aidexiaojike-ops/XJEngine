@@ -40,9 +40,10 @@ namespace XJ
             bool bSwapchainTarget = false; // 标志是否为交换链目标
             bool bBeginRenderTarget = false; // 标志是否已开始渲染目标
 
-            // 注入的场景：Game Preview 在 Play 态指向运行时克隆，
-            // 相机必须在自己的 Scene 中解析，而非全局编辑场景。
+            // Render content and camera may belong to different scenes.
             XJScene* mScene = nullptr;
+            XJScene* mCameraSource = nullptr;
+            std::weak_ptr<void> mCameraSourceLifetime;
 
             // 只保存摄像机实体 ID，不保存 XJEntity*。
              // 场景销毁或实体删除后，XJGetCamera() 会从当前 scene 查询，查不到就返回 nullptr。
@@ -107,7 +108,7 @@ namespace XJ
             }
             
             //把 scene 注入该 RenderTarget 挂载的所有材质系统。
-            void SetScene(XJScene* scene);
+            void SetScene(XJScene* scene, XJScene* cameraSource = nullptr);
 
             bool IsValid() const
             {

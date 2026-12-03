@@ -37,6 +37,18 @@ namespace XJ
         // 触发器标志。
         // 同一组件的所有 Shape 必须一致，混合会被物理系统拒绝。
         bool IsSensor = false;
+        // true = 用实体上的渲染网格（XJSurfaceMaterialComponent）顶点
+        // 自动构建 TriangleMesh / ConvexHull，不需要手填点集。
+        //
+        // 优先级：
+        //   bUseRenderMesh == true  -> 从网格资产取顶点（Type 会被强制解释为
+        //                              TriangleMesh，Static 时使用）
+        //   bUseRenderMesh == false -> 用 Size/Radius/HalfHeight 手工形状
+        bool bUseRenderMesh = false;
+
+        // bUseRenderMesh 时，凸包模式下最多取多少个顶点。
+        // 顶点太多会拖慢 hull 构建。0 = 不限制。
+        uint32_t MaxHullPoints = 256;
     };
 
     // 碰撞体配置组件。
@@ -50,6 +62,7 @@ namespace XJ
     {
         public:
             std::vector<XJColliderShape> Shapes;
+            unsigned LayerId = 32;
             // 所有子形状的 IsSensor 是否一致。
             // 空列表返回 true（没有形状时不需要校验）。
             bool HasConsistentSensorFlag() const

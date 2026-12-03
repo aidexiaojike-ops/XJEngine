@@ -33,10 +33,11 @@ namespace XJ
             {
                 mPreviewCamera = camera;
             }
-            void SetScene(XJScene* scene)
+            XJScene* GetDisplayedScene() const { return mScene; }
+            void SetScene(XJScene* scene, XJScene* cameraSource = nullptr)
             {
                 mScene = scene;
-                mSurface.SetScene(scene);
+                mSurface.SetScene(scene, cameraSource);
             }
 
             using AssetDropCallback = std::function<void(const XJAssetDragPayload&)>;

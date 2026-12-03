@@ -3,6 +3,8 @@
 
 #include "Runtime/XJEditorPlayState.h"
 #include "Diagnostics/XJPerformanceData.h"
+#include "Physics/XJPhysicsLayers.h"
+#include "Physics/XJPhysicsDiagnostics.h"
 
 #include <functional>
 #include <memory>
@@ -32,7 +34,9 @@ namespace XJ
                 const XJScene& editorScene,
                 XJAssetRegistry& registry,
                 const std::shared_ptr<XJTexture>& defaultTexture,
-                const std::shared_ptr<XJSampler>& defaultSampler);
+                const std::shared_ptr<XJSampler>& defaultSampler, const XJPhysicsLayers& layers = {});
+            XJPhysicsStatistics GetPhysicsStatistics() const;
+            void GetPhysicsWire(XJPhysicsDebugFrame& frame) const;
             bool Pause();
             bool Resume();
             void Update(float deltaTime);

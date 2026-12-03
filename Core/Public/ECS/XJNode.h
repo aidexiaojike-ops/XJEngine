@@ -15,6 +15,7 @@ namespace XJ
             //哈希表要用到的
             XJUUID mUUID = 0;
             std::string mName;
+            bool mActiveSelf = true;
 
             XJNode *mParent = nullptr;//父级
             std::vector<XJNode*> mChildren;//子集
@@ -30,6 +31,9 @@ namespace XJ
             const std::vector<XJNode *> &XJGetChildren() const;
             // bool HasParent();
             bool HasParent() const;
+            bool IsActiveSelf() const { return mActiveSelf; }
+            void SetActiveSelf(bool active) { mActiveSelf = active; }
+            bool IsActiveInHierarchy() const;
             bool HasChildren();
             void XJSetParent(XJNode *node) { mParent = node;};
             XJNode *XJGetParent() const {return mParent;};

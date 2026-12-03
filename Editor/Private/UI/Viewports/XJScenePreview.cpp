@@ -1,5 +1,6 @@
 #include "UI/Viewports/XJScenePreview.h"
 #include "UI/XJTransformToolWidgets.h"
+#include "UI/XJViewportDisplayWidgets.h"
 
 #include "ECS/XJEntity.h"
 #include "ECS/Component/XJCameraComponent.h"
@@ -50,8 +51,7 @@ namespace XJ
             !ImGui::IsMousePosValid() ||
             popupOpen ||
             !state.GizmoRendered.Valid ||
-            state.WorkspaceReadOnly ||
-            state.RuntimeInspection;
+            (state.WorkspaceReadOnly && !state.RuntimeInspection);
 
         input.Frame = state.GizmoRendered;
 
@@ -287,9 +287,11 @@ namespace XJ
         {
             mFocused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 
+            bool displayMenuOpen = false;
             if (mUIState)
             {
                 XJTransformToolWidgets::DrawSpaceButton(*mUIState);
+                displayMenuOpen = XJViewportDisplayWidgets::DrawMenu(*mUIState, XJEditorViewportId::Scene);
                 ImGui::Separator();
             }
 
@@ -370,6 +372,8 @@ namespace XJ
                         }
                         ImGui::EndDragDropTarget();
                     }
+                    if (mUIState && !displayMenuOpen)
+                        XJViewportDisplayWidgets::DrawPerformance(*mUIState, XJEditorViewportId::Scene, imageMin, avail);
                 }
                 else
                 {

@@ -298,6 +298,19 @@ namespace XJ
             }
 
             // ---------------- Physics ----------------
+            case Id::PhysicsOverlapSphere:
+            {
+                if (!mServices.Physics)
+                    return Unavailable("Physics");
+
+                const uint32_t count = mServices.Physics->OverlapSphere(
+                    std::get<XJScriptVec3>(arguments[0]),
+                    std::get<double>(arguments[1]),
+                    static_cast<uint32_t>(std::get<int64_t>(arguments[2])));
+
+                return NativeResult::Success(static_cast<int64_t>(count));
+            }
+
 
             case Id::PhysicsRaycast:
             {
@@ -313,19 +326,7 @@ namespace XJ
                 return MakeEntityRefResult(hit);
             }
 
-            case Id::PhysicsOverlapSphere:
-            {
-                if (!mServices.Physics)
-                    return Unavailable("Physics");
-
-                const uint32_t count = mServices.Physics->OverlapSphere(
-                    std::get<XJScriptVec3>(arguments[0]),
-                    std::get<double>(arguments[1]),
-                    static_cast<uint32_t>(std::get<int64_t>(arguments[2])));
-
-                return NativeResult::Success(static_cast<int64_t>(count));
-            }
-
+     
             case Id::PhysicsOverlapEntityAt:
             {
                 if (!mServices.Physics)
@@ -343,6 +344,15 @@ namespace XJ
                     mServices.Physics->OverlapEntityAt(static_cast<uint32_t>(index));
 
                 return MakeEntityRefResult(entity);
+            }
+
+            case Id::CharacterMove:
+            {
+                if (!mServices.Physics) return Unavailable("Physics");
+                XJUUID owner{0};
+                if (!ResolveEntityArgument(context.Call.Owner, owner))
+                    return NativeResult::Failure(XJScriptNativeErrorCode::MissingEntity, "Invalid character owner");
+                return NativeResult::Success(mServices.Physics->MoveCharacter(owner, std::get<XJScriptVec3>(arguments[0])));
             }
 
             case Id::PhysicsAddForce:

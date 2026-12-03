@@ -1,4 +1,5 @@
 #include "Render/Material/XJSurfaceMaterialRenderItemBuilder.h"
+#include "ECS/XJEntity.h"
 
 #include "ECS/XJScene.h"
 #include "ECS/Component/XJTransformComponent.h"
@@ -24,6 +25,7 @@ namespace XJ
         view.each([&outItems](const auto& entity, const XJTransformComponent& transComp, const XJSurfaceMaterialComponent& matComp)
         {
             (void)entity;
+            if (!transComp.XJGetOwner()->IsActiveInHierarchy()) return;
 
             glm::mat4 worldMatrix;
             if (transComp.ReadWorldMatrix(worldMatrix) != XJTransformStatus::Success)

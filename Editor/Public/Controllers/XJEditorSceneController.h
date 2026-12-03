@@ -33,13 +33,15 @@ namespace XJ
     class XJEditorSceneController
     {
         public:
+            enum class Target { Editor, Runtime };
+            explicit XJEditorSceneController(Target target = Target::Editor) : mTarget(target) {}
             //==========================================================
             // 回调类型定义
             //==========================================================
             using BeforeDeleteCallback = std::function<void(XJScene& scene, const std::vector<XJEditorEntityId>& ids)>;/// 场景中即将删除某些实体时的回调
             using AfterMutationCallback = std::function<void()>;//修改场景后刷新UI
            
-            using BeforeOpenSceneCallback = std::function<void()>;//打开场景之前（保存之前场景，清理状态）
+            using BeforeOpenSceneCallback = std::function<void(bool restoringHistory)>;
             using AfterOpenSceneCallback = std::function<void(XJScene& scene)>;//打开场景之后  加载ecs修改ui
             
             using CanDeleteEntityCallback = std::function<bool(XJEditorEntityId id)>;//是否能删除ID
@@ -122,6 +124,9 @@ namespace XJ
             }
         
         private:
+            Target mTarget;
+            std::weak_ptr<void> mSceneLifetime;
+            bool CanPreview(const XJEditorUIState& state, XJEditorEntityId id) const;
             struct MaterialHistorySnapshot
             {
                 XJAssetHandle Handle = 0;

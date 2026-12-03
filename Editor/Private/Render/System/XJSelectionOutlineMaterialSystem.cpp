@@ -281,7 +281,7 @@ namespace XJ
 
         XJEntity* entity = scene->FindEntityByUUID(XJUUID{selected});
 
-        if (!entity ||
+        if (!entity || !entity->IsActiveInHierarchy() ||
             !entity->IsValid() ||
             !entity->HasComponent<XJTransformComponent>() ||
             !entity->HasComponent<XJSurfaceMaterialComponent>())

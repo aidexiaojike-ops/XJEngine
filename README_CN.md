@@ -46,7 +46,7 @@ XJEngine 是一个基于 Vulkan 和 EnTT 的实验性 C++20 游戏引擎与编�
 | **Transform Gizmo 交互** | 九部件 Local/World Gizmo、近似固定屏幕尺寸、手柄拾取、悬停/活动高亮，以及可一次性提交/取消并进入 Undo 的单轴移动、旋转和缩放拖拽 |
 | **Scene 辅助显示** | 自适应世界网格、灯光与相机线框、选中 Mesh 轮廓、AABB + 三角形及相机线框拾取、以命中表面点为轨道旋转中心 |
 | **Play 模式** | 运行时场景克隆、Play/Pause/Resume/Stop、运行时检查与脚本槽修改，不直接编辑源场景 |
-| **物理** | Play 中的 Jolt 模拟；场景持久化刚体及盒、球、胶囊碰撞体，支持多形状、传感器、轴向锁和 CCD；提供射线检测、球形扫掠与重叠查询、实体对接触事件 |
+| **物理** | Play 中的 Jolt 模拟；场景持久化刚体、复合碰撞体和角色控制器；支持形状编辑、渲染网格碰撞、32 层碰撞矩阵、查询、接触事件与碰撞线框 |
 | **诊断** | 基于 spdlog 的 Console、视口性能快照、帧历史与材质上传统计 |
 
 ## 快速开始
@@ -127,17 +127,17 @@ Windows 下用户 UI 状态跟随可执行文件目录，不依赖启动工作�
 ### 场景与资产编辑
 
 1. 在 **Hierarchy** 中选择实体，或在 **Scene Preview** 中点击场景几何体或相机线框。几何体拾取先进行世界空间 AABB 粗筛，再执行 CPU 射线-三角形检测。
-2. 在 **Inspector** 中编辑组件值、材质参数、相机、灯光和脚本槽。Hierarchy 支持实体创建、删除与重命名。
+2. 在 **Inspector** 中编辑组件值、材质参数、相机、灯光和脚本槽。Hierarchy 支持创建、删除、重命名与切换实体启用状态。父级停用会影响子级；停用实体不会被克隆到 Play 场景。
 3. 在 **Content Browser** 中管理资产，将 Mesh 资产拖入 Scene Preview 可创建实体。外部文件拖放由独立的编辑器导入控制器处理。
 4. 场景保存为 `.xjscene`。场景和材质编辑使用基于快照的 Undo/Redo，最多保留 100 条历史。
 
 ### Local/World 变换编辑
 
-- 点击 Scene 工具栏的 **Local/World** 按钮切换 Inspector 坐标空间与 Gizmo 朝向。仅 Edit 模式允许切换，Gizmo 拖动期间禁用；切换不修改场景数据，也不产生 Undo。
+- 点击 Scene 工具栏的 **Local/World** 按钮切换 Gizmo 朝向；Edit 模式下也会切换 Inspector 坐标空间。选中可编辑的运行时实体时仍可切换 Gizmo 朝向，但 Inspector 保持本地坐标。拖动期间禁用切换，切换不修改场景或 Undo 历史。
 - Transform 快照使用双精度，按字段提交请求，保留未编辑的本地分量。
 - 世界旋转使用归一化四元数独立于缩放合成。世界缩放是非负的**有损缩放**（世界矩阵轴长），不是带符号的本地缩放；世界缩放编辑保留本地反射符号。
 - Service 先在临时候选对象上验证，再应用编辑。拒绝时显示对应实体/空间的原因，不修改场景、dirty 标记或 Undo/Redo 历史；无变化编辑同样不创建历史。
-- 组件复制粘贴始终使用 **Local TRS**。Play/Pause 运行时检查中的 Transform 仍只读。
+- 组件复制粘贴始终使用 **Local TRS**。Play/Pause 中，没有 Rigid Body、Collider 或 Character Controller 的实体可以用 Scene Gizmo 移动、旋转和缩放，也可在 Inspector 修改本地 Transform；灯光强度也可在运行时调整。这些改动只影响运行时克隆，不进入编辑器 Undo/Redo 历史。
 
 ### Transform Gizmo 交互
 
@@ -147,13 +147,13 @@ Windows 下用户 UI 状态跟随可执行文件目录，不依赖启动工作�
 - 原点跟随实体的**世界位置**。**Local** 使用实体的纯世界旋转；**World** 对齐全局 XYZ 轴。物体缩放不会拉伸 Gizmo 几何。
 - 根据投影与视口尺寸计算统一的世界尺度，目标为近似 **110 像素的屏幕半径**，而非固定世界尺寸。
 - 使用无光照纯色、双面三角形，不启用深度测试或深度写入，因此不会被场景几何体遮挡。
-- Play/Pause、只读/运行时检查、无效选择或缺少 Transform 时隐藏；帧/投影输入无效时跳过绘制。Game Preview 不挂载该通道。
+- Play/Pause 中仅为 Transform 可编辑的运行时实体显示；选择、帧或投影输入无效时跳过绘制。Game Preview 不挂载该通道。
 
 编辑选中实体的操作：
 
 1. 选择 **Local** 或 **World**，将鼠标悬停在手柄上，对应部件变为**黄色**。
 2. 在手柄上按住**鼠标左键**拖动，活动手柄变为**橙色**。开始时不要按住 Alt 或鼠标右键/中键，以免与相机手势冲突。
-3. 松开左键提交。一次拖动最多产生**一条 Undo**，且仅当最终本地姿态确实变化时才标记场景 dirty；中间预览只刷新 UI，不写入历史或修改 dirty，无变化提交会恢复初始快照且不创建历史。
+3. 松开左键提交。在 Edit 模式，一次拖动最多产生**一条 Undo**，且仅当最终本地姿态变化时标记场景 dirty。中间预览不写入历史或修改 dirty；运行时拖动不写入编辑器历史。
 4. 按 **Escape** 取消，恢复原本地 TRS，不新增历史或改变 dirty 标记。应用失焦、弹窗、指针/图像/按钮状态无效、选择/设置失配、父级或层级变化、相机或图像区域变化也会取消。**拖动期间按 Undo/Redo 快捷键会取消本次拖动**，快捷键被消费而不会额外执行历史操作。切换/卸载场景和进入 Play 前同样先取消交互。
 
 各操作的行为：
@@ -180,8 +180,11 @@ Windows 下用户 UI 状态跟随可执行文件目录，不依赖启动工作�
 
 ### 物理配置与示例
 
-- 在 Edit 模式下，通过 Inspector 的 **Add Component** 添加 **Collider**（默认是盒形），也可再添加 **Rigid Body**。只有 Collider 时创建静态刚体；只有 Rigid Body 没有 Collider 时跳过。Inspector 可编辑运动类型、质量、阻尼、重力系数、摩擦、恢复系数、休眠、CCD 和轴向锁；单个碰撞形状只能查看。
-- 保存场景会将两个组件写入 `.xjscene` v4。Play 在克隆场景中模拟，默认固定步频为 60 Hz。每步先运行脚本 `OnFixedUpdate`，再由物理系统执行排队命令、步进 Jolt、将动态位姿写回 Transform 并发布接触事件。Stop 时先销毁脚本系统，再释放物理世界。
+- 在 Edit 模式下，通过 Inspector 添加 **Collider**（默认是盒形）。用 **Add Shape** 添加盒、球或胶囊，组成复合碰撞体；每个形状可单独设置偏移和旋转，同一碰撞体共享传感器标记。选择 **Render Mesh** 可用实体的渲染网格生成碰撞形状：静态或运动学刚体使用三角网格，动态刚体使用凸包近似。只有 Collider 时创建静态刚体；添加 **Rigid Body** 后可配置运动类型、质量、阻尼、重力、摩擦、恢复系数、休眠、CCD 和轴向锁。
+- 在 Collider 的 **Collision Layer** 中选层，也可保留 **Automatic**。在 **Game Preview → Collision Layers → Project collision matrix** 中设置 32 个层之间是否互相碰撞。对称矩阵保存到 [`Resource/Config/PhysicsLayers.json`](Resource/Config/PhysicsLayers.json)，下一次 Play 生效。
+- 添加 **Character Controller** 后，可在脚本中调用 `Character.Move` 驱动胶囊角色。角色控制器使用自己的碰撞形状，不能与 Rigid Body 挂在同一个实体上。打开 [`PlayerMove.xjscene`](Resource/Scenes/PlayerMove.xjscene)，进入 Play 并聚焦 **Game Preview**，用 WASD 或方向键移动并推挤动态刚体，参见 [`PlayerPush.xjs`](Resource/Script/PlayerPush.xjs)。
+- 刚体、碰撞体和角色控制器均保存到 `.xjscene` v4。Play 在克隆场景中模拟，默认固定步频为 60 Hz。每步先运行脚本 `OnFixedUpdate`，物理系统再执行排队命令、步进 Jolt、将位姿写回 Transform 并发布接触事件。Stop 时先销毁脚本系统，再释放物理世界。
+- 在 Scene 或 Game Preview 的 **Display → Collision wireframe** 中查看碰撞形状。Scene Preview 显示编辑场景的形状；Game Preview 在 Play 时显示实时物理形状。Game Preview 的 **Display → Performance stats** 显示刚体总数、活跃数、角色数及最近一次和峰值固定步耗时。
 - 打开 [`SpawnMeshDemo.xjscene`](Resource/Scenes/SpawnMeshDemo.xjscene)，进入 Play，聚焦 **Game Preview** 后点击鼠标左键。[`SpawnMesh.xjs`](Resource/Script/SpawnMesh.xjs) 会生成使用模板网格和材质的实体，并为它添加动态刚体和盒形碰撞体。可调整脚本槽的 `count`、`interval`、`mass`、`spawnPosition` 与 `halfExtent` 字段。Stop 后丢弃运行时生成的实体。
 
 ## 引擎架构
@@ -210,6 +213,7 @@ File -> Scanner / Importer -> Asset (CPU) -> Factory -> Render Resource (GPU)
 
 - `XJPhysicsSystem` 将 ECS 接入 Jolt。运行时从 C++ 直接修改 `XJRigidBodyComponent` 或 `XJColliderComponent` 后，调用 `MarkPhysicsDirty` 在下一固定步重建刚体。
 - `XJPhysicsQueryService` 提供带层掩码的射线检测、球形扫掠和球形重叠查询。扫掠与射线命中包含实体 UUID、命中点、法线和距离；重叠查询返回去重且排序的 UUID。
+- Core 还提供 C++ 凸包、三角网格和高度场形状，以及通过 `XJPhysicsJointComponent` 接入的固定、铰链、点和距离关节。关节仅在运行时可用。
 - 固定步后按实体对报告 `Enter`、`Stay` 或 `Exit`，并标记是否为传感器接触。复合碰撞体的多个子形状按实体对合并，不分别报告。
 
 ### 渲染与材质
@@ -357,6 +361,7 @@ ctest --test-dir build -C Release --output-on-failure
 - `XJPhysicsWorldTests` 无需 GPU 直接驱动 `XJPhysicsWorld`：动态盒体落到静态平面后稳定在预期高度、X/Z 不漂移、最终静止并休眠；反复初始化/关闭可正确复用进程级 Jolt 运行时；非法输入（未初始化即创建、重复初始化、零/负步长、零半长、负质量、零平面法线）会被拒绝。
 - `XJPhysicsSystemTests` 覆盖 ECS 桥接：只有 Collider 的实体自动成为静态刚体；Collider + Dynamic 刚体落到其上并稳定；`Enabled=false` 时不创建刚体，重新标记后创建；只有刚体没有 Collider 会被忽略；混合传感器标志与六轴全锁被拒绝；传送在下一个固定步生效；销毁实体同时移除刚体；反复创建/销毁不残留刚体。
 - `XJPhysicsSerializationTests` 检查物理组件的保存/加载和不含物理组件的旧场景；`XJSystemSchedulerPhaseTests` 检查阶段顺序与生命周期回滚；`XJPhysicsQueryTests` 覆盖层过滤、扫掠与射线检测、重叠查询和复合碰撞体命中去重；`XJPhysicsContactTests` 覆盖实体对接触状态、传感器和脚本收件箱；`XJScriptSystemTests` 还验证 `SpawnMesh.xjs` 可编译。
+- 物理回归还覆盖禁用层对、休眠与唤醒计数、线框采集与清理、角色编辑态线框和角色控制器序列化。Gizmo 回归覆盖不写入编辑器历史的运行时编辑，以及 Undo/Redo 时保留 Scene 相机视角。
 
 这些测试不能替代手动 Vulkan 验证或视口视觉检查。预览事务已有 Controller/Service 级覆盖；视口输入占用、取消触发条件和生命周期路径仍需手动集成检查。
 
@@ -370,7 +375,7 @@ ctest --test-dir build -C Release --output-on-failure
 ## 当前限制
 
 - Gizmo 编辑每次拖动仅限一个手柄和一个实体。平面/自由移动、多轴手柄、吸附、拖动中数值输入、Move/Rotate/Scale 操作切换和多选编辑尚未实现。旋转需要旋转环有足够可见度，移动/缩放轴接近正对视线时需要调整视角。缩放倍率始终为正，拖拽缩放不能穿过零或翻转本地反射符号。
-- 编辑器仅在 Play 中运行物理模拟。Inspector 可增删 Collider 组件，但其形状列表仅供查看。静态平面目前不是 ECS 碰撞体类型，球形扫掠也尚未暴露给脚本；两者均可通过 C++ API 使用。关节与角色控制器尚未实现。
+- 编辑器仅在 Play 中运行物理模拟。Inspector 不支持直接编辑凸包、三角网格或高度场的原始几何数据。关节尚无 Inspector 控件，不随场景保存。静态平面由底层 C++ 物理世界提供，不是 ECS 碰撞体类型；球形扫掠暂无脚本接口。
 - 仅实现 Final 视口渲染，诊断渲染模式尚不可用。
 - Windows SDK/DLL 构建流程仍需针对 Linux/macOS 适配。
 - Lit 为基础前向光照；完整 PBR、阴影、后处理和骨骼动画尚未实现。
@@ -387,7 +392,8 @@ ctest --test-dir build -C Release --output-on-failure
 - [x] 自适应世界网格与 Transform Gizmo 可视化
 - [x] Gizmo 手柄拾取/高亮与可提交/取消的 Local/World 单轴移动、旋转和缩放拖拽
 - [x] 场景持久化物理组件、Play 中的查询与接触事件、脚本生成刚体
-- [ ] Inspector 中逐项编辑 Collider 形状
+- [x] Inspector 逐项编辑 Collider 形状、项目碰撞矩阵、角色控制器和碰撞诊断
+- [ ] 编辑器关节配置与场景保存
 - [ ] Gizmo 平面/自由移动、吸附、操作切换与多选编辑
 - [ ] 更多视口渲染模式
 - [ ] PBR、阴影与后处理

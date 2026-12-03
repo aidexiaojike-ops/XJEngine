@@ -14,6 +14,7 @@
 #include "ECS/Component/XJScriptComponent.h"
 #include "ECS/Component/XJColliderComponent.h"
 #include "ECS/Component/XJRigidBodyComponent.h"
+#include "ECS/Component/XJCharacterControllerComponent.h"
 
 #include "Asset/Loader/XJMeshAssetLoader.h"
 #include "Asset/XJAssetRegistry.h"
@@ -336,6 +337,7 @@ namespace XJ
                 return std::nullopt;
 
             XJEditorEntityView view;
+            view.ActiveSelf = entity->IsActiveSelf();
             view.Id = static_cast<XJEditorEntityId>(entity->XJGetUUID());
             view.Name = entity->XJGetName().empty() ? "XJUnnamed" : entity->XJGetName();
             //获取所有组件
@@ -655,7 +657,7 @@ namespace XJ
 
         XJEntity* entity = FindEntityById(scene, entityId);
 
-        if (!entity || !entity->HasComponent<XJTransformComponent>())
+        if (!entity || !entity->IsActiveInHierarchy() || !entity->HasComponent<XJTransformComponent>())
         {
             return result;
         }
@@ -806,6 +808,7 @@ namespace XJ
 
         view.each([&](auto enttEntity, const XJTransformComponent& transform, const XJSurfaceMaterialComponent& renderComponent)
         {
+            if (!transform.XJGetOwner()->IsActiveInHierarchy()) return;
             glm::mat4 worldMatrix;
             if (transform.ReadWorldMatrix(worldMatrix) != XJTransformStatus::Success) return;
             for (const auto& slot : renderComponent.XJGetSlots())
@@ -858,6 +861,7 @@ namespace XJ
         auto lightView = registry.view<XJTransformComponent, XJLightComponent>();
         lightView.each([&](auto enttEntity, const XJTransformComponent& transform, const XJLightComponent& light)
         {
+            if (!transform.XJGetOwner()->IsActiveInHierarchy()) return;
             glm::vec3 position;
             if (transform.ReadWorldPosition(position) != XJTransformStatus::Success) return;
             XJBoundingBox bounds;
@@ -909,6 +913,7 @@ namespace XJ
 
         registry.view<XJCameraComponent>().each([&](const XJCameraComponent& camera)
         {
+            if (!camera.XJGetOwner()->IsActiveInHierarchy()) return;
             glm::mat4 model;
             if (!CameraGizmoGeometry::TryBuildModel(camera, model))
                 return;
@@ -989,6 +994,29 @@ namespace XJ
         }
 
         return viewModel;
+    }
+
+    bool XJEditorSceneService::CanEditRuntimeTransform(XJScene& scene, XJEditorEntityId id)
+    {
+        auto* entity = FindEntityById(scene, id);
+        return entity && entity->IsValid() && entity->HasComponent<XJTransformComponent>() &&
+            !entity->HasComponent<XJRigidBodyComponent>() && !entity->HasComponent<XJCharacterControllerComponent>() && !entity->HasComponent<XJColliderComponent>();
+    }
+
+    void XJEditorSceneService::ApplyRuntimeInspectorEdit(XJScene& runtimeScene, const XJRuntimeInspectorEdit& edit)
+    {
+        auto* entity = FindEntityById(runtimeScene, edit.EntityId);
+        if (!entity || !entity->IsValid()) return;
+
+        if ((edit.LocalPosition || edit.LocalRotationDegrees || edit.LocalScale) && CanEditRuntimeTransform(runtimeScene, edit.EntityId))
+        {
+            auto& transform = entity->GetComponent<XJTransformComponent>();
+            if (edit.LocalPosition) transform.SetLocalPosition(*edit.LocalPosition);
+            if (edit.LocalRotationDegrees) transform.SetLocalEulerAngles(*edit.LocalRotationDegrees);
+            if (edit.LocalScale) transform.SetLocalScale(*edit.LocalScale);
+        }
+        if (edit.LightIntensity && std::isfinite(*edit.LightIntensity) && *edit.LightIntensity >= 0 && entity->HasComponent<XJLightComponent>())
+            entity->GetComponent<XJLightComponent>().XJSetIntensity(*edit.LightIntensity);
     }
 
     XJEditorTransformView XJEditorSceneService::BuildTransformView(XJScene& scene, XJEditorEntityId entityId)
@@ -1148,6 +1176,11 @@ namespace XJ
             details.Light.OuterAngleDegrees = light.XJGetOuterAngleDegrees();
         }
 
+        if (entity->HasComponent<XJCharacterControllerComponent>())
+        {
+            details.HasCharacterController = true;
+            details.CharacterController = entity->GetComponent<XJCharacterControllerComponent>();
+        }
         if (entity->HasComponent<XJRigidBodyComponent>())
         {
             const auto& rigidBody = entity->GetComponent<XJRigidBodyComponent>();
@@ -1176,6 +1209,7 @@ namespace XJ
             const auto& collider = entity->GetComponent<XJColliderComponent>();
 
             details.Collider.Valid = true;
+            details.Collider.LayerId = collider.LayerId;
             details.Collider.MixedSensorFlags = !collider.HasConsistentSensorFlag();
             details.Collider.Shapes.reserve(collider.Shapes.size());
 
@@ -1190,6 +1224,7 @@ namespace XJ
                 view.Radius = shape.Radius;
                 view.HalfHeight = shape.HalfHeight;
                 view.IsSensor = shape.IsSensor;
+                view.UsesRenderMesh = shape.bUseRenderMesh;
 
                 details.Collider.Shapes.push_back(view);
             }
@@ -1373,6 +1408,13 @@ namespace XJ
         camera.XJSetFar(request.FarPlane);
     }
 
+    void XJEditorSceneService::UpdateCharacter(XJScene& scene, const XJEditorUpdateCharacterRequest& request)
+    {
+        auto* entity = FindEntityById(scene, request.EntityId);
+        if (entity && entity->IsValid() && entity->HasComponent<XJCharacterControllerComponent>() && request.Settings.IsValid())
+            static_cast<XJCharacterSettings&>(entity->GetComponent<XJCharacterControllerComponent>()) = request.Settings;
+    }
+
     void XJEditorSceneService::UpdateRigidBody(XJScene& scene, const XJEditorUpdateRigidBodyRequest& request)
     {
         XJEntity* entity = FindEntityById(scene, request.EntityId);
@@ -1419,21 +1461,48 @@ namespace XJ
             return;
 
         auto& collider = entity->GetComponent<XJColliderComponent>();
-        collider.Shapes.clear();
-        collider.Shapes.reserve(request.Shapes.size());
-        for (const XJEditorColliderShapeRequest& requestShape : request.Shapes)
+        std::vector<XJColliderShape> next;
+        next.reserve(request.Shapes.size());
+        std::unordered_set<uint32_t> ids;
+
+        const auto finite3 = [](const glm::vec3& v) 
         {
-            XJColliderShape shape;
-            shape.ShapeId = requestShape.ShapeId;
-            shape.Type = static_cast<XJColliderShapeType>(requestShape.Type);
-            shape.LocalPosition = requestShape.LocalPosition;
-            shape.LocalEulerDegrees = requestShape.LocalEuler;
-            shape.Size = requestShape.Size;
-            shape.Radius = requestShape.Radius;
-            shape.HalfHeight = requestShape.HalfHeight;
-            shape.IsSensor = requestShape.IsSensor;
-            collider.Shapes.push_back(shape);
+            return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+        };
+        for (const auto& v : request.Shapes) 
+        {
+            if (!v.ShapeId || !ids.insert(v.ShapeId).second || (!next.empty() && next.front().IsSensor != v.IsSensor))
+                return;
+
+            const auto old = std::find_if(collider.Shapes.begin(), collider.Shapes.end(),
+                [&](const auto& s) { return s.ShapeId == v.ShapeId; });
+
+            XJColliderShape s = old != collider.Shapes.end() ? *old : XJColliderShape{};
+            if (v.UsesRenderMesh) {
+                if ((!s.bUseRenderMesh && !entity->HasComponent<XJSurfaceMaterialComponent>()) ||
+                    !finite3(v.LocalPosition) || !finite3(v.LocalEuler)) return;
+                s.Type = XJColliderShapeType::TriangleMesh;
+                s.LocalPosition=v.LocalPosition; s.LocalEulerDegrees=v.LocalEuler;
+            } else if (v.Type < 0 || v.Type > 2)
+            {
+                if (old == collider.Shapes.end() || static_cast<int>(old->Type) != v.Type) return;
+            } 
+            else 
+            {
+                if (!finite3(v.LocalPosition) || !finite3(v.LocalEuler)) return;
+                if (v.Type == 0 && (!finite3(v.Size) || v.Size.x <= 0 || v.Size.y <= 0 || v.Size.z <= 0)) return;
+                if (v.Type != 0 && !(std::isfinite(v.Radius) && v.Radius > 0)) return;
+                if (v.Type == 2 && !(std::isfinite(v.HalfHeight) && v.HalfHeight > 0)) return;
+                s.Type = static_cast<XJColliderShapeType>(v.Type);
+                s.LocalPosition = v.LocalPosition; s.LocalEulerDegrees = v.LocalEuler;
+                s.Size = v.Size; s.Radius = v.Radius; s.HalfHeight = v.HalfHeight;
+            }
+            s.ShapeId = v.ShapeId; s.IsSensor = v.IsSensor;
+            s.bUseRenderMesh = v.UsesRenderMesh;
+            next.push_back(std::move(s));
         }
+        collider.Shapes.swap(next);
+        collider.LayerId = request.LayerId <= 32 ? request.LayerId : collider.LayerId;
     }
 
     XJEditorEntityId XJEditorSceneService::CreateEmptyEntity(XJScene& scene, const std::string& name, XJEditorEntityId parentId)
@@ -1522,9 +1591,15 @@ namespace XJ
                 return true;
             }
             
+            case XJEditorComponentType::CharacterController:
+                if (entity->HasComponent<XJCharacterControllerComponent>() || entity->HasComponent<XJRigidBodyComponent>())
+                    return false;
+                entity->AddComponent<XJCharacterControllerComponent>();
+                return true;
+
             case XJEditorComponentType::RigidBody:
             {
-                if (entity->HasComponent<XJRigidBodyComponent>())
+                if (entity->HasComponent<XJRigidBodyComponent>() || entity->HasComponent<XJCharacterControllerComponent>())
                     return false;
 
                 // 默认 Dynamic + 1kg，这是"加了就想看到它掉下来"的直觉预期。
@@ -1632,6 +1707,12 @@ namespace XJ
                 entity->RemoveComponent<XJScriptComponent>();
                 return true;
             }
+
+            case XJEditorComponentType::CharacterController:
+                if (!entity->HasComponent<XJCharacterControllerComponent>())
+                    return false;
+                entity->RemoveComponent<XJCharacterControllerComponent>();
+                return true;
 
             case XJEditorComponentType::RigidBody:
             {

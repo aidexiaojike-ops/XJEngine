@@ -61,9 +61,10 @@ namespace XJ
             void DrawAddComponentButton(const XJEditorEntityDetailsView& details);//添加组件按钮
             void RequestAddComponent(const XJEditorEntityDetailsView& details, XJEditorComponentType componentType);//准备添加组件
 
-            void DrawRuntimeScriptDetails(const XJEditorEntityDetailsView& details);//添加运行时脚本细节面板
+            void DrawRuntimeDetails(const XJEditorEntityDetailsView& details);
             //      绘制物理组件
             void DrawRigidBodyComponent(const XJEditorEntityDetailsView& details);
+            void DrawCharacterController(const XJEditorEntityDetailsView& details);
             void DrawColliderComponent(const XJEditorEntityDetailsView& details);
 
             XJEditorUIState& mState;

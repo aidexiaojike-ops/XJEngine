@@ -13,6 +13,7 @@
 #include "ECS/Component/XJScriptComponent.h"
 #include "ECS/Component/XJColliderComponent.h"
 #include "ECS/Component/XJRigidBodyComponent.h"
+#include "ECS/Component/XJCharacterControllerComponent.h"
 #include "ECS/XJEntity.h"
 #include "ECS/XJScene.h"
 #include "Render/Resource/XJMaterialFactory.h"
@@ -188,6 +189,7 @@ namespace XJ
         std::unordered_set<XJUUID> entityIds;
         std::unordered_set<XJUUID> scriptComponentIds;
         std::unordered_set<XJUUID> rigidBodyComponentIds;
+        std::unordered_set<XJUUID> characterComponentIds;
         std::unordered_set<XJUUID> colliderComponentIds;
         entityIds.reserve(asset.Entities.size());
 
@@ -233,6 +235,13 @@ namespace XJ
             // 例如 Dynamic 质量为 0、六轴全锁，这些是配置问题，
             // 交给 XJPhysicsSystem 在 Play 时拒绝并输出错误，
             // 不能因为配置不合理就让整个场景打不开。
+            if (entityData.HasCharacterController && (entityData.HasRigidBody ||
+                !entityData.CharacterController.IsValid() || entityData.CharacterControllerUUID == 0 ||
+                !characterComponentIds.insert(entityData.CharacterControllerUUID).second))
+            {
+                spdlog::error("Invalid character controller on entity {}", static_cast<uint64_t>(entityData.UUID));
+                return false;
+            }
             if (entityData.HasRigidBody)
             {
                 if (entityData.RigidBody.UUID == 0 ||
@@ -258,7 +267,7 @@ namespace XJ
 
             if (entityData.HasCollider)
             {
-                if (entityData.Collider.UUID == 0 ||
+                if (entityData.Collider.LayerId > 32 || entityData.Collider.UUID == 0 ||
                     !colliderComponentIds.insert(entityData.Collider.UUID).second)
                 {
                     spdlog::error(
@@ -270,7 +279,7 @@ namespace XJ
                 std::unordered_set<uint32_t> shapeIds;
                 for (const auto& shape : entityData.Collider.Shapes)
                 {
-                    if (shape.Type < 0 || shape.Type > 2)
+                    if (shape.Type < 0 || shape.Type > static_cast<int>(XJColliderShapeType::HeightField))
                     {
                         spdlog::error(
                             "Scene validation failed: invalid collider shape type={}, entity={}",
@@ -512,6 +521,7 @@ namespace XJ
         auto* entity = scene.CreateEntityWithUUID(data.UUID, data.Name);
         if (!entity)
             return nullptr;
+        entity->SetActiveSelf(data.ActiveSelf);
 
         try
         {
@@ -552,6 +562,12 @@ namespace XJ
                 return nullptr;
             }
 
+            if (data.HasCharacterController)
+            {
+                auto& c = entity->AddComponent<XJCharacterControllerComponent>();
+                c.XJSetUUID(data.CharacterControllerUUID);
+                static_cast<XJCharacterSettings&>(c) = data.CharacterController;
+            }
             if(data.HasRigidBody)
                 ApplyRigidBody(data, *entity);
             
@@ -833,6 +849,7 @@ namespace XJ
 
         if (data.Collider.UUID != 0)
             collider.XJSetUUID(data.Collider.UUID);
+        collider.LayerId = data.Collider.LayerId;
 
         collider.Shapes.clear();
         collider.Shapes.reserve(data.Collider.Shapes.size());
@@ -841,14 +858,15 @@ namespace XJ
         {
             XJColliderShape shape;
             shape.ShapeId = source.ShapeId;
-            shape.Type = static_cast<XJColliderShapeType>(
-                std::clamp(source.Type, 0, 2));
+            shape.Type = static_cast<XJColliderShapeType>(source.Type);
             shape.LocalPosition = source.LocalPosition;
             shape.LocalEulerDegrees = source.LocalEuler;
             shape.Size = source.Size;
             shape.Radius = source.Radius;
             shape.HalfHeight = source.HalfHeight;
             shape.IsSensor = source.IsSensor;
+            shape.bUseRenderMesh = source.UseRenderMesh;
+            shape.MaxHullPoints = source.MaxHullPoints;
 
             collider.Shapes.push_back(shape);
         }

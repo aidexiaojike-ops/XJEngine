@@ -1,5 +1,8 @@
 #ifndef XJ_EDITOR_UI_STATE_H
 #define XJ_EDITOR_UI_STATE_H
+#include "Physics/XJPhysicsDiagnostics.h"
+#include "Physics/XJPhysicsLayers.h"
+#include <optional>
 
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
@@ -78,6 +81,17 @@ namespace XJ
         XJAssetRegistry* AssetRegistry = nullptr;// // 指向资产注册表的指针
 
         XJEditorSelectionState Selection;// 当前选择状态
+        XJPhysicsLayers PhysicsLayers;
+        struct LayerEdit { unsigned A, B; bool Enabled; };
+        std::optional<LayerEdit> PhysicsLayerRequest;
+        bool ShowPhysicsWire = false;
+        bool ShowSceneWire = false;
+        std::optional<bool> SceneWireRequest;
+        XJPhysicsDebugFrame SceneWire;
+        std::optional<bool> PhysicsWireRequest;
+        XJPhysicsStatistics PhysicsStats;
+        XJPhysicsDebugFrame PhysicsWire;
+        uint64_t PhysicsPreviewRevision = 0;
         XJEditorSceneRequestState SceneRequests;// 待处理的场景操作请求
         XJEditorAssetRequestState AssetRequests;// 待处理的资产操作请求
 
@@ -114,6 +128,7 @@ namespace XJ
         XJEditorComponentClipboard ComponentClipboard;
 
         bool RuntimeInspection = false; // 是否处于运行时检查模式
+        std::vector<XJRuntimeInspectorEdit> RuntimeInspectorEdits;
         std::vector<XJRuntimeScriptCommand> RuntimeScriptRequests; // 待处理的运行时脚本命令列表
 
         std::array<XJEditorViewportDisplayViewModel, XJ_EDITOR_VIEWPORT_COUNT> ViewportDisplays;

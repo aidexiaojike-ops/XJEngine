@@ -14,6 +14,7 @@
 #include "Camera/XJCameraMath.h"
 #include "ECS/Component/XJColliderComponent.h"
 #include "ECS/Component/XJRigidBodyComponent.h"
+#include "ECS/Component/XJCharacterControllerComponent.h"
 
 
 
@@ -152,12 +153,15 @@ namespace XJ
                 {"size", SerializeVec3(shape.Size)},
                 {"radius", shape.Radius},
                 {"halfHeight", shape.HalfHeight},
-                {"isSensor", shape.IsSensor}
+                {"isSensor", shape.IsSensor},
+                {"useRenderMesh", shape.UseRenderMesh},
+                {"maxHullPoints", shape.MaxHullPoints}
             });
         }
 
         return {
             {"uuid", UUIDToString(collider.UUID)},
+            {"layerId", collider.LayerId},
             {"type", "ColliderComponent"},
             {"shapes", std::move(shapes)}
         };
@@ -247,6 +251,7 @@ namespace XJ
         j["uuid"] = UUIDToString(e.UUID);
         j["type"] = e.Type.empty() ? "Entity" : e.Type;
         j["name"] = e.Name;
+        j["active"] = e.ActiveSelf;
 
         if (e.Parent == 0)
             j["parent"] = nullptr;
@@ -277,6 +282,16 @@ namespace XJ
             j["components"]["script"] = SerializeScript(e.Script);
         }
 
+        if (e.HasCharacterController)
+        {
+            const auto& c = e.CharacterController;
+            j["components"]["characterController"] = {
+                {"uuid", UUIDToString(e.CharacterControllerUUID)}, {"type", "CharacterControllerComponent"},
+                {"radius", c.Radius}, {"halfHeight", c.HalfHeight}, {"maxSlopeAngleDegrees", c.MaxSlopeAngleDegrees},
+                {"stepHeight", c.StepHeight}, {"snapToGroundDistance", c.SnapToGroundDistance},
+                {"gravityFactor", c.GravityFactor}, {"enabled", c.Enabled}
+            };
+        }
         if (e.HasRigidBody)
             j["components"]["rigidBody"] = SerializeRigidBody(e.RigidBody);
 
@@ -387,6 +402,7 @@ namespace XJ
             return collider;
 
         collider.UUID = ReadUUID(j, "uuid");
+        collider.LayerId = JsonReadUInt32Or(j, "layerId", 32);
 
         // shapes 缺失或类型不对 -> 空列表。物理系统会拒绝创建空碰撞体，
         // 但这不影响场景本身加载，其他组件照常。
@@ -412,6 +428,8 @@ namespace XJ
             shape.Radius = JsonReadFloatOr(shapeJson, "radius", shape.Radius);
             shape.HalfHeight = JsonReadFloatOr(shapeJson, "halfHeight", shape.HalfHeight);
             shape.IsSensor = JsonReadBoolOr(shapeJson, "isSensor", false);
+            shape.UseRenderMesh = JsonReadBoolOr(shapeJson, "useRenderMesh", false);
+            shape.MaxHullPoints = JsonReadUInt32Or(shapeJson, "maxHullPoints", shape.MaxHullPoints);
 
             collider.Shapes.push_back(shape);
         }
@@ -488,6 +506,7 @@ namespace XJ
         e.UUID = ReadUUID(j, "uuid");
         e.Type = JsonReadStringOr(j, "type", std::string{"Entity"});
         e.Name = JsonReadStringOr(j, "name");
+        e.ActiveSelf = JsonReadBoolOr(j, "active", true);
 
         if (j.contains("parent") && !j["parent"].is_null())
             e.Parent = XJUUID(ReadUInt64(j, "parent", 0));
@@ -538,6 +557,20 @@ namespace XJ
         }
 
         // 旧场景没有这两个 key，contains 为 false，Has* 保持 false。
+        if (components.contains("characterController"))
+        {
+            const auto& j = components["characterController"];
+            auto& c = e.CharacterController;
+            e.HasCharacterController = true;
+            e.CharacterControllerUUID = ReadUUID(j, "uuid");
+            c.Radius = JsonReadFloatOr(j, "radius", c.Radius);
+            c.HalfHeight = JsonReadFloatOr(j, "halfHeight", c.HalfHeight);
+            c.MaxSlopeAngleDegrees = JsonReadFloatOr(j, "maxSlopeAngleDegrees", c.MaxSlopeAngleDegrees);
+            c.StepHeight = JsonReadFloatOr(j, "stepHeight", c.StepHeight);
+            c.SnapToGroundDistance = JsonReadFloatOr(j, "snapToGroundDistance", c.SnapToGroundDistance);
+            c.GravityFactor = JsonReadFloatOr(j, "gravityFactor", c.GravityFactor);
+            c.Enabled = JsonReadBoolOr(j, "enabled", c.Enabled);
+        }
         if (components.contains("rigidBody"))
         {
             e.HasRigidBody = true;
@@ -567,6 +600,7 @@ namespace XJ
         {
             auto* entity = scene.CreateEntityWithUUID(data.UUID, data.Name);
             if (!entity) return false;
+            entity->SetActiveSelf(data.ActiveSelf);
             entities.emplace(data.UUID, entity);
             if (data.HasTransform &&
                 entity->AddComponent<XJTransformComponent>().SetLocalTRSEuler(
@@ -680,7 +714,7 @@ namespace XJ
         return asset;
     }
 
-    std::shared_ptr<XJSceneAsset> XJSceneAssetSerializer::BuildFromScene(const XJScene& scene)
+    std::shared_ptr<XJSceneAsset> XJSceneAssetSerializer::BuildFromScene(const XJScene& scene, bool activeOnly)
     {
        
         auto asset = std::make_shared<XJSceneAsset>();
@@ -691,12 +725,20 @@ namespace XJ
                 continue;
         
             const XJEntity& entity = *entityPtr;
+            if (activeOnly && !entity.IsActiveInHierarchy()) continue;
         
             // 不保存 editor preview camera。
             if (entity.XJGetUUID() == XJUUID(XJ_PREVIEW_CAMERA_UUID))
                 continue;
         
             XJSceneEntityData data = BuildEntityData(entity);
+            if (activeOnly)
+            {
+                data.Children.clear();
+                for (auto* child : entity.XJGetChildren())
+                    if (child && child->IsActiveSelf() && child->XJGetUUID() != XJUUID(XJ_PREVIEW_CAMERA_UUID))
+                        data.Children.push_back(child->XJGetUUID());
+            }
             asset->Entities.push_back(data);
         }
     
@@ -709,6 +751,7 @@ namespace XJ
         data.UUID = entity.XJGetUUID();
         data.Type = "Entity";
         data.Name = entity.XJGetName();
+        data.ActiveSelf = entity.IsActiveSelf();
 
         if (entity.HasParent())
             data.Parent = entity.XJGetParent()->XJGetUUID();
@@ -787,6 +830,13 @@ namespace XJ
             }
         }
 
+        if (entity.HasComponent<XJCharacterControllerComponent>())
+        {
+            const auto& c = entity.GetComponent<XJCharacterControllerComponent>();
+            data.HasCharacterController = true;
+            data.CharacterControllerUUID = c.XJGetUUID();
+            data.CharacterController = c;
+        }
         if (entity.HasComponent<XJRigidBodyComponent>())
         {
             const auto& rb = entity.GetComponent<XJRigidBodyComponent>();
@@ -817,6 +867,7 @@ namespace XJ
 
             data.HasCollider = true;
             data.Collider.UUID = collider.XJGetUUID();
+            data.Collider.LayerId = collider.LayerId;
             data.Collider.Shapes.reserve(collider.Shapes.size());
 
             for (const auto& shape : collider.Shapes)
@@ -830,6 +881,8 @@ namespace XJ
                 shapeData.Radius = shape.Radius;
                 shapeData.HalfHeight = shape.HalfHeight;
                 shapeData.IsSensor = shape.IsSensor;
+                shapeData.UseRenderMesh = shape.bUseRenderMesh;
+                shapeData.MaxHullPoints = shape.MaxHullPoints;
 
                 data.Collider.Shapes.push_back(shapeData);
             }

@@ -40,6 +40,8 @@ namespace XJ
         PhysicsContactEventCount,
         PhysicsContactEventAt,
 
+        CharacterMove = 609,  // XJScriptNativeFunctionId 枚举
+
         SceneFindByUUID = 300,
         EntityIsValid = 301,
         EntityGetUUID = 302,
@@ -359,6 +361,13 @@ namespace XJ
                 "ContactEventAt",
                 Type::Int,
                 {Type::Int}
+            },
+            {
+                Id::CharacterMove, 
+                "Character", 
+                "Move", 
+                Type::Bool, 
+                {Type::Vec3}
             },
 
             {

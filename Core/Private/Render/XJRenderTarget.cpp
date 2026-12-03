@@ -103,6 +103,9 @@ namespace XJ
         if(!mCameraId)
             return nullptr;
 
+        if (mCameraSource)
+            return mCameraSourceLifetime.expired() ? nullptr : mCameraSource->FindEntityByUUID(mCameraId);
+
         // 优先在自己的 Scene 中解析相机（Play 态下为运行时克隆）；
         // 未显式注入 Scene 的旧 RenderTarget 回退到全局编辑场景。
         XJScene* scene = mScene;
@@ -669,9 +672,11 @@ namespace XJ
         
     }
 
-    void XJRenderTarget::SetScene(XJScene* scene)
+    void XJRenderTarget::SetScene(XJScene* scene, XJScene* cameraSource)
     {
         mScene = scene;
+        mCameraSource = cameraSource;
+        mCameraSourceLifetime = cameraSource ? cameraSource->GetLifetimeToken() : std::weak_ptr<void>{};
 
         for(auto& system : mMaterialSystemList)
         {

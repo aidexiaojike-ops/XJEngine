@@ -14,6 +14,7 @@ namespace XJ
 {
     struct XJEditorEntityView
     {
+        bool ActiveSelf = true;
         XJEditorEntityId Id = XJ_INVALID_EDITOR_ENTITY_ID;
         std::string Name;
 
@@ -117,10 +118,12 @@ namespace XJ
         float Radius = 0.5f;
         float HalfHeight = 0.5f;
         bool IsSensor = false;
+        bool UsesRenderMesh = false;
     };
 
     struct XJEditorColliderView
     {
+        unsigned LayerId = 32;
         bool Valid = false;
         std::vector<XJEditorColliderShapeView> Shapes;
 
@@ -205,7 +208,9 @@ namespace XJ
         XJEditorSceneAssetRefView SceneRef;
         XJEditorLightView Light;   
         XJEditorScriptView Script;
-        XJEditorRigidBodyView RigidBody;   
+        XJEditorRigidBodyView RigidBody;
+        bool HasCharacterController = false;
+        XJCharacterSettings CharacterController;
         XJEditorColliderView Collider;     
     };
 

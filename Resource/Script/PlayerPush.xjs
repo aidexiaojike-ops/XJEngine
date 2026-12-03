@@ -1,0 +1,11 @@
+class PlayerPush : ScriptBehaviour
+{
+    public:
+        [[FieldId("1900000002")]] float speed = 3.0f;
+        void OnFixedUpdate(float dt)
+        {
+            float x = Input.GetAxis("Horizontal");
+            float z = -Input.GetAxis("Vertical");
+            Character.Move(Vec3(x * speed, 0.0f, z * speed));
+        }
+}

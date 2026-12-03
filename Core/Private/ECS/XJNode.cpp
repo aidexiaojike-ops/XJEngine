@@ -20,6 +20,17 @@ namespace
 
 namespace XJ
 {
+    bool XJNode::IsActiveInHierarchy() const
+    {
+        auto* fast = this;
+        for (auto* node = this; node; node = node->mParent)
+        {
+            if (!node->mActiveSelf) return false;
+            fast = fast && fast->mParent ? fast->mParent->mParent : nullptr;
+            if (fast && fast == node->mParent) return false;
+        }
+        return true;
+    }
     XJNode::XJNode(/* args */) = default;
     XJNode::~XJNode()
     {

@@ -3,6 +3,7 @@
 #include "Asset/XJSceneAsset.h"
 
 #include "ECS/Component/XJColliderComponent.h"
+#include "ECS/Component/XJCharacterControllerComponent.h"
 #include "ECS/Component/XJRigidBodyComponent.h"
 #include "ECS/Component/XJTransformComponent.h"
 #include "ECS/XJEntity.h"
@@ -57,13 +58,15 @@ namespace
         auto& boxCollider = box->AddComponent<XJ::XJColliderComponent>();
         XJ::XJColliderShape boxShape;
         boxShape.ShapeId = 7;
-        boxShape.Type = XJ::XJColliderShapeType::Capsule;
+        boxShape.Type = XJ::XJColliderShapeType::ConvexHull;
         boxShape.LocalPosition = glm::vec3(0.0f, 0.25f, 0.0f);
         boxShape.LocalEulerDegrees = glm::vec3(0.0f, 45.0f, 0.0f);
         boxShape.Size = glm::vec3(0.5f);
         boxShape.Radius = 0.4f;
         boxShape.HalfHeight = 0.75f;
         boxShape.IsSensor = true;
+        boxShape.bUseRenderMesh = true;
+        boxShape.MaxHullPoints = 73;
         boxCollider.Shapes.push_back(boxShape);
 
         auto& rb = box->AddComponent<XJ::XJRigidBodyComponent>();
@@ -79,6 +82,17 @@ namespace
         rb.LockLinearX = true;
         rb.LockAngularZ = true;
         rb.Enabled = false;
+
+        auto& character = scene.CreateEntityWithTransform("Player")
+            ->AddComponent<XJ::XJCharacterControllerComponent>();
+        character.Radius = 0.45f;
+        character.HalfHeight = 0.75f;
+        character.MaxSlopeAngleDegrees = 32.0f;
+        character.StepHeight = 0.18f;
+        character.SnapToGroundDistance = 0.24f;
+        character.GravityFactor = 0.7f;
+        character.Enabled = false;
+        character.DesiredVelocityX = 4.0f;
 
         return *XJ::XJSceneAssetSerializer::BuildFromScene(scene);
     }
@@ -126,7 +140,7 @@ namespace
         Check(boxData->Collider.Shapes.size() == 1, "shape count preserved");
         const auto& shape = boxData->Collider.Shapes.front();
         Check(shape.ShapeId == 7, "shape id preserved");
-        Check(shape.Type == 2, "shape type preserved");
+        Check(shape.Type == static_cast<int>(XJ::XJColliderShapeType::ConvexHull), "shape type preserved");
         Check(std::abs(shape.LocalPosition.y - 0.25f) < 1.0e-5f, "shape local pos");
         Check(std::abs(shape.LocalEuler.y - 45.0f) < 1.0e-5f, "shape local euler");
         Check(std::abs(shape.Radius - 0.4f) < 1.0e-5f, "shape radius");
@@ -150,6 +164,21 @@ namespace
         }
 
         Check(restoredBox != nullptr, "restored box found");
+        bool foundCharacter = false;
+        for (const auto& entity : source.Entities)
+        {
+            if (entity.Name != "Player") continue;
+            auto* player = restored.FindEntityByUUID(entity.UUID);
+            Check(player && player->HasComponent<XJ::XJCharacterControllerComponent>(), "restored character");
+            const auto& c = player->GetComponent<XJ::XJCharacterControllerComponent>();
+            Check(c.XJGetUUID() == entity.CharacterControllerUUID, "character UUID preserved");
+            Check(c.Radius == 0.45f && c.HalfHeight == 0.75f && c.MaxSlopeAngleDegrees == 32.0f &&
+                c.StepHeight == 0.18f && c.SnapToGroundDistance == 0.24f && c.GravityFactor == 0.7f &&
+                !c.Enabled, "character configuration preserved");
+            Check(c.DesiredVelocityX == 0, "runtime movement is not serialized");
+            foundCharacter = true;
+        }
+        Check(foundCharacter, "player captured in asset");
         Check(restoredBox->HasComponent<XJ::XJRigidBodyComponent>(), "rigid body restored");
         Check(restoredBox->HasComponent<XJ::XJColliderComponent>(), "collider restored");
 
@@ -161,7 +190,9 @@ namespace
         const auto& restoredCollider =
             restoredBox->GetComponent<XJ::XJColliderComponent>();
         Check(restoredCollider.Shapes.size() == 1, "restored shape count");
-        Check(restoredCollider.Shapes.front().Type == XJ::XJColliderShapeType::Capsule,
+        Check(restoredCollider.Shapes.front().bUseRenderMesh && restoredCollider.Shapes.front().MaxHullPoints == 73,
+            "render mesh settings survive save, load and instantiation");
+        Check(restoredCollider.Shapes.front().Type == XJ::XJColliderShapeType::ConvexHull,
             "restored shape type");
 
         std::error_code removeError;
@@ -207,6 +238,7 @@ namespace
         const auto& entity = loaded->Entities.front();
         Check(!entity.HasRigidBody, "legacy entity has no rigid body");
         Check(!entity.HasCollider, "legacy entity has no collider");
+        Check(!entity.HasCharacterController, "legacy entity has no character controller");
         Check(entity.HasTransform, "legacy transform still present");
 
         XJ::XJScene restored;

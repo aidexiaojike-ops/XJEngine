@@ -62,6 +62,8 @@ namespace
         Check(glm::length(velocity) < 0.01, "box comes to rest");
 
         Check(!world.IsBodyActive(box), "box went to sleep");
+        Check(world.GetActiveBodyCount()==0, "static and sleeping bodies are not active");
+        Check(world.AddImpulse(box,{0,1,0}) && world.GetActiveBodyCount()==1, "impulse wakes body");
 
         Check(world.DestroyBody(box), "box destroyed");
         Check(world.DestroyBody(ground), "ground destroyed");
@@ -93,8 +95,28 @@ namespace
             for (int i = 0; i < 30; ++i)
                 world.Step(kFixedDeltaTime);
 
+            XJ::XJPhysicsDebugFrame frame;
+            world.CollectDebugLines({0,2,5},frame);
+            Check(!frame.Lines.empty(), "wireframe collected from live world");
+
             world.Shutdown();
+            world.CollectDebugLines({0,2,5},frame);
+            Check(frame.Lines.empty(), "stop clears old wireframe");
         }
+    }
+
+    void TestDisabledLayerPair()
+    {
+        XJ::XJPhysicsWorld world;
+        XJ::XJPhysicsWorldConfig config;
+        Check(config.Layers.Set(1,0,false) && !config.Layers.Allows(0,1), "symmetric matrix");
+        Check(world.Initialize(config)==XJ::XJPhysicsResult::Success,"layer world");
+        XJ::XJPhysicsBodyId ground,box;
+        Check(world.CreateStaticPlane({0,1,0},{0,0,0},ground)==XJ::XJPhysicsResult::Success,"layer ground");
+        Check(world.CreateDynamicBox(glm::dvec3(.5),{0,2,0},{1,0,0,0},1,box)==XJ::XJPhysicsResult::Success,"layer box");
+        for(int i=0;i<90;++i) world.Step(kFixedDeltaTime);
+        glm::dvec3 p; glm::dquat q;
+        Check(world.GetBodyPose(box,p,q) && p.y < -1,"disabled pair falls through ground");
     }
 
     void TestInvalidInputRejected()
@@ -140,6 +162,7 @@ namespace
 int main()
 {
     TestBoxFallsAndRests();
+    TestDisabledLayerPair();
     TestRepeatedInitializeAndShutdown();
     TestInvalidInputRejected();
 

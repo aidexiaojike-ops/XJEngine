@@ -101,6 +101,15 @@ namespace XJ
         label += imguiId.str();
 
         bool isRenaming = mRenamingEntity == entity.Id;
+        bool active = entity.ActiveSelf;
+        ImGui::PushID(imguiId.str().c_str());
+        ImGui::BeginDisabled(mState.WorkspaceReadOnly);
+        if (ImGui::Checkbox("##active", &active))
+            mState.SceneRequests.SetEntityActive = std::make_pair(entity.Id, active);
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Active in scene and game");
+        ImGui::PopID();
+        ImGui::SameLine();
         bool opened = false;
 
         if(isRenaming)

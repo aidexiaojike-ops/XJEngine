@@ -229,8 +229,7 @@ namespace XJ
             input.Frame.SettingsRevision ==
                 state.TransformTools.SettingsRevision &&
             state.TransformTools.CanChangeSpace &&
-            !state.WorkspaceReadOnly &&
-            !state.RuntimeInspection;
+            (!state.WorkspaceReadOnly || state.RuntimeInspection);
 
         if (!valid)
         {

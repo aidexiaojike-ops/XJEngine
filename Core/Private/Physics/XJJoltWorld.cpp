@@ -3,8 +3,11 @@
 #include "Physics/XJJoltConversions.h"
 #include "Physics/XJJoltRuntime.h"
 #include "Physics/XJJoltShapeFactory.h"
+#include "Physics/XJPhysicsTypes.h"
 
 #include <Jolt/Jolt.h>
+#include <Jolt/Renderer/DebugRendererSimple.h>
+#include <Jolt/Core/Reference.h>
 #include <Jolt/Core/JobSystemSingleThreaded.h>
 #include <Jolt/Core/JobSystemThreadPool.h>
 #include <Jolt/Core/TempAllocator.h>
@@ -22,11 +25,20 @@
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/ShapeCast.h>
+#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
+#include <Jolt/Physics/Character/CharacterVirtual.h>
+#include <Jolt/Physics/Constraints/FixedConstraint.h>
+#include <Jolt/Physics/Constraints/HingeConstraint.h>
+#include <Jolt/Physics/Constraints/PointConstraint.h>
+#include <Jolt/Physics/Constraints/DistanceConstraint.h>
 
 #include <spdlog/spdlog.h>
 
 #include <cmath>
 #include <memory>
+#include <algorithm>
+#include <cmath>
 
 namespace XJ
 {
@@ -58,6 +70,58 @@ namespace XJ
             glm::dvec3 Normal{ 0.0 };
             bool Sensor = false;
         };
+
+
+        // 摩擦/弹性的四种合成规则。
+        // 签名来自 ContactConstraintManager::CombineFunction。
+
+        float CombineFrictionGeometricMean(const JPH::Body& body1, const JPH::SubShapeID&,
+            const JPH::Body& body2, const JPH::SubShapeID&)
+        {
+            return std::sqrt(body1.GetFriction() * body2.GetFriction());
+        }
+
+        float CombineFrictionArithmeticMean(const JPH::Body& body1, const JPH::SubShapeID&,
+            const JPH::Body& body2, const JPH::SubShapeID&)
+        {
+            return 0.5f * (body1.GetFriction() + body2.GetFriction());
+        }
+
+        float CombineFrictionMinimum(const JPH::Body& body1, const JPH::SubShapeID&,
+            const JPH::Body& body2, const JPH::SubShapeID&)
+        {
+            return std::min(body1.GetFriction(), body2.GetFriction());
+        }
+
+        float CombineFrictionMaximum(const JPH::Body& body1, const JPH::SubShapeID&,
+            const JPH::Body& body2, const JPH::SubShapeID&)
+        {
+            return std::max(body1.GetFriction(), body2.GetFriction());
+        }
+
+        float CombineRestitutionGeometricMean(const JPH::Body& body1, const JPH::SubShapeID&,
+            const JPH::Body& body2, const JPH::SubShapeID&)
+        {
+            return std::sqrt(body1.GetRestitution() * body2.GetRestitution());
+        }
+
+        float CombineRestitutionArithmeticMean(const JPH::Body& body1, const JPH::SubShapeID&,
+            const JPH::Body& body2, const JPH::SubShapeID&)
+        {
+            return 0.5f * (body1.GetRestitution() + body2.GetRestitution());
+        }
+
+        float CombineRestitutionMinimum(const JPH::Body& body1, const JPH::SubShapeID&,
+            const JPH::Body& body2, const JPH::SubShapeID&)
+        {
+            return std::min(body1.GetRestitution(), body2.GetRestitution());
+        }
+
+        float CombineRestitutionMaximum(const JPH::Body& body1, const JPH::SubShapeID&,
+            const JPH::Body& body2, const JPH::SubShapeID&)
+        {
+            return std::max(body1.GetRestitution(), body2.GetRestitution());
+        }
 
         // Jolt 的 ContactListener 实现。
         // 约束：OnContactXxx 在物理工作线程执行，
@@ -171,8 +235,7 @@ namespace XJ
 
                 JPH::BroadPhaseLayer GetBroadPhaseLayer(JPH::ObjectLayer inLayer) const override//执行查询
                 {
-                    JPH_ASSERT(inLayer < ObjectLayers::Count);
-                    return mObjectToBroadPhase[inLayer];
+                    return mObjectToBroadPhase[inLayer & 1u];
                 }
 
 #if defined(JPH_EXTERNAL_PROFILE) || defined(JPH_PROFILE_ENABLED)
@@ -197,7 +260,7 @@ namespace XJ
             public:
                 bool ShouldCollide(JPH::ObjectLayer inLayer1, JPH::BroadPhaseLayer inLayer2) const override
                 {
-                    switch (inLayer1)
+                    switch (inLayer1 & 1u)
                     {
                         case ObjectLayers::NonMoving:
                             // 静止物体之间不检测（地面之间不需要碰撞）
@@ -216,27 +279,17 @@ namespace XJ
         class XJObjectLayerPairFilter final : public JPH::ObjectLayerPairFilter
         {
             public:
+                XJPhysicsLayers Layers;
                 bool ShouldCollide(JPH::ObjectLayer inLayer1, JPH::ObjectLayer inLayer2) const override
                 {
-                    switch (inLayer1)
-                    {
-                        case ObjectLayers::NonMoving:
-                            return inLayer2 == ObjectLayers::Moving;
-
-                        case ObjectLayers::Moving:
-                            return true;
-
-                        default:
-                            return false;
-                    }
+                    return ((inLayer1 | inLayer2) & 1u) && Layers.Allows(inLayer1 >> 1, inLayer2 >> 1);
                 }
         };
 
-        JPH::ObjectLayer ToObjectLayer(XJMotionType motionType)//返回层
+        JPH::ObjectLayer ToObjectLayer(XJMotionType motionType, unsigned id = 32)
         {
-            return motionType == XJMotionType::Static
-                ? ObjectLayers::NonMoving
-                : ObjectLayers::Moving;
+            const unsigned moving = motionType != XJMotionType::Static;
+            return JPH::ObjectLayer(((id < 32 ? id : moving) << 1) | moving);
         }
 
         JPH::EMotionType ToJoltMotionType(XJMotionType motionType)//返回状态
@@ -276,6 +329,15 @@ namespace XJ
 
         // 把引擎的位掩码翻译成 Jolt 的对象层过滤。
         // 第 n 位 <-> ObjectLayer n，和 XJPhysicsLayer 的约定一致。
+        class WireCollector final : public JPH::DebugRendererSimple {
+        public:
+            XJPhysicsDebugFrame* Output = nullptr;
+            void DrawLine(JPH::RVec3Arg a, JPH::RVec3Arg b, JPH::ColorArg c) override {
+                if (Output->Lines.size() >= XJPhysicsDebugFrame::MaxLines) { ++Output->Dropped; return; }
+                Output->Lines.push_back({{a.GetX(),a.GetY(),a.GetZ()}, {b.GetX(),b.GetY(),b.GetZ()}, {c.r,c.g,c.b,c.a}});
+            }
+            void DrawText3D(JPH::RVec3Arg,const JPH::string_view&,JPH::ColorArg,float) override {}
+        };
         class XJLayerMaskObjectLayerFilter final : public JPH::ObjectLayerFilter
         {
             public: 
@@ -283,10 +345,10 @@ namespace XJ
 
                 bool ShouldCollide(JPH::ObjectLayer inLayer) const override
                 {
-                    if(inLayer >= 32)
+                    if((inLayer >> 1) >= 32)
                         return false;
                     // 位掩码判断必须用按位与：第 n 位对应 ObjectLayer n。
-                    return (mMask & (uint32_t{1} << inLayer)) != 0;
+                    return (mMask & (uint32_t{1} << (inLayer >> 1))) != 0;
                 }
 
             private:    
@@ -330,6 +392,7 @@ namespace XJ
             XJBroadPhaseLayerInterface BroadPhaseLayerInterface;//对象层 → 宽阶段层
             XJObjectVsBroadPhaseLayerFilter ObjectVsBroadPhaseLayerFilter;//对象层能否与某个宽阶段层碰撞
             XJObjectLayerPairFilter ObjectLayerPairFilter;//两个对象层之间是否碰撞
+            std::shared_ptr<WireCollector> Wire;
             //Jolt 核心组件   作用和生命周期
             XJContactCollector ContactCollector;
             std::unique_ptr<JPH::PhysicsSystem> System;
@@ -338,7 +401,28 @@ namespace XJ
             std::vector<XJRawContact> PendingRawContacts;
             XJPhysicsResult CreateBody(const XJPhysicsBodyDesc& desc, XJPhysicsBodyId& outBodyId);
 
-            
+            // 角色虚体。Jolt 不追踪它们，必须自己 Update。
+            struct CharacterSlot
+            {
+                std::unique_ptr<JPH::CharacterVirtual> Character;
+                float StepHeight;
+                float SnapToGroundDistance;
+            };
+
+            std::unordered_map<XJCharacterId, CharacterSlot> Characters;
+            XJCharacterId NextCharacterId = 1;
+
+            // 关节。Jolt 要求 RemoveConstraint 后再 delete，
+            // 所以这里持有所有权。
+            struct JointSlot
+            {
+                //JPH::Ref<JPH::Constraint> Constraint;
+                JPH::Ref<JPH::TwoBodyConstraint> Constraint;
+                bool Enabled = true;
+            };
+
+            std::unordered_map<XJJointId, JointSlot> Joints;
+            XJJointId NextJointId = 1;
 
     };
     XJPhysicsResult XJPhysicsWorld::Impl::CreateBody(const XJPhysicsBodyDesc& desc, XJPhysicsBodyId& outBodyId)
@@ -385,7 +469,7 @@ namespace XJ
         // ---- 组装 BodyCreationSettings ----
         JPH::BodyCreationSettings settings(shape.GetPtr(),
             ToJoltRVec3(desc.Position), ToJoltQuat(desc.Rotation),
-            ToJoltMotionType(desc.MotionType), ToObjectLayer(desc.MotionType));
+            ToJoltMotionType(desc.MotionType), ToObjectLayer(desc.MotionType, desc.LayerId));
 
         settings.mFriction = desc.Friction;
         settings.mRestitution = desc.Restitution;
@@ -440,6 +524,7 @@ namespace XJ
         }
 
         Config = config;//保存配置
+        ObjectLayerPairFilter.Layers = config.Layers;
 
         if (!XJJoltRuntime::Acquire())//获取全局 Jolt 运行时
         {
@@ -474,6 +559,33 @@ namespace XJ
         System->SetContactListener(&ContactCollector);
         System->SetGravity(ToJoltVec3(Config.Gravity));
 
+        // 材质合并规则。
+        // Jolt 默认的弹性是 max()，但很多项目期望"低弹性物体压住高弹性"，
+        // 这里暴露成配置项，默认保持 Jolt 行为（几何平均 / 最大）。
+        using XJPhysicsMaterialCombine = XJPhysicsWorldConfig::XJPhysicsMaterialCombine;
+        switch (Config.MaterialCombine)
+        {
+            case XJPhysicsMaterialCombine::GeometricMean:
+                System->SetCombineFriction(&CombineFrictionGeometricMean);
+                System->SetCombineRestitution(&CombineRestitutionGeometricMean);
+                break;
+
+            case XJPhysicsMaterialCombine::ArithmeticMean:
+                System->SetCombineFriction(&CombineFrictionArithmeticMean);
+                System->SetCombineRestitution(&CombineRestitutionArithmeticMean);
+                break;
+
+            case XJPhysicsMaterialCombine::Minimum:
+                System->SetCombineFriction(&CombineFrictionMinimum);
+                System->SetCombineRestitution(&CombineRestitutionMinimum);
+                break;
+
+            case XJPhysicsMaterialCombine::Maximum:
+                System->SetCombineFriction(&CombineFrictionMaximum);
+                System->SetCombineRestitution(&CombineRestitutionMaximum);
+                break;
+        }
+
         Initialized = true;
         spdlog::info("XJPhysicsWorld initialized: maxBodies={}, workerThreads={}",
             Config.MaxBodies, Config.WorkerThreadCount);
@@ -496,8 +608,12 @@ namespace XJ
             ContactCollector.Clear();
         }
 
+        Characters.clear();
+        // 关节必须先于 PhysicsSystem 释放。
+        Joints.clear();
         // 顺序：先销毁引擎侧拥有的 Jolt 对象，再释放全局运行时。
         System.reset();
+        Wire.reset();
         TempAllocator.reset();
         JobSystem.reset();
 
@@ -576,6 +692,32 @@ namespace XJ
     XJPhysicsResult XJPhysicsWorld::Initialize(const XJPhysicsWorldConfig& config)
     {
         return mImpl ? mImpl->Initialize(config) : XJPhysicsResult::RuntimeUnavailable;
+    }
+
+    uint32_t XJPhysicsWorld::GetActiveBodyCount() const {
+        return mImpl && mImpl->IsReady() ? mImpl->System->GetNumActiveBodies(JPH::EBodyType::RigidBody) : 0;
+    }
+
+    void XJPhysicsWorld::CollectDebugLines(const glm::dvec3& eye, XJPhysicsDebugFrame& frame) {
+        frame.Lines.clear(); frame.Dropped = 0;
+        if (!mImpl || !mImpl->IsReady()) return;
+        // Main thread only; Jolt permits one debug renderer per process.
+        static std::weak_ptr<WireCollector> shared;
+        if (!mImpl->Wire) mImpl->Wire = shared.lock();
+        if (!mImpl->Wire) {
+            mImpl->Wire = std::make_shared<WireCollector>(); shared = mImpl->Wire;
+        }
+        auto& wire = *mImpl->Wire;
+        wire.Output = &frame;
+        wire.SetCameraPos(ToJoltRVec3(eye));
+        JPH::BodyManager::DrawSettings settings;
+        settings.mDrawShape = settings.mDrawShapeWireframe = true;
+        mImpl->System->DrawBodies(settings, &wire);
+        for (const auto& [id, slot] : mImpl->Characters) {
+            const auto& c = *slot.Character;
+            c.GetShape()->Draw(&wire,c.GetCenterOfMassTransform(),JPH::Vec3::sReplicate(1),JPH::Color::sGreen,false,true);
+        }
+        wire.NextFrame(); wire.Output = nullptr;
     }
 
     void XJPhysicsWorld::Shutdown()
@@ -897,6 +1039,152 @@ namespace XJ
         return true;
     }
 
+    XJPhysicsResult XJPhysicsWorld::CreateCharacter(const glm::dvec3& position,
+        double radius, double halfHeight, double maxSlopeDegrees,
+        double stepHeight, double snapToGroundDistance,
+        XJCharacterId& outId)
+    {
+        outId = 0;
+
+        if (!mImpl || !mImpl->IsReady())
+            return XJPhysicsResult::NotInitialized;
+
+        if (!(std::isfinite(radius) && radius > 0.0) ||
+            !(std::isfinite(halfHeight) && halfHeight >= 0.0))
+        {
+            spdlog::error("CreateCharacter rejected invalid capsule dimensions.");
+            return XJPhysicsResult::InvalidArgument;
+        }
+
+        if (!std::isfinite(maxSlopeDegrees) || maxSlopeDegrees <= 0.0 ||
+            maxSlopeDegrees >= 90.0)
+        {
+            spdlog::error("CreateCharacter rejected invalid slope angle {}.",
+                maxSlopeDegrees);
+            return XJPhysicsResult::InvalidArgument;
+        }
+
+        // 角色的碰撞形状是一个胶囊。注意 Jolt 的胶囊是 Y 轴对齐的。
+        JPH::RefConst<JPH::Shape> capsuleShape = JPH::RotatedTranslatedShapeSettings(
+                JPH::Vec3::sZero(),
+                JPH::Quat::sIdentity(),
+                new JPH::CapsuleShape(float(halfHeight), float(radius)))
+                .Create()
+                .Get();
+
+        if (!capsuleShape)
+        {
+            spdlog::error("CreateCharacter failed to build capsule shape.");
+            return XJPhysicsResult::ShapeCreationFailed;
+        }
+
+        JPH::CharacterVirtualSettings settings;
+        settings.mShape = capsuleShape;
+        settings.mMaxSlopeAngle =
+            JPH::DegreesToRadians(float(maxSlopeDegrees));
+        settings.mPredictiveContactDistance = float(snapToGroundDistance);
+        settings.mCharacterPadding = 0.02f;
+
+        const XJCharacterId id = mImpl->NextCharacterId++;
+
+        auto character = std::make_unique<JPH::CharacterVirtual>(
+            &settings,
+            ToJoltRVec3(position),
+            JPH::Quat::sIdentity(),
+            mImpl->System.get());
+
+        mImpl->Characters.emplace(id, Impl::CharacterSlot{
+            std::move(character), float(stepHeight), float(snapToGroundDistance) });
+
+        outId = id;
+        spdlog::info("Character created: id={}, radius={}, halfHeight={}",
+            id, radius, halfHeight);
+        return XJPhysicsResult::Success;
+    }
+
+        bool XJPhysicsWorld::DestroyCharacter(XJCharacterId characterId)
+    {
+        if (!mImpl || !mImpl->IsReady() || characterId == 0)
+            return false;
+
+        return mImpl->Characters.erase(characterId) > 0;
+    }
+
+    bool XJPhysicsWorld::UpdateCharacter(XJCharacterId characterId,
+        const glm::dvec3& desiredVelocity, double gravityFactor, double deltaTime)
+    {
+        if (!mImpl || !mImpl->IsReady() || characterId == 0)
+            return false;
+
+        if (!(std::isfinite(deltaTime) && deltaTime > 0.0))
+            return false;
+
+        const auto it = mImpl->Characters.find(characterId);
+        if (it == mImpl->Characters.end())
+            return false;
+
+        JPH::CharacterVirtual& character = *it->second.Character;
+
+        // 期望速度由调用方给；重力在这里加上去，
+        // 这样角色在斜坡上会自然下滑，而不是悬空。
+        const JPH::Vec3 gravity = ToJoltVec3(mImpl->Config.Gravity) *
+            float(gravityFactor);
+
+        const JPH::Vec3 velocity =
+            ToJoltVec3(desiredVelocity) + gravity * float(deltaTime);
+
+        character.SetLinearVelocity(velocity);
+
+        JPH::CharacterVirtual::ExtendedUpdateSettings updateSettings;
+        updateSettings.mStickToFloorStepDown =
+            JPH::Vec3(0.0f, -it->second.SnapToGroundDistance, 0.0f);
+        updateSettings.mWalkStairsStepUp =
+            JPH::Vec3(0.0f, it->second.StepHeight, 0.0f);
+
+        // 过滤器：角色和所有层碰撞。
+        // 如果以后要给角色加"忽略触发器"，在这里换 ObjectLayerFilter。
+        const auto actorLayer = ToObjectLayer(XJMotionType::Kinematic, 1);
+
+        character.ExtendedUpdate(
+            float(deltaTime),
+            gravity,
+            updateSettings,
+            mImpl->System->GetDefaultBroadPhaseLayerFilter(actorLayer),
+            mImpl->System->GetDefaultLayerFilter(actorLayer),
+            JPH::BodyFilter(),                 // 默认全通过
+            JPH::ShapeFilter(),                // 默认全通过
+            *mImpl->TempAllocator);
+
+        return true;
+    }
+    bool XJPhysicsWorld::GetCharacterPose(XJCharacterId characterId,
+        glm::dvec3& outPosition, glm::dquat& outRotation) const
+    {
+        if (!mImpl || characterId == 0)
+            return false;
+
+        const auto it = mImpl->Characters.find(characterId);
+        if (it == mImpl->Characters.end())
+            return false;
+
+        outPosition = ToGlmDVec3(it->second.Character->GetPosition());
+        outRotation = ToGlmDQuat(it->second.Character->GetRotation());
+        return true;
+    }
+
+    bool XJPhysicsWorld::IsCharacterGrounded(XJCharacterId characterId) const
+    {
+        if (!mImpl || characterId == 0)
+            return false;
+
+        const auto it = mImpl->Characters.find(characterId);
+        if (it == mImpl->Characters.end())
+            return false;
+
+        return it->second.Character->GetGroundState() ==
+            JPH::CharacterVirtual::EGroundState::OnGround;
+    }
+
     
     bool XJPhysicsWorld::AddForce(XJPhysicsBodyId bodyId, const glm::dvec3& force)
     {
@@ -963,6 +1251,149 @@ namespace XJ
         }
 
         mImpl->PendingRawContacts.clear();
+    }
+
+    XJPhysicsResult XJPhysicsWorld::CreateJoint(XJPhysicsJointType type,
+        uint32_t bodyAValue, uint32_t bodyBValue,
+        const glm::dvec3& worldAnchorA, const glm::dvec3& worldAnchorB,
+        const glm::dvec3& hingeAxis, const glm::dvec3& hingeNormal,
+        double limitMinRadians, double limitMaxRadians,
+        double minDistance, double maxDistance,
+        XJJointId& outId)
+    {
+        outId = 0;
+
+        if (!mImpl || !mImpl->IsReady())
+            return XJPhysicsResult::NotInitialized;
+
+        const JPH::BodyID bodyA(bodyAValue);
+        const JPH::BodyID bodyB(bodyBValue);
+
+        if (bodyA.IsInvalid() || bodyB.IsInvalid())
+            return XJPhysicsResult::InvalidArgument;
+
+        JPH::BodyLockWrite lockA(mImpl->System->GetBodyLockInterface(), bodyA);
+        if (!lockA.Succeeded())
+        {
+            spdlog::error("CreateJoint: body A is not in the world.");
+            return XJPhysicsResult::BodyCreationFailed;
+        }
+
+        JPH::BodyLockWrite lockB(mImpl->System->GetBodyLockInterface(), bodyB);
+        if (!lockB.Succeeded())
+        {
+            spdlog::error("CreateJoint: body B is not in the world.");
+            return XJPhysicsResult::BodyCreationFailed;
+        }
+
+        JPH::Ref<JPH::TwoBodyConstraint> constraint;
+
+        switch (type)
+        {
+            case XJPhysicsJointType::Fixed:
+            {
+                JPH::FixedConstraintSettings settings;
+                settings.mSpace = JPH::EConstraintSpace::WorldSpace;
+                settings.mAutoDetectPoint = true;
+                constraint = settings.Create(
+                    lockA.GetBody(), lockB.GetBody());
+                break;
+            }
+
+            case XJPhysicsJointType::Hinge:
+            {
+                JPH::HingeConstraintSettings settings;
+                settings.mSpace = JPH::EConstraintSpace::WorldSpace;
+                settings.mPoint1 = ToJoltRVec3(worldAnchorA);
+                settings.mPoint2 = ToJoltRVec3(worldAnchorB);
+                settings.mHingeAxis1 = ToJoltVec3(glm::normalize(hingeAxis));
+                settings.mHingeAxis2 = settings.mHingeAxis1;
+                settings.mNormalAxis1 = ToJoltVec3(glm::normalize(hingeNormal));
+                settings.mNormalAxis2 = settings.mNormalAxis1;
+                settings.mLimitsMin = float(limitMinRadians);
+                settings.mLimitsMax = float(limitMaxRadians);
+                constraint = settings.Create(
+                    lockA.GetBody(), lockB.GetBody());
+                break;
+            }
+
+            case XJPhysicsJointType::Point:
+            {
+                JPH::PointConstraintSettings settings;
+                settings.mSpace = JPH::EConstraintSpace::WorldSpace;
+                settings.mPoint1 = ToJoltRVec3(worldAnchorA);
+                settings.mPoint2 = ToJoltRVec3(worldAnchorB);
+                constraint = settings.Create(
+                    lockA.GetBody(), lockB.GetBody());
+                break;
+            }
+
+            case XJPhysicsJointType::Distance:
+            {
+                JPH::DistanceConstraintSettings settings;
+                settings.mSpace = JPH::EConstraintSpace::WorldSpace;
+                settings.mPoint1 = ToJoltRVec3(worldAnchorA);
+                settings.mPoint2 = ToJoltRVec3(worldAnchorB);
+                settings.mMinDistance = float(minDistance);
+                settings.mMaxDistance = float(maxDistance);
+                constraint = settings.Create(
+                    lockA.GetBody(), lockB.GetBody());
+                break;
+            }
+
+            default:
+                spdlog::error("CreateJoint: unknown joint type.");
+                return XJPhysicsResult::InvalidArgument;
+        }
+
+        if (!constraint)
+        {
+            spdlog::error("CreateJoint: Jolt returned a null constraint.");
+            return XJPhysicsResult::BodyCreationFailed;
+        }
+
+        mImpl->System->AddConstraint(constraint);
+
+        const XJJointId id = mImpl->NextJointId++;
+        mImpl->Joints.emplace(id, Impl::JointSlot{ constraint, true });
+
+        outId = id;
+        return XJPhysicsResult::Success;
+    }
+
+    bool XJPhysicsWorld::DestroyJoint(XJJointId jointId)
+    {
+        if (!mImpl || !mImpl->IsReady() || jointId == 0)
+            return false;
+
+        const auto it = mImpl->Joints.find(jointId);
+        if (it == mImpl->Joints.end())
+            return false;
+
+        // 顺序：先从世界移除，再释放引用。
+        if (it->second.Enabled)
+            mImpl->System->RemoveConstraint(it->second.Constraint);
+
+        mImpl->Joints.erase(it);
+        return true;
+    }
+
+    bool XJPhysicsWorld::SetJointEnabled(XJJointId jointId, bool enabled)
+    {
+        if (!mImpl || !mImpl->IsReady() || jointId == 0)
+            return false;
+
+        const auto it = mImpl->Joints.find(jointId);
+        if (it == mImpl->Joints.end() || it->second.Enabled == enabled)
+            return false;
+
+        if (enabled)
+            mImpl->System->AddConstraint(it->second.Constraint);
+        else
+            mImpl->System->RemoveConstraint(it->second.Constraint);
+
+        it->second.Enabled = enabled;
+        return true;
     }
 
 }

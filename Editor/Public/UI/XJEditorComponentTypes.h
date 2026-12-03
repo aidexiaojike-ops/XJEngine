@@ -14,7 +14,8 @@ namespace XJ
         Light,
         Script,
         RigidBody,   
-        Collider,    
+        Collider,
+        CharacterController,
     };
 }
 

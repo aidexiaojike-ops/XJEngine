@@ -131,23 +131,40 @@ namespace XJ
 
             // 左侧播放控制。
             DrawPlayControls();
+            if (mUIState) {
+                ImGui::SameLine();
+                if (ImGui::Button("Collision Layers")) ImGui::OpenPopup("Physics tools");
+                if (ImGui::BeginPopup("Physics tools")) {
+                    if (ImGui::TreeNode("Project collision matrix")) {
+                        ImGui::BeginDisabled(mPlayState!=XJEditorPlayState::Edit);
+                        const auto& layers=mUIState->PhysicsLayers;
+                        if (ImGui::BeginTable("pairs",33,ImGuiTableFlags_ScrollX|ImGuiTableFlags_ScrollY|ImGuiTableFlags_Borders,ImVec2(530,280))) {
+                            ImGui::TableSetupScrollFreeze(1,1);
+                            ImGui::TableSetupColumn("Layer",ImGuiTableColumnFlags_WidthFixed,90);
+                            for (unsigned i=0;i<32;++i) ImGui::TableSetupColumn(std::to_string(i).c_str(),ImGuiTableColumnFlags_WidthFixed,24);
+                            ImGui::TableHeadersRow();
+                            for (unsigned a=0;a<32;++a) {
+                                ImGui::TableNextRow(); ImGui::TableSetColumnIndex(0); ImGui::Text("%u %s",a,layers.Names[a].c_str());
+                                for (unsigned b=a;b<32;++b) {
+                                    ImGui::TableSetColumnIndex(b+1); ImGui::PushID(int(32*a+b));
+                                    bool enabled=layers.Allows(a,b);
+                                    if (ImGui::Checkbox("##pair",&enabled)) mUIState->PhysicsLayerRequest=XJEditorUIState::LayerEdit{a,b,enabled};
+                                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s / %s",layers.Names[a].c_str(),layers.Names[b].c_str());
+                                    ImGui::PopID();
+                                }
+                            }
+                            ImGui::EndTable();
+                        }
+                        ImGui::EndDisabled(); ImGui::TreePop();
+                    }
+                    ImGui::EndPopup();
+                }
+            }
 
-            const float controlsRight =
-                ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x;
-
+            bool displayMenuOpen = false;
             if (mUIState)
             {
-                const float menuX =
-                    ImGui::GetWindowContentRegionMax().x - 112.0f;
-
-                if (menuX > controlsRight + ImGui::GetStyle().ItemSpacing.x)
-                    ImGui::SameLine();
-
-                // 窄窗口换行后仍右对齐。
-                ImGui::SetCursorPosX(std::max(
-                    ImGui::GetWindowContentRegionMin().x, menuX));
-
-                XJViewportDisplayWidgets::DrawMenu(
+                displayMenuOpen = XJViewportDisplayWidgets::DrawMenu(
                     *mUIState, XJEditorViewportId::Game);
             }
 
@@ -168,7 +185,7 @@ namespace XJ
                     ImGui::Image(GetViewportTextureID(), available);
                     mHovered = ImGui::IsItemHovered();
 
-                    if (mUIState)
+                    if (mUIState && !displayMenuOpen)
                     {
                         XJViewportDisplayWidgets::DrawPerformance(
                             *mUIState,

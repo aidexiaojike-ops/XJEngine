@@ -11,6 +11,8 @@
 #include <cstdio>
 #include <string>
 #include <unordered_map>
+#include <limits>
+#include <utility>
 
 
 
@@ -117,7 +119,12 @@ namespace XJ
         if(mState.RuntimeInspection)
         {
             if(mState.SelectedEntityDetails.Valid)
-                DrawRuntimeScriptDetails(mState.SelectedEntityDetails);
+            {
+                const auto& details = mState.SelectedEntityDetails;
+                ImGui::PushID(std::to_string(details.Id).c_str());
+                DrawRuntimeDetails(details);
+                ImGui::PopID();
+            }
             else
                 ImGui::TextUnformatted("No runtime entity selected");
 
@@ -143,23 +150,33 @@ namespace XJ
         ImGui::End();
     }
 
-    void XJInspectorPanel::DrawRuntimeScriptDetails(const XJEditorEntityDetailsView& details)
+    void XJInspectorPanel::DrawRuntimeDetails(const XJEditorEntityDetailsView& details)
     {
         ImGui::TextUnformatted(details.Name.c_str());
         ImGui::LabelText(
             "UUID", "0x%016llX",
             static_cast<unsigned long long>(details.Id));
 
+        XJRuntimeInspectorEdit edit;
+        edit.EntityId = details.Id;
         if (details.Transform.Valid)
         {
-            const auto& value = details.Transform;
-            ImGui::Text(
-                "Position: %.3f, %.3f, %.3f",
-                value.Position.x, value.Position.y, value.Position.z);
-            ImGui::Text(
-                "Rotation: %.3f, %.3f, %.3f",
-                value.Rotation.x, value.Rotation.y, value.Rotation.z);
+            auto position = details.Transform.Position;
+            auto rotation = details.Transform.Rotation;
+            auto scale = details.Transform.Scale;
+            ImGui::BeginDisabled(details.RigidBody.Valid || details.HasCharacterController || details.Collider.Valid);
+            if (ImGui::DragFloat3("Position (Local)", &position.x, 0.05f)) edit.LocalPosition = position;
+            if (ImGui::DragFloat3("Rotation (Local, deg)", &rotation.x, 0.5f)) edit.LocalRotationDegrees = rotation;
+            if (ImGui::DragFloat3("Scale (Local)", &scale.x, 0.01f)) edit.LocalScale = scale;
+            ImGui::EndDisabled();
+            const char* owner = details.HasCharacterController ? "Character Controller" : details.RigidBody.Valid ? "Rigid Body" : details.Collider.Valid ? "Collider" : nullptr;
+            if (owner) ImGui::TextDisabled("Transform read-only: %s", owner);
         }
+        float intensity = details.Light.Intensity;
+        if (details.Light.Valid && ImGui::DragFloat("Intensity", &intensity, 0.05f, 0.0f, 1000.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp))
+            edit.LightIntensity = intensity;
+        if (edit.LocalPosition || edit.LocalRotationDegrees || edit.LocalScale || edit.LightIntensity)
+            mState.RuntimeInspectorEdits.push_back(edit);
 
         const auto request = [&](XJRuntimeScriptOperation operation,
                                  uint64_t slotId = 0,
@@ -307,11 +324,13 @@ namespace XJ
         if (details.Script.Valid)
             DrawScriptComponent(details);
 
-        if (details.RigidBody.Valid)
-            DrawRigidBodyComponent(details);
-        
-        if (details.Collider.Valid)
-            DrawColliderComponent(details);
+        if ((details.RigidBody.Valid || details.Collider.Valid || details.HasCharacterController) &&
+            ImGui::CollapsingHeader("Physics", ImGuiTreeNodeFlags_DefaultOpen))
+        {
+            if (details.RigidBody.Valid) DrawRigidBodyComponent(details);
+            if (details.Collider.Valid) DrawColliderComponent(details);
+            if (details.HasCharacterController) DrawCharacterController(details);
+        }
         
         DrawAddComponentButton(details);
     }
@@ -589,7 +608,16 @@ namespace XJ
                     RequestAddComponent(details, XJEditorComponentType::Script);
             }
 
-            if (!details.RigidBody.Valid)
+            if (!details.HasCharacterController)
+            {
+                if (ImGui::MenuItem("Character Controller", nullptr, false, !details.RigidBody.Valid))
+                    RequestAddComponent(details, XJEditorComponentType::CharacterController);
+                if (details.RigidBody.Valid && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                    ImGui::SetTooltip("Remove Rigid Body first");
+                hasAnyAvailable |= !details.RigidBody.Valid;
+            }
+
+            if (!details.RigidBody.Valid && !details.HasCharacterController)
             {
                 hasAnyAvailable = true;
                 if (ImGui::MenuItem("Rigid Body"))
@@ -1653,6 +1681,26 @@ namespace XJ
         ImGui::TreePop();
     }
 
+    void XJInspectorPanel::DrawCharacterController(const XJEditorEntityDetailsView& details)
+    {
+        if (!DrawComponentFrame("Character Controller", XJEditorComponentType::CharacterController, details))
+            return;
+        auto settings = details.CharacterController;
+        bool changed = ImGui::Checkbox("Enabled", &settings.Enabled);
+        changed |= ImGui::DragFloat("Radius (m)", &settings.Radius, 0.01f);
+        changed |= ImGui::DragFloat("Capsule Cylinder Half Height (m)", &settings.HalfHeight, 0.01f);
+        changed |= ImGui::DragFloat("Max Slope (degrees)", &settings.MaxSlopeAngleDegrees, 0.1f);
+        changed |= ImGui::DragFloat("Step Height (m)", &settings.StepHeight, 0.01f);
+        changed |= ImGui::DragFloat("Snap To Ground (m)", &settings.SnapToGroundDistance, 0.01f);
+        changed |= ImGui::DragFloat("Gravity Factor", &settings.GravityFactor, 0.01f);
+        if (changed && settings.IsValid())
+        {
+            mState.SceneRequests.UpdateCharacter = {details.Id, settings};
+            mState.SceneRequests.RequestUpdateCharacter = true;
+        }
+        ImGui::TreePop();
+    }
+
     void XJInspectorPanel::DrawRigidBodyComponent(const XJEditorEntityDetailsView& details)
     {
         if (!DrawComponentFrame("Rigid Body", XJEditorComponentType::RigidBody, details))
@@ -1747,60 +1795,99 @@ namespace XJ
 
     void XJInspectorPanel::DrawColliderComponent(const XJEditorEntityDetailsView& details)
     {
-        if (!DrawComponentFrame("Collider", XJEditorComponentType::Collider, details))
+
+        if (!DrawComponentFrame("Collider", XJEditorComponentType::Collider, details)) return;
+        if (details.HasCharacterController) {
+            ImGui::TextDisabled("Inactive: Character Controller owns this entity's collision shape.");
+            ImGui::TreePop();
             return;
-
-        // 阶段 3 只读显示。形状增删/逐项编辑属于阶段 6 的编辑器工作，
-        // 届时通过 XJEditorUpdateColliderRequest 整表提交。
-        if (details.Collider.Shapes.empty())
-        {
-            ImGui::TextDisabled("No shapes (physics will skip this collider)");
         }
-        else
+
+        XJEditorUpdateColliderRequest request;
+
+        request.EntityId = details.Id;
+        for (const auto& v : details.Collider.Shapes)
+            request.Shapes.push_back({v.ShapeId, v.Type, v.LocalPosition, v.LocalEuler,
+                                      v.Size, v.Radius, v.HalfHeight, v.IsSensor, v.UsesRenderMesh});
+
+        auto& shapes = request.Shapes;
+        bool changed = false;
+        request.LayerId = details.Collider.LayerId;
+        const auto& names = mState.PhysicsLayers.Names;
+        if (ImGui::BeginCombo("Collision Layer", request.LayerId < 32 ? names[request.LayerId].c_str() : "Automatic")) {
+            for (unsigned i=0; i<=32; ++i) {
+                if (ImGui::Selectable(i<32 ? names[i].c_str() : "Automatic", request.LayerId==i)) {
+                    request.LayerId=i; changed=true;
+                }
+            }
+            ImGui::EndCombo();
+        }
+        bool sensor = !shapes.empty() && shapes.front().IsSensor;
+        if (!shapes.empty() && ImGui::Checkbox("Sensor (all shapes)", &sensor)) 
         {
-            static const char* kShapeTypeNames[] = { "Box", "Sphere", "Capsule" };
+            for (auto& s : shapes) s.IsSensor = sensor;
+            changed = true;
+        }
+        if (details.Collider.MixedSensorFlags) ImGui::TextDisabled("Mixed sensor flags");
 
-            for (size_t index = 0; index < details.Collider.Shapes.size(); ++index)
+        size_t remove = shapes.size();
+        for (size_t i = 0; i < shapes.size(); ++i) 
+        {
+            auto& s = shapes[i];
+            ImGui::PushID(static_cast<int>(s.ShapeId));
+            ImGui::Text("Shape %u", s.ShapeId);
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Remove")) remove = i;
+            if (s.UsesRenderMesh || (s.Type >= 0 && s.Type <= 2))
             {
-                const auto& shape = details.Collider.Shapes[index];
-                ImGui::PushID(static_cast<int>(index));
-
-                const std::string label = "Shape " + std::to_string(index);
-                ImGui::SeparatorText(label.c_str());
-
-                const int typeIndex =
-                    (shape.Type >= 0 && shape.Type <= 2) ? shape.Type : 0;
-                ImGui::LabelText("Type", "%s", kShapeTypeNames[typeIndex]);
-                ImGui::LabelText("Shape Id", "%u", shape.ShapeId);
-                ImGui::LabelText("Local Pos", "%.3f, %.3f, %.3f",
-                    shape.LocalPosition.x, shape.LocalPosition.y, shape.LocalPosition.z);
-                ImGui::LabelText("Local Euler", "%.1f, %.1f, %.1f",
-                    shape.LocalEuler.x, shape.LocalEuler.y, shape.LocalEuler.z);
-
-                if (typeIndex == 0)
-                {
-                    ImGui::LabelText("Half Extent", "%.3f, %.3f, %.3f",
-                        shape.Size.x, shape.Size.y, shape.Size.z);
+                const char* types[] = {"Box", "Sphere", "Capsule", "Render Mesh"};
+                int choice = s.UsesRenderMesh ? 3 : s.Type;
+                if (ImGui::BeginCombo("Type", types[choice])) {
+                    for (int n=0;n<4;++n) {
+                        ImGui::BeginDisabled(n==3 && !details.Mesh.Valid);
+                        if (ImGui::Selectable(types[n],choice==n)) {
+                            s.UsesRenderMesh = n==3;
+                            s.Type = s.UsesRenderMesh ? 4 : n;
+                            changed = true;
+                        }
+                        ImGui::EndDisabled();
+                    }
+                    ImGui::EndCombo();
                 }
-                else
-                {
-                    ImGui::LabelText("Radius", "%.3f", shape.Radius);
-                    if (typeIndex == 2)
-                        ImGui::LabelText("Half Height", "%.3f", shape.HalfHeight);
-                }
+                changed |= ImGui::DragFloat3("Local Position", &s.LocalPosition.x, 0.01f);
+                changed |= ImGui::DragFloat3("Local Euler", &s.LocalEuler.x, 0.5f);
+                if (s.UsesRenderMesh) ImGui::TextDisabled("%s", details.RigidBody.Valid && details.RigidBody.MotionType==2 ? "Convex hull" : "Triangle mesh");
+                else if (s.Type == 0) changed |= ImGui::DragFloat3("Half Extents", &s.Size.x, 0.01f);
+                else changed |= ImGui::DragFloat("Radius", &s.Radius, 0.01f);
+                if (s.Type == 2) changed |= ImGui::DragFloat("Cylinder Half Height", &s.HalfHeight, 0.01f);
+            } 
+            else ImGui::TextDisabled("Geometry-backed shape (type %d)", s.Type);
+            ImGui::PopID();
+        }
 
-                ImGui::LabelText("Sensor", "%s", shape.IsSensor ? "Yes" : "No");
+        if (remove < shapes.size())
+        { 
+            shapes.erase(shapes.begin() + remove); changed = true; 
+        }
 
-                ImGui::PopID();
+        if (ImGui::Button("Add Shape")) 
+        {
+            uint32_t maxId = 0;
+            for (const auto& s : shapes) maxId = std::max(maxId, s.ShapeId);
+            if (maxId < (std::numeric_limits<uint32_t>::max)()) 
+            {
+                XJEditorColliderShapeRequest s;
+                s.ShapeId = maxId + 1;
+                s.IsSensor = sensor;
+                shapes.push_back(s);
+                changed = true;
             }
         }
-
-        if (details.Collider.MixedSensorFlags)
+        if (changed) 
         {
-            ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f),
-                "Mixed IsSensor flags: physics will reject this collider.");
+            mState.SceneRequests.UpdateCollider = std::move(request);
+            mState.SceneRequests.RequestUpdateCollider = true;
         }
-
         ImGui::TreePop();
     }
 }

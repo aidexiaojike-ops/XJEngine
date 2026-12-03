@@ -7,6 +7,7 @@
 #include <Jolt/Physics/Collision/Shape/Shape.h>
 
 #include <glm/vec3.hpp>
+#include <vector>
 
 //物理用到的基础模型
 namespace XJ
@@ -21,6 +22,15 @@ namespace XJ
         JPH::ShapeRefC CreateCapsule(double halfHeight, double radius);
 
         JPH::ShapeRefC CreatePlane(const glm::dvec3& normal, const glm::dvec3& pointOnPlane);
+
+        JPH::ShapeRefC CreateConvexHull(const glm::dvec3& scale,
+            const std::vector<glm::dvec3>& points, uint32_t maxPoints);
+
+        JPH::ShapeRefC CreateMesh(const glm::dvec3& scale,
+            const std::vector<glm::dvec3>& vertices,
+            const std::vector<uint32_t>& indices);
+
+        JPH::ShapeRefC CreateHeightField(const XJPhysicsShapeDesc& shape);
 
         // 把引擎的 Body 描述构建成一个 Jolt Shape。
         //   0 个形状        -> 返回 nullptr

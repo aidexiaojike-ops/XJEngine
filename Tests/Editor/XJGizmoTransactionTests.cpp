@@ -1,5 +1,8 @@
 #include "Asset/XJAssetRegistry.h"
 #include "Controllers/XJEditorSceneController.h"
+#include "Controllers/XJEditorCameraManager.h"
+#include "ECS/Component/XJCameraComponent.h"
+#include "ECS/XJReservedUUID.h"
 #include "ECS/Component/XJTransformComponent.h"
 #include "ECS/XJEntity.h"
 #include "Services/XJEditorSceneService.h"
@@ -80,6 +83,66 @@ namespace
             "Read pose");
 
         return snapshot;
+    }
+
+    void TestHistoryKeepsCurrentPreviewCamera()
+    {
+        XJScene scene;
+        XJAssetRegistry registry;
+        XJEditorUIState state;
+        XJEditorSceneController controller;
+        XJEditorCameraManager cameras;
+        controller.SetScene(&scene);
+        controller.SetAssetRegistry(&registry);
+        controller.SetBeforeOpenSceneCallback([&](bool history) { cameras.ClearAllCameraReferences(history); });
+        controller.SetAfterOpenSceneCallback([&](XJScene& s) { cameras.SetupCamerasForScene(&s, XJ_PREVIEW_CAMERA_UUID); });
+        auto* game = scene.CreateEntityWithTransform("Game");
+        const auto id = game->XJGetUUID();
+        game->AddComponent<XJCameraComponent>().XJSetFov(60);
+        cameras.SetupCamerasForScene(&scene, XJ_PREVIEW_CAMERA_UUID);
+        Check(controller.ExecuteExternalMutation(state, [&] { game->GetComponent<XJCameraComponent>().XJSetFov(80); return true; }), "record game camera edit");
+        for (bool redo : {false, true})
+        {
+            auto* preview = cameras.GetPreviewCamera();
+            auto& t = preview->GetComponent<XJTransformComponent>();
+            const glm::vec3 pos = redo ? glm::vec3{2,4,8} : glm::vec3{3,6,9};
+            t.SetLocalTRSEuler(pos, {15,30,0}, {1,1,1});
+            const auto rotation = t.GetLocalRotation();
+            preview->GetComponent<XJCameraComponent>().XJSetRadius(17);
+            Check(redo ? controller.Redo(state) : controller.Undo(state), "restore game camera history");
+            preview = cameras.GetPreviewCamera();
+            Check(preview && Near(preview->GetComponent<XJTransformComponent>().GetLocalPosition(), pos) &&
+                preview->GetComponent<XJTransformComponent>().GetLocalRotation() == rotation &&
+                preview->GetComponent<XJCameraComponent>().XJGetRadius() == 17, "retain current preview viewpoint");
+            Check(scene.FindEntityByUUID(id)->GetComponent<XJCameraComponent>().XJGetFov() == (redo ? 80 : 60), "game camera follows history");
+        }
+    }
+
+    void TestRuntimeGizmo()
+    {
+        XJScene scene;
+        auto* entity = scene.CreateEntityWithTransform("Runtime target");
+        XJEditorSceneController runtime(XJEditorSceneController::Target::Runtime);
+        runtime.SetScene(&scene);
+        XJEditorUIState state;
+        state.WorkspaceReadOnly = state.RuntimeInspection = true;
+        state.Selection.SelectedEntity = static_cast<uint64_t>(entity->XJGetUUID());
+        const auto frame = MakeSource(scene, state, XJEditorTransformSpace::Local);
+        XJGizmoTransformSnapshot original;
+        Check(runtime.BeginTransformPreview(state, frame, XJTransformGizmoHandle::ScaleX, original), "start runtime scale");
+        XJGizmoPreviewValue scale;
+        scale.Operation = XJTransformGizmoOperation::Scale;
+        scale.Space = XJEditorTransformSpace::Local;
+        scale.Scale = {2, 1, 1};
+        Check(runtime.PreviewTransform(state, scale) && runtime.EndTransformPreview(state, true), "commit runtime scale");
+        Check(Near(ReadPose(scene, state.Selection.SelectedEntity).LocalScale, scale.Scale), "runtime scale applied");
+        Check(runtime.BeginTransformPreview(state, frame, XJTransformGizmoHandle::MoveX, original), "start runtime move");
+        XJGizmoPreviewValue move;
+        move.Operation = XJTransformGizmoOperation::Move;
+        move.Space = XJEditorTransformSpace::World;
+        move.Position = {4, 0, 0};
+        Check(runtime.PreviewTransform(state, move) && runtime.EndTransformPreview(state, true), "commit runtime move");
+        Check(Near(ReadPose(scene, state.Selection.SelectedEntity).WorldPosition, move.Position) && !runtime.CanUndo() && !runtime.IsSceneDirty(), "runtime move without editor history");
     }
 
     void TestCancelAndHistory()
@@ -388,6 +451,8 @@ namespace
 int main()
 {
     TestCancelAndHistory();
+    TestHistoryKeepsCurrentPreviewCamera();
+    TestRuntimeGizmo();
     TestWorldScaleAndFailure();
 
     spdlog::info("XJGizmoTransactionTests passed.");
