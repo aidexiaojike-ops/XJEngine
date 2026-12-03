@@ -276,6 +276,7 @@ namespace XJ
         kView.each([this, &cmdBuffer, &drawIndex, frameSlot,renderTarget](const auto &entity, const XJTransformComponent& transComp, const XJBaseMaterialComponent& matComp)
         {
             (void)entity;
+            if (!transComp.XJGetOwner()->IsActiveInHierarchy()) return;
 
             for (const auto& slot : matComp.XJGetSlots())//要是没有材质酒放弃渲染
             {

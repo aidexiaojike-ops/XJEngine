@@ -37,7 +37,7 @@ namespace XJ
             const std::vector<XJEditorEntityId>&)>
             BeforeDelete;
 
-        std::function<void()> BeforeOpen;
+        std::function<void(bool restoringHistory)> BeforeOpen;
         std::function<void(XJScene&)> AfterOpen;
         std::function<void()> AfterMutation;
 

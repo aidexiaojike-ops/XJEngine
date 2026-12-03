@@ -346,6 +346,16 @@ namespace
         XJLightSceneUtils::BuildLightUboFromScene(scene, ubo);
         Check(ubo.PointCount == 1 && Near(glm::dvec3{ubo.Points[0].PositionIntensity}, {10, 2, 0}),
               "light GPU data uses world position");
+        entity->SetActiveSelf(false);
+        XJLightSceneUtils::BuildLightUboFromScene(scene, ubo);
+        Check(ubo.PointCount == 0, "inactive light excluded from GPU data");
+        entity->SetActiveSelf(true);
+        parent->SetActiveSelf(false);
+        XJLightSceneUtils::BuildLightUboFromScene(scene, ubo);
+        Check(ubo.PointCount == 0, "inactive parent excludes light from GPU data");
+        parent->SetActiveSelf(true);
+        XJLightSceneUtils::BuildLightUboFromScene(scene, ubo);
+        Check(ubo.PointCount == 1, "reactivated light returns to GPU data");
         Check(Near(glm::dvec3{XJLightSceneUtils::BuildDirection(t)}, {0, 1, 0}),
               "light direction inherits rotation and retains local +X convention");
         XJEditorSceneRaycastHit hit;

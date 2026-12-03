@@ -79,6 +79,12 @@ namespace XJ
     }
 
 
+    bool XJEditorSceneController::CanPreview(const XJEditorUIState& state, XJEditorEntityId id) const
+    {
+        if (mTarget == Target::Editor) return !state.WorkspaceReadOnly && !state.RuntimeInspection;
+        return state.RuntimeInspection && !mSceneLifetime.expired() && XJEditorSceneService::CanEditRuntimeTransform(*mScene, id);
+    }
+
     bool XJEditorSceneController::BeginTransformPreview(XJEditorUIState& state, const XJGizmoRenderedFrame& source, XJTransformGizmoHandle handle, XJGizmoTransformSnapshot& snapshot)
     {
         const auto operation = GetGizmoOperation(handle);
@@ -92,8 +98,7 @@ namespace XJ
             source.Space != state.TransformTools.Space ||
             source.SettingsRevision !=
                 state.TransformTools.SettingsRevision ||
-            state.WorkspaceReadOnly ||
-            state.RuntimeInspection ||
+            !CanPreview(state, source.EntityId) ||
             (mShouldExposeEntityCallback &&
              !mShouldExposeEntityCallback(source.EntityId)))
         {
@@ -121,10 +126,12 @@ namespace XJ
             return false;
 
          //捕获历史快照（撤销用）
-        auto before = CaptureHistorySnapshot(state);
-
-        if (!before.Scene)
-            return false;
+        SceneHistorySnapshot before;
+        if (mTarget == Target::Editor)
+        {
+            before = CaptureHistorySnapshot(state);
+            if (!before.Scene) return false;
+        }
         //记录预览元信息 + 置位激活标志
         mTransformOriginal = original;
         mTransformBefore = std::move(before);
@@ -142,8 +149,7 @@ namespace XJ
     {
         if (!mScene ||
             !mTransformPreviewActive ||
-            state.WorkspaceReadOnly ||
-            state.RuntimeInspection ||
+            !CanPreview(state, mTransformOriginal.EntityId) ||
             state.Selection.SelectedEntity !=
                 mTransformOriginal.EntityId)
         {
@@ -229,8 +235,11 @@ namespace XJ
         mTransformOriginal = {};
         mTransformBefore = {};
 
-        PushUndoSnapshot(std::move(before));
-        NotifyAfterMutation();
+        if (mTarget == Target::Editor)
+        {
+            PushUndoSnapshot(std::move(before));
+            NotifyAfterMutation();
+        }
 
         return true;
     }
@@ -250,7 +259,7 @@ namespace XJ
         mTransformBefore = {};
     
         const bool restored =
-            mScene &&
+            mScene && !mSceneLifetime.expired() &&
             XJEditorSceneService::RestoreGizmoTransform(
                 *mScene,
                 original);
@@ -267,7 +276,7 @@ namespace XJ
                 original.EntityId);
             
             // 不能把可能残留的预览状态假装成干净场景。
-            if (mScene)
+            if (mScene && mTarget == Target::Editor)
                 MarkSceneDirty();
         }
     
@@ -283,6 +292,7 @@ namespace XJ
         }
         
         mScene = scene;
+        mSceneLifetime = scene ? scene->GetLifetimeToken() : std::weak_ptr<void>{};
     }
 
     void XJEditorSceneController::SetAssetRegistry(XJAssetRegistry* registry)
@@ -414,7 +424,7 @@ namespace XJ
                 : (mSceneAsset ? mSceneAsset->mHandle : 0);
         // 打开新场景前先让外部清理相机、viewport 等引用。
         if (mBeforeOpenSceneCallback)
-            mBeforeOpenSceneCallback();
+            mBeforeOpenSceneCallback(false);
 
         bool targetSceneModified = false;
         if (!InstantiateSceneAsset(sceneAsset, sceneHandle, &targetSceneModified))
@@ -494,6 +504,7 @@ namespace XJ
     {
 
         const bool sceneChanged = mPublishedRevision != mSceneRevision;
+        if (sceneChanged) ++uiState.PhysicsPreviewRevision;
         const bool assetDetailsChanged =
             mPublishedAssetDetailEpoch != uiState.AssetDetailEpoch;
 
@@ -624,7 +635,7 @@ namespace XJ
         const XJAssetHandle sceneHandle = mInstantiateContext.SourceScene.Handle;
 
         if (mBeforeOpenSceneCallback)
-            mBeforeOpenSceneCallback();
+            mBeforeOpenSceneCallback(true);
 
         if (!InstantiateSceneAsset(snapshot.Scene, sceneHandle))
         {
@@ -793,10 +804,12 @@ namespace XJ
             uiState.SceneRequests.RequestSetMaterialParameter ||
             uiState.SceneRequests.RequestResetMaterialParameter ||
             uiState.SceneRequests.RequestRenameEntity ||
+            uiState.SceneRequests.SetEntityActive.has_value() ||
             uiState.SceneRequests.RequestUpdateTransform ||
             uiState.SceneRequests.RequestUpdateCamera ||
             uiState.SceneRequests.RequestUpdateLight ||
             uiState.SceneRequests.RequestUpdateRigidBody ||
+            uiState.SceneRequests.RequestUpdateCharacter ||
             uiState.SceneRequests.RequestUpdateCollider ||
             uiState.SceneRequests.RequestAddScriptSlot ||
             uiState.SceneRequests.RequestRemoveScriptSlot ||
@@ -1068,6 +1081,17 @@ namespace XJ
             NotifyAfterMutation();
         }
 
+        if (auto change = uiState.SceneRequests.SetEntityActive)
+        {
+            uiState.SceneRequests.SetEntityActive.reset();
+            auto* entity = XJEditorSceneService::FindEntityById(*mScene, change->first);
+            if (entity && entity->IsActiveSelf() != change->second)
+            {
+                entity->SetActiveSelf(change->second);
+                NotifyAfterMutation();
+            }
+        }
+
         if (uiState.SceneRequests.RequestUpdateTransform)
         {
             //更新数据
@@ -1139,6 +1163,13 @@ namespace XJ
             NotifyAfterMutation();
         }
 
+        if (uiState.SceneRequests.RequestUpdateCharacter)
+        {
+            XJEditorSceneService::UpdateCharacter(*mScene, uiState.SceneRequests.UpdateCharacter);
+            uiState.SceneRequests.RequestUpdateCharacter = false;
+            uiState.SceneRequests.UpdateCharacter = {};
+            NotifyAfterMutation();
+        }
         if (uiState.SceneRequests.RequestUpdateRigidBody)
         {
             auto request = uiState.SceneRequests.UpdateRigidBody;
@@ -1235,6 +1266,7 @@ namespace XJ
         uiState.SceneRequests.RequestSaveScene = false;
 
         uiState.SceneRequests.RequestRenameEntity = false;
+        uiState.SceneRequests.SetEntityActive.reset();
         uiState.SceneRequests.RequestUpdateTransform = false;
         uiState.SceneRequests.RequestUpdateCamera = false;
         //重新命名 更新数据
@@ -1247,6 +1279,8 @@ namespace XJ
         //物理
         uiState.SceneRequests.RequestUpdateRigidBody = false;
         uiState.SceneRequests.UpdateRigidBody = {};
+        uiState.SceneRequests.RequestUpdateCharacter = false;
+        uiState.SceneRequests.UpdateCharacter = {};
         uiState.SceneRequests.RequestUpdateCollider = false;
         uiState.SceneRequests.UpdateCollider = {};
 

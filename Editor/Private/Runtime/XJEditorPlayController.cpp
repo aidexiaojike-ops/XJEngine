@@ -59,12 +59,12 @@ namespace XJ
         const XJScene& editorScene,
         XJAssetRegistry& registry,
         const std::shared_ptr<XJTexture>& defaultTexture,
-        const std::shared_ptr<XJSampler>& defaultSampler)
+        const std::shared_ptr<XJSampler>& defaultSampler, const XJPhysicsLayers& layers)
     {
         if (mImpl->State != XJEditorPlayState::Edit || !defaultTexture || !defaultSampler)
             return false;
 
-        std::shared_ptr<XJSceneAsset> snapshot = XJSceneAssetSerializer::BuildFromScene(editorScene);
+        std::shared_ptr<XJSceneAsset> snapshot = XJSceneAssetSerializer::BuildFromScene(editorScene, true);
         if (!snapshot)
         {
             spdlog::error("Play failed: editor scene snapshot could not be created.");
@@ -104,7 +104,9 @@ namespace XJ
 
         // 创建顺序：物理 -> 脚本 -> 工厂系统。
         // 销毁顺序是逆序，所以脚本 OnDestroy 时物理世界仍然有效。
-        auto physicsSystem = std::make_shared<XJPhysicsSystem>(*candidateScene);
+        XJPhysicsWorldConfig config;
+        config.Layers = layers;
+        auto physicsSystem = std::make_shared<XJPhysicsSystem>(*candidateScene, config);
         auto physicsService =
             std::make_shared<XJEcsScriptPhysicsService>(*candidateScene, physicsSystem.get());
 
@@ -278,6 +280,18 @@ namespace XJ
 
     XJEditorPlayState XJEditorPlayController::GetState() const { return mImpl->State; }
     XJScene* XJEditorPlayController::GetRuntimeScene() const { return mImpl->RuntimeScene.get(); }
+    XJPhysicsStatistics XJEditorPlayController::GetPhysicsStatistics() const {
+        return mImpl->Physics ? mImpl->Physics->GetStatistics() : XJPhysicsStatistics{};
+    }
+
+    void XJEditorPlayController::GetPhysicsWire(XJPhysicsDebugFrame& frame) const {
+        frame.Lines.clear(); frame.Dropped = 0;
+        auto* entity = GetRuntimeCamera();
+        if (!mImpl->Physics || !entity || !entity->HasComponent<XJCameraComponent>()) return;
+        auto& camera = entity->GetComponent<XJCameraComponent>();
+        mImpl->Physics->CollectDebugLines(camera.XJGetPosition(), frame);
+    }
+
     XJEntity* XJEditorPlayController::GetRuntimeCamera() const
     {
         return mImpl->RuntimeScene ? mImpl->RuntimeScene->FindEntityByUUID(mImpl->RuntimeCameraId) : nullptr;

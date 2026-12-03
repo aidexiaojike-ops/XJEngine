@@ -43,6 +43,8 @@ namespace XJ
             using ShouldExposeEntityCallback = std::function<bool(XJEditorEntityId id)>;//是否隐藏实体
 
             static XJEntity* FindEntityById(XJScene& scene, XJEditorEntityId id);//ID找到ecs
+            static void ApplyRuntimeInspectorEdit(XJScene& runtimeScene, const XJRuntimeInspectorEdit& edit);
+            static bool CanEditRuntimeTransform(XJScene& scene, XJEditorEntityId id);
             static std::vector<XJEditorEntityId> FindEntitiesUsingAsset(XJScene& scene, XJAssetHandle assetHandle);//删除前做引用检查
             static XJAssetHandle GetMeshAssetFromEntity(XJScene& scene, XJEditorEntityId entityId);
             static bool RaycastClosestSceneEntity(
@@ -69,6 +71,7 @@ namespace XJ
             static void UpdateCamera(XJScene& scene, const XJEditorUpdateCameraRequest& request);//更新摄像机
             static void UpdateLight(XJScene& scene, const XJEditorUpdateLightRequest& request);//更新灯光
             static void UpdateRigidBody(XJScene& scene, const XJEditorUpdateRigidBodyRequest& request);//更新刚体
+            static void UpdateCharacter(XJScene& scene, const XJEditorUpdateCharacterRequest& request);
             static void UpdateCollider(XJScene& scene, const XJEditorUpdateColliderRequest& request);//更新碰撞
 
             static XJEditorEntityId CreateEmptyEntity(XJScene& scene, const std::string& name, XJEditorEntityId parentId);//创建一个空的实体

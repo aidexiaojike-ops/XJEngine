@@ -8,6 +8,10 @@
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
+#include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
+#include <Jolt/Physics/Collision/Shape/MeshShape.h>
+#include <Jolt/Physics/Collision/Shape/HeightFieldShape.h>
+#include <Jolt/Geometry/IndexedTriangle.h>
 
 #include <algorithm>
 #include <vector>
@@ -38,6 +42,176 @@ namespace XJ
 
                 return result.Get();
             }
+        }
+
+        JPH::ShapeRefC CreateConvexHull(const glm::dvec3& scale,
+            const std::vector<glm::dvec3>& points, uint32_t maxPoints)
+        {
+            if (points.size() < 4)
+            {
+                // 4 个点才能构成最小四面体。
+                spdlog::error("CreateConvexHull needs at least 4 points, got {}.",
+                    points.size());
+                return nullptr;
+            }
+
+            // 缩放烘焙：直接把缩放乘进每个点，避免再包一层 ScaledShape。
+            JPH::Array<JPH::Vec3> joltPoints;
+            joltPoints.reserve(points.size());
+
+            // 均匀抽样，避免顶点过多导致 hull 构建过慢。
+            const size_t stride =
+                (maxPoints > 0 && points.size() > maxPoints)
+                    ? (points.size() / maxPoints)
+                    : 1;
+            if (stride > 1)
+            {
+                spdlog::warn("ConvexHull subsampled: {} -> {} points (stride {}).",
+                    points.size(), points.size() / stride, stride);
+            }
+
+            for (size_t index = 0; index < points.size(); index += stride)
+            {
+                const glm::dvec3 scaled{
+                    points[index].x * scale.x,
+                    points[index].y * scale.y,
+                    points[index].z * scale.z };
+
+                if (!std::isfinite(scaled.x) || !std::isfinite(scaled.y) ||
+                    !std::isfinite(scaled.z))
+                {
+                    spdlog::error("CreateConvexHull rejected non-finite point.");
+                    return nullptr;
+                }
+
+                joltPoints.push_back(ToJoltVec3(scaled));
+            }
+
+            if (joltPoints.size() < 4)
+            {
+                spdlog::error("CreateConvexHull produced fewer than 4 points after scaling.");
+                return nullptr;
+            }
+
+            JPH::ConvexHullShapeSettings settings(joltPoints);
+            return FinishCreation(settings.Create(), "ConvexHull");
+        }
+
+        JPH::ShapeRefC CreateMesh(const glm::dvec3& scale,
+            const std::vector<glm::dvec3>& vertices,
+            const std::vector<uint32_t>& indices)
+        {
+            if (vertices.empty() || indices.empty())
+            {
+                spdlog::error("CreateMesh rejected empty vertex or index list.");
+                return nullptr;
+            }
+
+            if (indices.size() % 3 != 0)
+            {
+                spdlog::error("CreateMesh rejected index count {} not divisible by 3.",
+                    indices.size());
+                return nullptr;
+            }
+
+            JPH::VertexList joltVertices;
+            joltVertices.reserve(vertices.size());
+            for (const glm::dvec3& vertex : vertices)
+            {
+                const glm::dvec3 scaled{
+                    vertex.x * scale.x,
+                    vertex.y * scale.y,
+                    vertex.z * scale.z };
+
+                if (!std::isfinite(scaled.x) || !std::isfinite(scaled.y) ||
+                    !std::isfinite(scaled.z))
+                {
+                    spdlog::error("CreateMesh rejected non-finite vertex.");
+                    return nullptr;
+                }
+
+                joltVertices.push_back(JPH::Float3(
+                    float(scaled.x), float(scaled.y), float(scaled.z)));
+            }
+
+            JPH::IndexedTriangleList triangles;
+            triangles.reserve(indices.size() / 3);
+
+            for (size_t index = 0; index + 2 < indices.size(); index += 3)
+            {
+                const uint32_t a = indices[index];
+                const uint32_t b = indices[index + 1];
+                const uint32_t c = indices[index + 2];
+
+                if (a >= vertices.size() || b >= vertices.size() || c >= vertices.size())
+                {
+                    spdlog::error("CreateMesh rejected out-of-range triangle index.");
+                    return nullptr;
+                }
+
+                // 退化三角形会让 Jolt 报错，直接跳过。
+                if (a == b || b == c || a == c)
+                    continue;
+                //triangles.push_back(JPH::IndexedTriangleNoMaterial(a, b, c));
+                triangles.emplace_back(a, b, c, 0u);  // 第四个参数是物理材质索引
+            }
+
+            if (triangles.empty())
+            {
+                spdlog::error("CreateMesh produced no valid triangles.");
+                return nullptr;
+            }
+
+            JPH::MeshShapeSettings settings(std::move(joltVertices), std::move(triangles));
+            return FinishCreation(settings.Create(), "Mesh");
+        }
+
+        JPH::ShapeRefC CreateHeightField(const XJPhysicsShapeDesc& shape)
+        {
+            const uint32_t count = shape.HeightSampleCount;
+
+            if (count < 2)
+            {
+                spdlog::error("CreateHeightField rejected sample count {}.", count);
+                return nullptr;
+            }
+
+            // Jolt 要求 (count - 1) 是 2 的幂。
+            const uint32_t blocks = count - 1;
+            if ((blocks & (blocks - 1)) != 0)
+            {
+                spdlog::error(
+                    "CreateHeightField rejected sample count {}: "
+                    "must be 2^n + 1 (e.g. 33, 65, 129).", count);
+                return nullptr;
+            }
+
+            if (shape.HeightSamples.size() != size_t(count) * count)
+            {
+                spdlog::error(
+                    "CreateHeightField expected {} samples, got {}.",
+                    size_t(count) * count, shape.HeightSamples.size());
+                return nullptr;
+            }
+
+            if (!IsFinitePositive(shape.HeightScale.x) ||
+                !std::isfinite(shape.HeightScale.y) ||
+                !IsFinitePositive(shape.HeightScale.z))
+            {
+                spdlog::error("CreateHeightField rejected invalid height scale.");
+                return nullptr;
+            }
+
+            const JPH::Vec3 offset(0.0f, 0.0f, 0.0f);
+            const JPH::Vec3 scale(
+                float(shape.HeightScale.x),
+                float(shape.HeightScale.y),
+                float(shape.HeightScale.z));
+
+            JPH::HeightFieldShapeSettings settings(
+                shape.HeightSamples.data(), offset, scale, count);
+
+            return FinishCreation(settings.Create(), "HeightField");
         }
 
         JPH::ShapeRefC CreateBox(const glm::dvec3& halfExtent)
@@ -160,6 +334,22 @@ namespace XJ
                     return CreateCapsule(shape.HalfHeight * ay, shape.Radius * radialScale);
                 }
 
+                case XJColliderShapeType::ConvexHull:
+                {
+                    return CreateConvexHull(scale, shape.HullPoints, 0);
+                }
+
+                case XJColliderShapeType::TriangleMesh:
+                {
+                    return CreateMesh(scale, shape.MeshVertices, shape.MeshIndices);
+                }
+
+                case XJColliderShapeType::HeightField:
+                {
+                    // 高度场的缩放已经写进 HeightScale，不能再乘一遍。
+                    return CreateHeightField(shape);
+                }
+
                 default:
                     spdlog::error("CreateScaledShape received unknown shape type.");
                     return nullptr;
@@ -168,6 +358,24 @@ namespace XJ
 
         JPH::ShapeRefC BuildShape(const XJPhysicsBodyDesc& desc)
         {
+            // Mesh 和 HeightField 没有体积与惯性，Jolt 不支持动态使用。
+            if (desc.MotionType == XJMotionType::Dynamic)
+            {
+                for (const XJPhysicsShapeDesc& shape : desc.Shapes)
+                {
+                    if (shape.Type == XJColliderShapeType::TriangleMesh ||
+                        shape.Type == XJColliderShapeType::HeightField)
+                    {
+                        spdlog::error(
+                            "BuildShape rejected {} on a Dynamic body. "
+                            "Use ConvexHull instead.",
+                            shape.Type == XJColliderShapeType::TriangleMesh
+                                ? "TriangleMesh" : "HeightField");
+                        return nullptr;
+                    }
+                }
+            }
+
             if (desc.Shapes.empty())
             {
                 spdlog::error("BuildShape rejected empty shape list.");
@@ -219,4 +427,7 @@ namespace XJ
         }
 
     }
+
+
+    
 }

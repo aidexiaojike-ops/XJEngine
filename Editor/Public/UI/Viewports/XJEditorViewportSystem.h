@@ -64,7 +64,7 @@ namespace XJ
             //相机接口
             void BeforeDeleteEntities(XJScene& scene, const std::vector<XJEditorEntityId>& ids);
 
-            void BeforeOpenScene();
+            void BeforeOpenScene(bool restoringHistory);
             void AfterOpenScene(XJScene& scene);
             void RefreshSceneCameras();
 

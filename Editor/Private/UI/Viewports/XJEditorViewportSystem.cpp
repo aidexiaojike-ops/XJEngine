@@ -10,6 +10,8 @@
 #include "Render/System/XJSurfaceMaterialSystem.h"
 #include "Render/System/XJWorldGridMaterialSystem.h"
 #include "Render/System/XJSceneGizmoMaterialSystem.h"
+#include "Render/System/XJDebugLineMaterialSystem.h"
+#include "UI/XJEditorUIState.h"
 #include "Render/System/XJTransformGizmoMaterialSystem.h"
 #include "Render/System/XJSelectionOutlineMaterialSystem.h"
 #include "UI/Viewports/XJGamePreview.h"
@@ -92,6 +94,7 @@ namespace XJ
         mImpl->ScenePreview->AddMaterialSystem<XJWorldGridMaterialSystem>();
         mImpl->ScenePreview->AddMaterialSystem<XJSelectionOutlineMaterialSystem>(info.UIState);
         mImpl->ScenePreview->AddMaterialSystem<XJSceneGizmoMaterialSystem>();
+        mImpl->ScenePreview->AddMaterialSystem<XJDebugLineMaterialSystem>(&info.UIState->SceneWire);
         mImpl->ScenePreview->AddMaterialSystem<XJTransformGizmoMaterialSystem>(info.UIState);
 
         mImpl->GamePreview =
@@ -109,6 +112,7 @@ namespace XJ
 
         mImpl->GamePreview->AddMaterialSystem<XJBaseMaterialSystem>();
         mImpl->GamePreview->AddMaterialSystem<XJSurfaceMaterialSystem>();
+        if (info.UIState) mImpl->GamePreview->AddMaterialSystem<XJDebugLineMaterialSystem>(&info.UIState->PhysicsWire);
         mImpl->GamePreview->BindUIState(info.UIState);
 
         mImpl->CameraController =
@@ -256,10 +260,10 @@ namespace XJ
             mImpl->CameraManager.ClearIfDeleted(scene, ids);
     }
 
-    void XJEditorViewportSystem::BeforeOpenScene()
+    void XJEditorViewportSystem::BeforeOpenScene(bool restoringHistory)
     {
         if (mImpl->Initialized)
-            mImpl->CameraManager.ClearAllCameraReferences();
+            mImpl->CameraManager.ClearAllCameraReferences(restoringHistory);
     }
 
     void XJEditorViewportSystem::AfterOpenScene(XJScene& scene)
@@ -303,6 +307,7 @@ namespace XJ
         if (!mImpl->Initialized || !mImpl->GamePreview)
             return;
 
+        mImpl->ScenePreview->SetScene(runtimeScene, mImpl->Scene);
         mImpl->GamePreview->SetScene(runtimeScene);
         mImpl->GamePreview->SetCamera(runtimeCamera);
         // 锁定 game camera：Play 态相机管理器不得再用编辑器相机覆盖 GamePreview。
@@ -315,6 +320,7 @@ namespace XJ
             return;
 
         // 先恢复编辑器场景与编辑器相机，再解除锁定，让相机管理器恢复常态绑定。
+        mImpl->ScenePreview->SetScene(mImpl->Scene);
         mImpl->GamePreview->SetScene(mImpl->Scene);
         mImpl->GamePreview->SetCamera(mImpl->CameraManager.GetGameCamera());
 

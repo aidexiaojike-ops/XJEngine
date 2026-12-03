@@ -1,5 +1,6 @@
 #ifndef XJ_PHYSICS_SYSTEM_H
 #define XJ_PHYSICS_SYSTEM_H
+#include "Physics/XJPhysicsDiagnostics.h"
 
 #include "ECS/XJSystem.h"
 #include "Physics/XJPhysicsTypes.h"
@@ -65,14 +66,9 @@ namespace XJ
             void SetContactEventSink(
                 std::function<void(const std::vector<XJPhysicsContactEvent>&)> sink);
 
-            struct Statistics
-            {
-                uint32_t BodyCount = 0;
-                uint32_t PendingTeleports = 0;
-                uint32_t DirtyEntities = 0;
-                uint64_t TotalSteps = 0;
-                uint64_t FailedWriteBacks = 0;
-            };
+            using Statistics = XJPhysicsStatistics;
+            void CollectDebugLines(const glm::dvec3& eye, XJPhysicsDebugFrame& frame);
+            static void BuildPreviewWire(XJScene& scene, XJPhysicsDebugFrame& frame);
 
             Statistics GetStatistics() const;
 

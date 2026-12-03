@@ -178,6 +178,7 @@ target_include_directories(Jolt PUBLIC ${JOLT_PHYSICS_ROOT})
 #                 JPH_USE_DX12/VK/MTL/CPU_COMPUTE、JPH_USE_AVX*
 # ------------------------------------------------------------
 target_compile_definitions(Jolt PUBLIC
+    JPH_DEBUG_RENDERER
     JPH_OBJECT_LAYER_BITS=16
     $<$<CONFIG:Debug>:JPH_DEBUG>
 )

@@ -2,6 +2,7 @@
 #define XJ_EDITOR_SELECTION_H
 
 #include "Asset/XJAsset.h"
+#include "Physics/XJCharacterSettings.h"
 #include <glm/vec3.hpp>
 #include "UI/XJEditorComponentTypes.h"
 #include "UI/XJEditorMaterialTypes.h"
@@ -10,6 +11,7 @@
 #include "Tools/XJEditorTransformEditTypes.h"
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -18,6 +20,21 @@ namespace XJ
 {
     using XJEditorEntityId = uint64_t;// 编辑器实体唯一标识符类型
     constexpr XJEditorEntityId XJ_INVALID_EDITOR_ENTITY_ID = 0;// 无效的实体 ID 常量
+
+    struct XJRuntimeInspectorEdit
+    {
+        XJEditorEntityId EntityId = XJ_INVALID_EDITOR_ENTITY_ID;
+        std::optional<glm::vec3> LocalPosition;
+        std::optional<glm::vec3> LocalRotationDegrees;
+        std::optional<glm::vec3> LocalScale;
+        std::optional<float> LightIntensity;
+    };
+
+    struct XJEditorUpdateCharacterRequest
+    {
+        XJEditorEntityId EntityId = XJ_INVALID_EDITOR_ENTITY_ID;
+        XJCharacterSettings Settings;
+    };
 
     struct XJEditorCreateEntityRequest
     {
@@ -105,11 +122,13 @@ namespace XJ
         float Radius = 0.5f;
         float HalfHeight = 0.5f;
         bool IsSensor = false;
+        bool UsesRenderMesh = false;
     };
 
     // The UI submits editor DTOs; the service converts them to ECS shapes.
     struct XJEditorUpdateColliderRequest
     {
+        unsigned LayerId = 32;
         XJEditorEntityId EntityId = XJ_INVALID_EDITOR_ENTITY_ID;
         std::vector<XJEditorColliderShapeRequest> Shapes;
     };
@@ -202,6 +221,7 @@ namespace XJ
         XJAssetHandle RequestFindEntitiesUsingAsset = 0;// 请求查找场景中使用指定资产
 
         bool RequestRenameEntity = false; // 是否请求重命名实体
+        std::optional<std::pair<XJEditorEntityId, bool>> SetEntityActive;
         XJEditorRenameEntityRequest RenameEntity;//参数
 
         bool RequestUpdateTransform = false;// 是否请求更新实体变换
@@ -247,6 +267,8 @@ namespace XJ
         XJEditorSetScriptSlotEnabledRequest SetScriptSlotEnabled;
 
         bool RequestUpdateRigidBody = false;
+        bool RequestUpdateCharacter = false;
+        XJEditorUpdateCharacterRequest UpdateCharacter;
         XJEditorUpdateRigidBodyRequest UpdateRigidBody;
 
         bool RequestUpdateCollider = false;

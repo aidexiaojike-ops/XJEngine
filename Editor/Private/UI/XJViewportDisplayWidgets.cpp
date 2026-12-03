@@ -14,8 +14,15 @@ namespace XJ
 
         const auto& view = state.ViewportDisplays[index];
 
+        const float rowStart = ImGui::GetCursorScreenPos().x;
+        const float width = std::min(112.0f, std::max(1.0f, ImGui::GetContentRegionAvail().x));
+        const float menuX = rowStart + ImGui::GetContentRegionAvail().x - width;
+        if (menuX >= ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x)
+            ImGui::SameLine();
+        ImGui::SetCursorScreenPos(ImVec2(std::max(rowStart, menuX), ImGui::GetCursorScreenPos().y));
+
         ImGui::PushID(static_cast<int>(index));
-        ImGui::SetNextItemWidth(112.0f);
+        ImGui::SetNextItemWidth(width);
 
         const bool open = ImGui::BeginCombo("##Display", "Display");//显示
 
@@ -23,6 +30,10 @@ namespace XJ
         {
             bool performance = view.Settings.ShowPerformance;
             bool graph = view.Settings.ShowFrameGraph;
+            const bool scene = viewport == XJEditorViewportId::Scene;
+            bool wire = scene ? state.ShowSceneWire : state.ShowPhysicsWire;
+            if (ImGui::Checkbox("Collision wireframe", &wire))
+                (scene ? state.SceneWireRequest : state.PhysicsWireRequest) = wire;
 
             if (ImGui::Checkbox("Performance stats", &performance))//性能统计
             {
@@ -109,8 +120,10 @@ namespace XJ
         }
 
         const float width = std::min(320.0f, imageSize.x - 16.0f);
+        const bool showPhysics = viewport == XJEditorViewportId::Game && view.Settings.ShowPerformance;
+        const int physicsRows = showPhysics ? (state.WorkspaceReadOnly ? 2 : 1) + int(state.ShowPhysicsWire) : 0;
         const float contentHeight =
-            (view.Settings.ShowPerformance ? 8.0f * ImGui::GetTextLineHeightWithSpacing() : 0.0f) +
+            (view.Settings.ShowPerformance ? (8 + physicsRows) * ImGui::GetTextLineHeightWithSpacing() : 0.0f) +
             (view.Settings.ShowFrameGraph ? 80.0f : 0.0f) + 16.0f;
         const float height = std::min(
             contentHeight,
@@ -184,6 +197,15 @@ namespace XJ
                         ImGui::TextDisabled("View statistics unavailable");
                     else if (!performance.CommandsRecorded)
                         ImGui::TextDisabled("No view commands this frame");
+                    if (showPhysics) {
+                        if (state.WorkspaceReadOnly) {
+                            const auto& stats = state.PhysicsStats;
+                            ImGui::Text("Bodies: %u  Active: %u  Characters: %u", stats.BodyCount, stats.ActiveBodies, stats.Characters);
+                            ImGui::Text("Fixed step: %.3f ms  Peak: %.3f ms", stats.LastStepMs, stats.PeakStepMs);
+                        } else ImGui::TextDisabled("Simulation stopped");
+                        if (state.ShowPhysicsWire)
+                            ImGui::Text("Wire lines: %zu  Dropped: %u", state.PhysicsWire.Lines.size(), state.PhysicsWire.Dropped);
+                    }
                 }
 
                 if (view.Settings.ShowFrameGraph &&

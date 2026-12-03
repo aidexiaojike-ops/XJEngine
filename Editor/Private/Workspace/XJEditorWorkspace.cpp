@@ -12,6 +12,7 @@
 #include "ECS/XJScene.h"
 #include "ECS/XJEntity.h"
 #include "ECS/Component/XJScriptComponent.h"
+#include "ECS/Component/XJLightComponent.h"
 #include "ECS/Component/XJTransformComponent.h"
 #include "Services/XJEditorAssetService.h"
 #include "Services/XJEditorSceneService.h"
@@ -41,6 +42,7 @@ namespace XJ
         
             XJEditorAssetController AssetController;
             XJEditorSceneController SceneController;
+            XJEditorSceneController RuntimeGizmoController{XJEditorSceneController::Target::Runtime};
             XJEditorSceneAssetDropController SceneAssetDropController;
             XJEditorTransformToolsController TransformToolsController;
 
@@ -78,13 +80,16 @@ namespace XJ
     
         mImpl->GizmoInteractionController.Cancel(
             mImpl->UIState,
-            mImpl->SceneController);
+            mImpl->UIState.RuntimeInspection ? mImpl->RuntimeGizmoController : mImpl->SceneController);
     }
 
     void XJEditorWorkspace::SetRuntimeScene(XJScene* scene)
     {
         if(scene == mImpl->RuntimeScene)
             return;
+
+        CancelTransformInteraction();
+        mImpl->RuntimeGizmoController.SetScene(scene);
 
         if (scene && !mImpl->RuntimeScene)
             mImpl->EditorSelectionBeforePlay = mImpl->UIState.Selection;
@@ -100,6 +105,7 @@ namespace XJ
         auto& state = mImpl->UIState;
         state.RuntimeInspection = scene != nullptr;
         state.RuntimeScriptRequests.clear();
+        state.RuntimeInspectorEdits.clear();
         state.SceneRequests = {};
         state.AssetRequests = {};
         state.SceneView = {};
@@ -253,7 +259,8 @@ namespace XJ
 
         mImpl->UIState.TransformGizmo = {};
         //是否处于编辑模式下
-        const bool canChangeTransformSpace = mImpl->Initialized && mImpl->Scene != nullptr && mImpl->Mode == XJEditorWorkspaceMode::Edit;
+        const bool runtimeTransform = GetRuntimeScene() && XJEditorSceneService::CanEditRuntimeTransform(*GetRuntimeScene(), mImpl->UIState.Selection.SelectedEntity);
+        const bool canChangeTransformSpace = mImpl->Initialized && mImpl->Scene && (mImpl->Mode == XJEditorWorkspaceMode::Edit || runtimeTransform);
         mImpl->TransformToolsController.ProcessRequests(mImpl->UIState, canChangeTransformSpace);
 
         if (!mImpl->Initialized || !mImpl->Scene)//拖动期间不处理 Local/World 切换
@@ -264,7 +271,6 @@ namespace XJ
 
         if (mImpl->Mode != XJEditorWorkspaceMode::Edit)
         {
-            CancelTransformInteraction();
             auto& state = mImpl->UIState;
             // EditorScene 请求在 Play 中不能执行。
             // 只读期间丢弃请求，防止 Stop 后一次性执行 Play 期间积压的编辑操作。
@@ -273,12 +279,17 @@ namespace XJ
 
             if(!mImpl->RuntimeScene || mImpl->RuntimeSceneLifetime.expired())
             {
+                state.RuntimeInspectorEdits.clear();
                 state.SceneView = {};
                 state.SelectedEntityDetails = {};
                 return;
             }
 
             XJScene& scene = *mImpl->RuntimeScene;
+            mImpl->GizmoInteractionController.Process(state, mImpl->RuntimeGizmoController);
+            for (const auto& edit : state.RuntimeInspectorEdits)
+                XJEditorSceneService::ApplyRuntimeInspectorEdit(scene, edit);
+            state.RuntimeInspectorEdits.clear();
             const uint64_t structure = scene.GetStructureRevision();
             const bool structureChanged = structure != mImpl->PublishedRuntimeStructure;
 
@@ -318,7 +329,12 @@ namespace XJ
             }
 
 
+            if (selected && selected->HasComponent<XJLightComponent>())
+                state.SelectedEntityDetails.Light.Intensity = selected->GetComponent<XJLightComponent>().XJGetIntensity();
+
             mImpl->PublishedRuntimeStructure = structure;
+            if (runtimeTransform)
+                state.TransformGizmo = XJEditorSceneService::BuildTransformGizmoView(scene, state.Selection.SelectedEntity, state.TransformTools.Space);
             mImpl->PublishedRuntimeSelection = state.Selection.SelectedEntity;
             mImpl->PublishedRuntimeScriptRevision = scriptRevision;
             mImpl->PublishedRuntimeAssetEpoch = state.AssetDetailEpoch;
@@ -558,17 +574,22 @@ namespace XJ
         if (!mImpl->Initialized || !mImpl->Scene)
             return;
 
+        auto* displayed = mImpl->Mode == XJEditorWorkspaceMode::Edit ? mImpl->Scene : GetRuntimeScene();
+        if (!displayed) return;
         const XJEditorEntityId selectedEntity =
             XJEditorSceneService::FindClosestMeshEntityFromRay(
-                *mImpl->Scene,
+                *displayed,
                 rayOrigin,
                 rayDirection,
                 maxDistance);
 
-        mImpl->UIState.Selection.SelectedEntity = selectedEntity;
+        if (mImpl->UIState.Selection.SelectedEntity != selectedEntity)
+        {
+            mImpl->UIState.Selection.SelectedEntity = selectedEntity;
+            mImpl->UIState.SelectedEntityDetails = {};
+        }
         mImpl->UIState.Selection.SelectedAsset = 0;
         mImpl->UIState.Selection.HighlightedEntities.clear();
-        mImpl->UIState.SelectedEntityDetails = {};
     }
 
 }

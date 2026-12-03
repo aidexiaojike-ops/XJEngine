@@ -46,7 +46,7 @@ XJEngine is an experimental C++20 game engine and editor built on Vulkan and EnT
 | **Transform Gizmo interaction** | Nine-part Local/World Gizmo with approximately constant screen size, handle picking, hover/active highlights and single-axis move, rotate and scale dragging with one-shot commit/cancel and Undo |
 | **Scene helpers** | Adaptive world grid, light and camera wireframes, selected-mesh outline, AABB + triangle and camera-wireframe picking, picked-surface orbit pivot |
 | **Play mode** | Runtime scene cloning, Play/Pause/Resume/Stop, runtime inspection and script-slot mutations without editing the source scene |
-| **Physics** | Jolt simulation in Play; scene-persisted rigid bodies and box/sphere/capsule colliders, compound shapes, sensors, axis locks and CCD; ray casts, sphere sweeps/overlaps and entity-pair contact events |
+| **Physics** | Jolt simulation in Play; scene-persisted rigid bodies, compound colliders and character controllers; editable shapes, render-mesh collision, 32-layer collision matrix, queries, contact events and collision wireframes |
 | **Diagnostics** | spdlog-backed Console, viewport performance snapshots, frame history and material upload statistics |
 
 ## Quick Start
@@ -127,17 +127,17 @@ On Windows, user UI state follows the executable directory rather than the launc
 ### Scene and asset editing
 
 1. Select entities in **Hierarchy** or click scene geometry or a camera wireframe in **Scene Preview**. Geometry picking uses world-space AABB filtering followed by CPU ray-triangle tests.
-2. Use **Inspector** for component values, material parameters, cameras, lights and script slots. Hierarchy supports entity creation, deletion and renaming.
+2. Use **Inspector** for component values, material parameters, cameras, lights and script slots. Hierarchy supports entity creation, deletion, renaming and toggling an entity's active state. Parent inactivity affects descendants, and inactive entities are omitted from the Play clone.
 3. Use **Content Browser** for asset operations and drag Mesh assets into Scene Preview to create entities. External file drops are handled separately by the editor's import controller.
 4. Save scenes as `.xjscene`. Scene and material edits participate in snapshot-based Undo/Redo, with up to 100 history entries.
 
 ### Local/World Transform editing
 
-- Click the **Local/World** button in the Scene toolbar to change the Inspector coordinate space and Gizmo orientation. Switching is available only in Edit mode, is disabled during Gizmo dragging, and changes neither scene data nor Undo history.
+- Click **Local/World** in the Scene toolbar to switch Gizmo orientation and, in Edit mode, the Inspector coordinate space. The switch is available for editable runtime selections too, but their Inspector fields stay local. Switching is disabled during a Gizmo drag and changes neither scene data nor Undo history.
 - Transform snapshots use double precision. Field-specific requests preserve untouched local components.
 - World rotation is composed from normalized quaternions independently of scale. World scale is non-negative **lossy scale** (world matrix axis lengths), not signed local scale; world-scale edits preserve local reflection signs.
 - Services validate a temporary candidate before applying an edit. Rejected edits show an entity/space-specific reason and leave the scene, dirty flag and Undo/Redo history unchanged. No-op edits also create no history entry.
-- Component copy/paste always uses **Local TRS**. Transform editing remains read-only during Play/Pause runtime inspection.
+- Component copy/paste always uses **Local TRS**. During Play/Pause, entities without a Rigid Body, Collider or Character Controller can be moved, rotated and scaled with the Scene Gizmo or edited in the Inspector's local Transform fields. Light intensity can also be adjusted at runtime. These changes affect only the runtime clone and do not enter editor Undo/Redo history.
 
 ### Transform Gizmo interaction
 
@@ -147,13 +147,13 @@ Selecting an entity with a valid Transform in an editable scene displays a unifi
 - The origin follows the entity's **world position**. **Local** uses its pure world rotation; **World** aligns with global XYZ axes. Object scale does not distort the Gizmo geometry.
 - Projection and viewport dimensions determine a uniform world scale, targeting an approximately **110-pixel screen radius** rather than a fixed world-space size.
 - Solid, unlit, double-sided triangles render without depth testing or depth writes, so scene geometry does not occlude the Gizmo.
-- It is hidden during Play/Pause, read-only/runtime inspection, invalid selection or missing Transform. Invalid frame/projection inputs skip drawing. It is not added to Game Preview.
+- During Play/Pause, it is shown only for runtime entities whose Transform is editable. Invalid selections or frame/projection inputs skip drawing. It is not added to Game Preview.
 
 To edit the selected entity:
 
 1. Choose **Local** or **World**, then hover a handle: the hovered part turns **yellow**.
 2. Hold the **left mouse button** on a handle and drag; the active handle turns **orange**. Start without Alt or the right/middle mouse buttons held, which are reserved for camera gestures.
-3. Release to commit. One drag produces at most **one Undo entry** and marks the scene dirty only if the final local pose actually changed. Intermediate previews refresh the UI without adding history or dirtying the scene; a no-op restores the original snapshot and creates no history entry.
+3. Release to commit. In Edit mode, one drag produces at most **one Undo entry** and marks the scene dirty only if the final local pose changed. Intermediate previews do not add history or dirty the scene. Runtime drags never create editor history.
 4. Press **Escape** to cancel and restore the original local TRS without adding history or changing the dirty flag. Application focus loss, popups, invalid pointer/image/button state, selection/settings mismatches, a parent or hierarchy change, or camera/image-region changes also cancel. **Undo/Redo shortcuts during a drag cancel that drag** and are consumed instead of applying history. Scene switching/detachment and entering Play cancel the interaction before proceeding.
 
 Operation behavior:
@@ -178,10 +178,13 @@ Operation behavior:
 - Script input requires **Playing**, focused Game and application windows, and no active UI control, text input or popup. Press/release edges are Update-only and suppressed on focus acquisition.
 - Saving `.xjs` source reports the save result and compiler diagnostics to Content Browser. A successful disk save can still contain compile errors; Play preflight rejects invalid scripts. The script editor clears its dirty state only after a successful save response.
 
-### Physics setup and demo
+### Physics setup and demos
 
-- In Edit mode, use Inspector's **Add Component** to add a **Collider** (a box by default) and optionally a **Rigid Body**. A collider alone creates a static body; a rigid body without a collider is skipped. You can edit motion type, mass, damping, gravity factor, friction, restitution, sleep, CCD and axis locks in Inspector. Individual collider shapes are displayed but not editable there.
-- Save the scene to persist both components in `.xjscene` v4. Play simulates a clone of the scene at a default fixed rate of 60 Hz. Script `OnFixedUpdate` runs before physics, which applies queued commands, steps Jolt, writes dynamic poses back to Transform and publishes contacts. On Stop, script teardown runs before the physics world is released.
+- In Edit mode, add **Collider** in Inspector (a box by default). Use **Add Shape** to build a compound collider from boxes, spheres or capsules, with per-shape offsets and rotations and a shared sensor flag. **Render Mesh** uses the entity's mesh as triangles for static/kinematic bodies or a convex hull for dynamic bodies. A collider alone creates a static body; add **Rigid Body** to configure motion, mass, damping, gravity, friction, restitution, sleep, CCD and axis locks.
+- Use **Collision Layer** on a collider to select a layer or leave it on **Automatic**. In **Game Preview → Collision Layers → Project collision matrix**, edit which of the 32 layers interact. The symmetric matrix is saved to [`Resource/Config/PhysicsLayers.json`](Resource/Config/PhysicsLayers.json) and applied on the next Play.
+- Add **Character Controller** for a capsule driven by `Character.Move` from script. It supplies its own collision shape and cannot be combined with a Rigid Body on the same entity. Open [`PlayerMove.xjscene`](Resource/Scenes/PlayerMove.xjscene), enter Play, focus **Game Preview**, and use WASD or the arrow keys to move and push dynamic bodies with [`PlayerPush.xjs`](Resource/Script/PlayerPush.xjs).
+- Save rigid bodies, colliders and character controllers in `.xjscene` v4. Play simulates a clone at 60 Hz by default: scripts run `OnFixedUpdate`, physics applies queued commands, steps Jolt, writes poses back to Transform and publishes contacts. On Stop, script teardown runs before the physics world is released.
+- Use **Display → Collision wireframe** in Scene or Game Preview to inspect collision shapes. Scene Preview displays the authored shapes; Game Preview displays live physics during Play. **Display → Performance stats** in Game Preview shows total and active bodies, character count, and last/peak fixed-step time.
 - Open [`SpawnMeshDemo.xjscene`](Resource/Scenes/SpawnMeshDemo.xjscene), enter Play, focus **Game Preview**, then left-click. [`SpawnMesh.xjs`](Resource/Script/SpawnMesh.xjs) spawns an entity using the template mesh and materials and gives it a dynamic rigid body with a box collider. Edit the script slot's `count`, `interval`, `mass`, `spawnPosition` and `halfExtent` fields to vary the result. Stop discards the spawned entities.
 
 ## Architecture
@@ -210,6 +213,7 @@ File -> Scanner / Importer -> Asset (CPU) -> Factory -> Render Resource (GPU)
 
 - `XJPhysicsSystem` bridges ECS and Jolt. After direct C++ runtime edits to `XJRigidBodyComponent` or `XJColliderComponent`, call `MarkPhysicsDirty` to rebuild the body on the next fixed step.
 - `XJPhysicsQueryService` exposes layer-filtered ray casts, sphere sweeps and sphere overlaps. Cast hits include entity UUID, point, normal and distance; overlaps return deduplicated UUIDs in sorted order.
+- Core also supports convex hulls, triangle meshes and heightfields through C++, and fixed, hinge, point and distance joints through `XJPhysicsJointComponent`. Joints are runtime-only.
 - Contacts are reported after a fixed step as `Enter`, `Stay` or `Exit` for entity pairs, with a sensor flag. Compound collider shapes are grouped by entity pair rather than reported separately.
 
 ### Rendering and materials
@@ -357,6 +361,7 @@ Coverage includes:
 - `XJPhysicsWorldTests` drives `XJPhysicsWorld` without a GPU: a dynamic box falls onto a static plane, settles at the expected height without X/Z drift, comes to rest and sleeps; repeated initialize/shutdown rounds reuse the process-wide Jolt runtime; and invalid input (creation before init, double initialize, zero/negative delta time, zero half extent, negative mass, zero plane normal) is rejected.
 - `XJPhysicsSystemTests` covers the ECS bridge: a collider-only entity becomes a static body, a collider + dynamic rigid body falls and settles on it, `Enabled=false` creates no body until re-marked dirty, a rigid body without a collider is ignored, mixed sensor flags and six-axis locks are rejected, teleports apply on the next fixed step, destroying an entity removes its body, and repeated create/destroy rounds leave no bodies behind.
 - `XJPhysicsSerializationTests` checks physics component round trips and legacy scenes without physics. `XJSystemSchedulerPhaseTests` checks phase order and lifecycle rollback. `XJPhysicsQueryTests` covers layer filtering, casts, overlaps and compound-hit deduplication. `XJPhysicsContactTests` covers entity-pair contact transitions, sensors and the script inbox. `XJScriptSystemTests` also compiles `SpawnMesh.xjs`.
+- Physics regressions also cover disabled layer pairs, sleep/wake counts, wireframe collection and cleanup, edit-time character wireframes, and character controller serialization. Gizmo regressions cover runtime edits without editor history and preserving the Scene camera across Undo/Redo.
 
 These tests do not replace manual Vulkan validation or visual viewport checks. Preview transactions are covered at controller/service level; viewport input capture, cancellation triggers and lifecycle paths still need manual integration checks.
 
@@ -370,7 +375,7 @@ These tests do not replace manual Vulkan validation or visual viewport checks. P
 ## Current Limitations
 
 - Gizmo editing is limited to one handle and one entity per drag. Plane/free movement, multi-axis handles, snapping, numeric entry during a drag, a Move/Rotate/Scale operation switch and multi-selection editing are not implemented. Rotation requires a sufficiently visible ring, and nearly view-aligned move/scale axes require a different viewing angle. Scale factors stay positive, so drag-scaling cannot cross zero or flip local reflection signs.
-- The editor simulates physics only during Play. Inspector can add/remove the Collider component but only shows its individual shapes. Static planes are available through the C++ world API, not as ECS collider shapes. Sphere sweeps are C++-only. Joints and character controllers are not implemented.
+- The editor simulates physics only during Play. Inspector does not author raw geometry for convex hulls, triangle meshes or heightfields. Joints have no Inspector controls or scene persistence. Static planes are available through the C++ world API, not as ECS collider shapes; sphere sweeps are C++-only.
 - Only Final viewport rendering is implemented; diagnostic render modes remain unavailable.
 - The Windows SDK/DLL build setup still needs platform-specific adaptation for Linux/macOS.
 - Lit is basic forward lighting; full PBR, shadows, post-processing and skeletal animation are not implemented.
@@ -387,7 +392,8 @@ Status, not a release schedule:
 - [x] Adaptive world grid and Transform Gizmo visualization
 - [x] Gizmo handle picking/highlights and Local/World single-axis move, rotate and scale dragging with commit/cancel
 - [x] Scene-persisted physics components, Play queries and contacts, and scripted rigid-body spawning
-- [ ] Per-shape Collider editing in Inspector
+- [x] Per-shape Collider editing, project collision matrix, character controller and collision diagnostics
+- [ ] Joint authoring and scene persistence
 - [ ] Gizmo plane/free movement, snapping, operation switching and multi-selection editing
 - [ ] Additional viewport render modes
 - [ ] PBR, shadows and post-processing

@@ -5,6 +5,7 @@
 #include "ECS/Component/XJLightComponent.h"
 #include "ECS/Component/XJTransformComponent.h"
 #include "ECS/XJScene.h"
+#include "ECS/XJEntity.h"
 #include <cmath>
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -35,7 +36,8 @@ namespace XJ
 
                 view.each([&](auto, const XJLightComponent& lc, const XJTransformComponent& tc)
                 {
-                    if (!lc.XJGetEnable())
+                    const auto* owner = lc.XJGetOwner();
+                    if (!lc.XJGetEnable() || !owner || !owner->IsActiveInHierarchy())
                         return;
 
                     glm::vec3 position;

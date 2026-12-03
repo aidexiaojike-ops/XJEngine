@@ -1,4 +1,6 @@
 #include "Physics/XJPhysicsSystem.h"
+#include <chrono>
+#include "Render/Resource/XJMesh.h"
 
 #include "Physics/XJPhysicsQueryService.h"
 #include "Physics/XJPhysicsWorld.h"
@@ -7,6 +9,9 @@
 #include "ECS/Component/XJColliderComponent.h"
 #include "ECS/Component/XJRigidBodyComponent.h"
 #include "ECS/Component/XJTransformComponent.h"
+#include "ECS/Component/Material/XJSurfaceMaterialComponent.h"
+#include "ECS/Component/XJCharacterControllerComponent.h"
+#include "ECS/Component/XJPhysicsJointComponent.h"
 #include "ECS/XJEntity.h"
 #include "ECS/XJScene.h"
 
@@ -24,6 +29,79 @@ namespace XJ
 {
     namespace
     {
+        // 从实体的 XJSurfaceMaterialComponent 取渲染网格顶点，
+        // 填充 desc 的 MeshVertices/MeshIndices 或 HullPoints。
+        //
+        // 关键：绝不把渲染网格直接用于 Dynamic。
+        // Jolt 的 MeshShape 没有体积和惯性，动态物体会穿透、抖动、爆炸。
+        // 有动态需求时自动降级为 ConvexHull（凸包近似）。
+        bool FillShapeFromRenderMesh(XJEntity& entity,
+            const XJColliderShape& shape, XJPhysicsShapeDesc& outDesc,
+            bool dynamicBody, std::string& outError)
+
+        {
+            if(!entity.HasComponent<XJSurfaceMaterialComponent>())
+            {
+                outError = "bUseRenderMesh requires a mesh renderer on the entity";
+                return false;
+            }
+
+            const auto& materialComponent = entity.GetComponent<XJSurfaceMaterialComponent>();
+
+            if(materialComponent.XJGetMaterialCount() == 0)
+            {
+                outError = "bUseRenderMesh requires at least one mesh";
+                return false;
+            }
+
+             // 只取第一个网格。多网格实体需要多个 Collider Shape，
+            // 由调用方按需拆分。
+            const XJMesh* mesh = materialComponent.XJGetMesh(0);
+            if (!mesh)
+            {
+                outError = "render mesh is null";
+                return false;
+            }
+
+            const auto& positions = mesh->GetCpuPositions();
+            const auto& indices = mesh->GetCpuIndices();
+
+            if (positions.empty())
+            {
+                outError = "render mesh has no CPU positions";
+                return false;
+            }
+
+            outDesc.MeshVertices.clear();
+            outDesc.MeshVertices.reserve(positions.size());
+            for (const glm::vec3& position : positions)
+                outDesc.MeshVertices.push_back(glm::dvec3(position));
+
+            if (dynamicBody)
+            {
+                // 动态降级成凸包。
+                outDesc.Type = XJColliderShapeType::ConvexHull;
+                outDesc.HullPoints = outDesc.MeshVertices;
+                outDesc.MeshVertices.clear();
+                outDesc.MeshIndices.clear();
+
+                spdlog::warn(
+                    "Entity {} uses bUseRenderMesh with a Dynamic body; "
+                    "falling back to ConvexHull. Jolt mesh shapes cannot be dynamic.",
+                    static_cast<uint32_t>(entity.GetEcsEntity()));
+                return true;
+            }
+
+            if (indices.empty())
+            {
+                outError = "render mesh has no CPU indices";
+                return false;
+            }
+
+            outDesc.Type = XJColliderShapeType::TriangleMesh;
+            outDesc.MeshIndices = indices;
+            return true;
+        }
         // Jolt 的 BodyID 与引擎侧的 XJPhysicsBodyId 之间的唯一转换点。
         //
         // 两者携带的信息完全相同：BodyID 内部就是
@@ -57,6 +135,8 @@ namespace XJ
             transform.ReadLossyWorldScale(pose.Scale);
             return pose;
         }
+        
+        
 
         // 由实体上的两个组件组装出物理层的 Body 描述。
         // 返回 false 表示这个实体不参与物理（或配置非法）。
@@ -64,6 +144,10 @@ namespace XJ
         bool BuildBodyDesc(XJEntity& entity, XJPhysicsBodyDesc& outDesc,
             bool& outShouldWarnMissingCollider, std::string& outError)
         {
+            // 角色和刚体互斥。
+            if (entity.HasComponent<XJCharacterControllerComponent>())
+                return false;
+
             outShouldWarnMissingCollider = false;
 
             const bool hasCollider = entity.HasComponent<XJColliderComponent>();
@@ -126,6 +210,7 @@ namespace XJ
             }
 
             outDesc.MotionType = motionType;
+            outDesc.LayerId = collider.LayerId;
             outDesc.IsSensor = collider.IsSensor();
 
             // 世界姿态：用世界坐标建 Body，父子层级在写回时再处理
@@ -144,13 +229,22 @@ namespace XJ
 
                 // 欧拉角 -> 四元数。用 Transform 组件已有的静态工具，
                 // 保证和引擎其他地方的旋转约定完全一致。
-                desc.LocalRotation =
-                    XJTransformComponent::RotationFromEulerXYZ(
-                        glm::dvec3(shape.LocalEulerDegrees));
+                desc.LocalRotation = XJTransformComponent::RotationFromEulerXYZ(glm::dvec3(shape.LocalEulerDegrees));
 
                 desc.HalfExtent = glm::dvec3(shape.Size);
                 desc.Radius = double(shape.Radius);
                 desc.HalfHeight = double(shape.HalfHeight);
+                // ---- 从渲染网格取顶点 ----
+                if(shape.bUseRenderMesh)
+                {
+                    // TriangleMesh / ConvexHull 都从这里取顶点。
+                    // 只有 Collider 没有 RigidBody 时是 Static -> Mesh；
+                    // 有 Dynamic 时必须降级成 ConvexHull（Jolt 的 Mesh 不支持动态）。
+                    if (!FillShapeFromRenderMesh(entity, shape, desc, motionType == XJMotionType::Dynamic, outError))
+                    {
+                        return false;
+                    }
+                }
 
                 outDesc.Shapes.push_back(desc);
             }
@@ -178,6 +272,7 @@ namespace XJ
             bool QueueTeleport(entt::entity entity,
                 const glm::dvec3& position, const glm::dquat& rotation);
             XJPhysicsSystem::Statistics BuildStatistics() const;
+            void CollectDebugLines(const glm::dvec3& eye, XJPhysicsDebugFrame& frame) { World.CollectDebugLines(eye, frame); }
 
             // 对外（XJPhysicsSystem 转发层）读取内部状态。
             XJPhysicsQueryService* GetQuery() const { return Query.get(); }
@@ -185,11 +280,12 @@ namespace XJ
             {
                 return ContactEvents;
             }
-            void SetContactSink(
-                std::function<void(const std::vector<XJPhysicsContactEvent>&)> sink)
+            void SetContactSink(std::function<void(const std::vector<XJPhysicsContactEvent>&)> sink)
             {
                 ContactSink = std::move(sink);
             }
+
+            std::unordered_map<entt::entity, XJPhysicsWorld::XJJointId> EntityToJoint;
 
              // 子形状对 -> 当前活动接触。Key 用四元组打包。
             struct SubShapePairKey
@@ -251,7 +347,182 @@ namespace XJ
             std::unordered_map<SubShapePairKey, ActiveContact, SubShapePairKeyHash>
                 ActiveContacts;
 
-                        // 原始 BodyID -> 实体 UUID。
+            void UpdateCharacters(float fixedDeltaTime)
+            {
+                if (!HasValidScene() || !WorldReady)
+                    return;
+
+                // 结构同步：新增/删除角色实体。
+                const entt::registry& registry = Scene.XJGetEcsRegistry();
+                auto view = registry.view<XJCharacterControllerComponent>();
+
+                std::unordered_set<entt::entity> alive;
+
+                for (entt::entity ecsEntity : view)
+                {
+                    if (Scene.IsPendingDestroy(ecsEntity))
+                        continue;
+
+                    XJEntity* entity = Scene.GetEntity(ecsEntity);
+                    if (!entity || !entity->IsValid())
+                        continue;
+
+                    const auto& component =
+                        entity->GetComponent<XJCharacterControllerComponent>();
+
+                    if (!component.Enabled)
+                        continue;
+
+                    alive.insert(ecsEntity);
+
+                    if (!EntityToCharacter.contains(ecsEntity))
+                    {
+                        glm::dvec3 position{ 0.0 };
+                        if (entity->HasComponent<XJTransformComponent>())
+                        {
+                            entity->GetComponent<XJTransformComponent>()
+                                .ReadWorldPosition(position);
+                        }
+
+                        XJPhysicsWorld::XJCharacterId id = 0;
+                        if (World.CreateCharacter(position,
+                                component.Radius, component.HalfHeight,
+                                component.MaxSlopeAngleDegrees,
+                                component.StepHeight,
+                                component.SnapToGroundDistance, id) ==
+                            XJPhysicsResult::Success)
+                        {
+                            EntityToCharacter.emplace(ecsEntity, id);
+                        }
+                    }
+
+                    const auto it = EntityToCharacter.find(ecsEntity);
+                    if (it == EntityToCharacter.end())
+                        continue;
+
+                    const glm::dvec3 desired{
+                        component.DesiredVelocityX,
+                        component.DesiredVelocityY,
+                        component.DesiredVelocityZ };
+
+                    World.UpdateCharacter(it->second, desired,
+                        component.GravityFactor, double(fixedDeltaTime));
+
+                    // 写回位姿。
+                    glm::dvec3 position{ 0.0 };
+                    glm::dquat rotation{ 1.0, 0.0, 0.0, 0.0 };
+                    if (!World.GetCharacterPose(it->second, position, rotation))
+                        continue;
+
+                    if (!entity->HasComponent<XJTransformComponent>())
+                        continue;
+
+                    entity->GetComponent<XJTransformComponent>()
+                        .TrySetWorldPose(position, rotation);
+                }
+
+                // 清理消失的角色。
+                std::vector<entt::entity> orphans;
+                for (const auto& pair : EntityToCharacter)
+                {
+                    if (!alive.contains(pair.first))
+                        orphans.push_back(pair.first);
+                }
+
+                for (entt::entity ecsEntity : orphans)
+                {
+                    const auto it = EntityToCharacter.find(ecsEntity);
+                    if (it != EntityToCharacter.end())
+                    {
+                        World.DestroyCharacter(it->second);
+                        EntityToCharacter.erase(it);
+                    }
+                }
+            }
+    
+            void SyncJoints()
+            {
+                if (!HasValidScene() || !WorldReady)
+                    return;
+
+                const entt::registry& registry = Scene.XJGetEcsRegistry();
+                auto view = registry.view<XJPhysicsJointComponent>();
+
+                std::unordered_set<entt::entity> alive;
+
+                for (entt::entity ecsEntity : view)
+                {
+                    if (Scene.IsPendingDestroy(ecsEntity))
+                        continue;
+
+                    XJEntity* entity = Scene.GetEntity(ecsEntity);
+                    if (!entity || !entity->IsValid())
+                        continue;
+
+                    const auto& joint =
+                        entity->GetComponent<XJPhysicsJointComponent>();
+
+                    if (!joint.Enabled || joint.OtherEntity == XJUUID(0))
+                        continue;
+
+                    alive.insert(ecsEntity);
+
+                    // 已存在 -> 只同步 Enabled 状态。
+                    if (EntityToJoint.contains(ecsEntity))
+                        continue;
+
+                    // 双方都必须已经有 Body。
+                    const auto bodyA = EntityToBody.find(ecsEntity);
+                    if (bodyA == EntityToBody.end())
+                        continue;
+
+                    XJEntity* other = Scene.FindEntityByUUID(joint.OtherEntity);
+                    if (!other || !other->IsValid())
+                        continue;
+
+                    const auto bodyB = EntityToBody.find(other->GetEcsEntity());
+                    if (bodyB == EntityToBody.end())
+                        continue;
+
+                    XJPhysicsWorld::XJJointId jointId = 0;
+                    if (World.CreateJoint(
+                            joint.Type,
+                            bodyA->second.GetIndexAndSequenceNumber(),
+                            bodyB->second.GetIndexAndSequenceNumber(),
+                            glm::dvec3(joint.WorldAnchor),
+                            glm::dvec3(joint.OtherWorldAnchor),
+                            glm::dvec3(joint.HingeAxis),
+                            glm::dvec3(joint.HingeNormal),
+                            double(joint.LimitMinRadians),
+                            double(joint.LimitMaxRadians),
+                            double(joint.MinDistance),
+                            double(joint.MaxDistance),
+                            jointId) == XJPhysicsResult::Success)
+                    {
+                        EntityToJoint.emplace(ecsEntity, jointId);
+                    }
+                }
+
+                // 清理失效关节。
+                std::vector<entt::entity> orphans;
+                for (const auto& pair : EntityToJoint)
+                {
+                    if (!alive.contains(pair.first))
+                        orphans.push_back(pair.first);
+                }
+
+                for (entt::entity ecsEntity : orphans)
+                {
+                    const auto it = EntityToJoint.find(ecsEntity);
+                    if (it != EntityToJoint.end())
+                    {
+                        World.DestroyJoint(it->second);
+                        EntityToJoint.erase(it);
+                    }
+                }
+            }
+
+            // 原始 BodyID -> 实体 UUID。
             // 同时过滤：不存在、已排队销毁、正在销毁。
             bool ResolveBodyEntity(uint32_t bodyIdValue, XJUUID& outEntity) const
             {
@@ -466,8 +737,11 @@ namespace XJ
             std::vector<XJPhysicsRawContact> RawContacts;
             std::vector<XJPhysicsContactEvent> ContactEvents;   // 本步待派发
 
+            // 实体 -> 角色 id。没有角色的实体不在表里。
+            std::unordered_map<entt::entity, XJPhysicsWorld::XJCharacterId> EntityToCharacter;
 
             uint64_t TotalSteps = 0;
+            double LastStepMs = 0, PeakStepMs = 0;
             uint64_t FailedWriteBacks = 0;
     };
     
@@ -531,7 +805,9 @@ namespace XJ
         WarnedMissingCollider.clear();
         LastStructureRevision = 0;
         TotalSteps = 0;
+        LastStepMs = PeakStepMs = 0;
         FailedWriteBacks = 0;
+        EntityToJoint.clear();
     }
 
     void XJPhysicsSystem::Impl::OnBeforeEntityDestroy(XJEntity& entity) noexcept
@@ -665,6 +941,7 @@ namespace XJ
     }
     void XJPhysicsSystem::Impl::FixedUpdate(float fixedDeltaTime)
     {
+        const auto start = std::chrono::steady_clock::now();
         if (!HasValidScene() || !WorldReady)
             return;
 
@@ -700,6 +977,9 @@ namespace XJ
                     TryCreateBody(*entity);
             }
         }
+
+        // ---- 关节同步 ----
+        SyncJoints();
 
         // ---- 4. 执行命令队列（FIFO，保证同一脚本的提交顺序不乱）----
         if (!PendingCommands.empty())
@@ -762,6 +1042,8 @@ namespace XJ
 
         // ---- 6. 写回 Dynamic 的位姿 ----
         WriteBackTransforms();
+        // ---- 角色同步：提交期望速度并写回位姿 ----
+        UpdateCharacters(fixedDeltaTime);
 
         // 取出本步收集的原始接触，然后产出 Enter/Stay/Exit。
         // 必须在 Step 之后、且在任何实体销毁之前处理，
@@ -775,6 +1057,8 @@ namespace XJ
         // ---- 8. 把本步接触事件交给外部（脚本收件箱等）----
         if (ContactSink)
             ContactSink(ContactEvents);
+        LastStepMs = std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+        PeakStepMs = std::max(PeakStepMs, LastStepMs);
     }
 
     void XJPhysicsSystem::Impl::WriteBackTransforms()
@@ -910,6 +1194,9 @@ namespace XJ
         stats.PendingTeleports = static_cast<uint32_t>(PendingCommands.size());
         stats.DirtyEntities = static_cast<uint32_t>(DirtyEntities.size());
         stats.TotalSteps = TotalSteps;
+        stats.ActiveBodies = World.GetActiveBodyCount();
+        stats.Characters = static_cast<uint32_t>(EntityToCharacter.size());
+        stats.LastStepMs = LastStepMs; stats.PeakStepMs = PeakStepMs;
         stats.FailedWriteBacks = FailedWriteBacks;
         return stats;
     }
@@ -919,6 +1206,39 @@ namespace XJ
     XJPhysicsSystem::XJPhysicsSystem(XJScene& scene, XJPhysicsWorldConfig config)
         : mImpl(std::make_unique<Impl>(scene, config))
     {
+    }
+
+    void XJPhysicsSystem::CollectDebugLines(const glm::dvec3& eye, XJPhysicsDebugFrame& frame) {
+        mImpl->CollectDebugLines(eye,frame);
+    }
+
+
+    void XJPhysicsSystem::BuildPreviewWire(XJScene& scene, XJPhysicsDebugFrame& frame)
+    {
+        // Snapshot authored shapes without stepping or writing back transforms.
+        frame.Lines.clear(); frame.Dropped = 0;
+        XJPhysicsWorld preview;
+        if (preview.Initialize({}) != XJPhysicsResult::Success) return;
+        for (const auto& entry : scene.GetEntities()) {
+            auto* entity = entry.second.get();
+            if (!entity || !entity->IsValid() || scene.IsPendingDestroy(entity->GetEcsEntity())) continue;
+            if (entity->HasComponent<XJCharacterControllerComponent>()) {
+                const auto& c = entity->GetComponent<XJCharacterControllerComponent>();
+                if (c.Enabled && c.IsValid()) {
+                    XJPhysicsWorld::XJCharacterId id{};
+                    preview.CreateCharacter(ReadWorldPose(*entity).Position,c.Radius,c.HalfHeight,
+                        c.MaxSlopeAngleDegrees,c.StepHeight,c.SnapToGroundDistance,id);
+                }
+            } else if (entity->HasComponent<XJColliderComponent>()) {
+                XJPhysicsBodyDesc desc;
+                bool missing=false; std::string error;
+                if (BuildBodyDesc(*entity,desc,missing,error)) {
+                    XJPhysicsBodyId id;
+                    preview.CreateBody(desc,id);
+                }
+            }
+        }
+        preview.CollectDebugLines(glm::dvec3(0),frame);
     }
 
     XJPhysicsSystem::~XJPhysicsSystem()

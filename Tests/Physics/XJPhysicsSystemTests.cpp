@@ -1,6 +1,7 @@
 #include "Physics/XJPhysicsSystem.h"
 
 #include "ECS/Component/XJColliderComponent.h"
+#include "ECS/Component/XJCharacterControllerComponent.h"
 #include "ECS/Component/XJRigidBodyComponent.h"
 #include "ECS/Component/XJTransformComponent.h"
 #include "ECS/XJEntity.h"
@@ -264,6 +265,20 @@ namespace
 
 int main()
 {
+    {
+        XJ::XJScene scene;
+        auto* player=scene.CreateEntityWithTransform("PreviewPlayer");
+        AddBoxCollider(*player,glm::vec3(10));
+        auto& character=player->AddComponent<XJ::XJCharacterControllerComponent>();
+        XJ::XJPhysicsDebugFrame frame;
+        XJ::XJPhysicsSystem::BuildPreviewWire(scene,frame);
+        Check(!frame.Lines.empty(),"character wireframe available without Play");
+        for (const auto& line:frame.Lines)
+            Check(std::abs(line.A.x)<1 && std::abs(line.B.x)<1,"inactive collider omitted from preview");
+        character.Enabled=false;
+        XJ::XJPhysicsSystem::BuildPreviewWire(scene,frame);
+        Check(frame.Lines.empty(),"disabled character clears previous preview");
+    }
     TestDynamicBoxFallsOnColliderOnlyGround();
     TestDisabledRigidBodyCreatesNoBody();
     TestRigidBodyWithoutColliderIsIgnored();

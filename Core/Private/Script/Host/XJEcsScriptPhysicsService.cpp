@@ -4,6 +4,12 @@
 #include "Physics/XJPhysicsQueryService.h"
 #include "Physics/XJPhysicsSystem.h"
 
+#include "ECS/Component/XJCharacterControllerComponent.h"
+#include "ECS/XJEntity.h"
+#include "ECS/XJScene.h"
+#include <cmath>
+#include <limits>
+
 #include <spdlog/spdlog.h>
 
 #include <optional>
@@ -176,5 +182,24 @@ namespace XJ
     void XJEcsScriptPhysicsService::ClearContactEvents()
     {
         mContactEvents.clear();
+    }
+
+    bool XJEcsScriptPhysicsService::MoveCharacter(XJUUID owner, XJScriptVec3 v)
+    {
+        // 脚本 Vec3 是 double，组件存 float；缩窄前拒绝非有限值和越界值。
+        constexpr double limit = (std::numeric_limits<float>::max)();
+        if (!mPhysics || !v.IsFinite() || std::abs(v.X) > limit ||
+            std::abs(v.Y) > limit || std::abs(v.Z) > limit) return false;
+    
+        auto* entity = mScene.FindEntityByUUID(owner);
+        if (!entity || !entity->IsValid() || mScene.IsPendingDestroy(entity->GetEcsEntity()) ||
+            !entity->HasComponent<XJCharacterControllerComponent>()) return false;
+    
+        auto& c = entity->GetComponent<XJCharacterControllerComponent>();
+        if (!c.Enabled) return false;
+        c.DesiredVelocityX = static_cast<float>(v.X);
+        c.DesiredVelocityY = static_cast<float>(v.Y);
+        c.DesiredVelocityZ = static_cast<float>(v.Z);
+        return true;
     }
 }

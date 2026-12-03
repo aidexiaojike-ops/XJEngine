@@ -63,10 +63,9 @@ namespace XJ
 
     void XJEditorCameraManager::SetupCamerasForScene(XJScene* scene, uint64_t previewCameraEntityId)
     {
-        mScene = scene;
-
-        if (mCameraController)
+        if (mCameraController && scene != mScene && !mPendingView)
             mCameraController->ClearOrbitPivot();
+        mScene = scene;
 
         if (!scene)
         {
@@ -76,15 +75,39 @@ namespace XJ
 
         XJEntity* gameCamera = XJSceneRuntimeUtil::FindPrimaryCameraEntity(*scene);
         XJEntity* previewCamera = EnsurePreviewCamera(scene, previewCameraEntityId);
+        if (previewCamera && mPendingView)
+        {
+            const auto& v = *mPendingView;
+            previewCamera->GetComponent<XJTransformComponent>().SetLocalTRS(v.Position, v.Rotation, v.Scale);
+            auto& c = previewCamera->GetComponent<XJCameraComponent>();
+            c.XJSetCameraMode(v.Orbit ? CameraMode::Orbit : CameraMode::Free);
+            c.XJSetTarget(v.OrbitTarget);
+            c.XJSetRadius(v.Radius);
+            c.XJSetFov(v.Fov);
+            c.XJSetAspectRatio(v.Aspect);
+            c.XJSetNear(v.Near);
+            c.XJSetFar(v.Far);
+        }
+        mPendingView.reset();
 
         mGameCameraId = gameCamera ? static_cast<XJEditorEntityId>(gameCamera->XJGetUUID()) : XJ_INVALID_EDITOR_ENTITY_ID;
         mPreviewCameraId = previewCamera ? static_cast<XJEditorEntityId>(previewCamera->XJGetUUID()) : XJ_INVALID_EDITOR_ENTITY_ID;
 
         ApplyCameraBindings();
     }
-    void XJEditorCameraManager::ClearAllCameraReferences()
+    void XJEditorCameraManager::ClearAllCameraReferences(bool preservePreviewView)
     {
-        if (mCameraController)
+        mPendingView.reset();
+        auto* preview = preservePreviewView ? GetPreviewCamera() : nullptr;
+        if (preview && preview->HasComponent<XJTransformComponent>() && preview->HasComponent<XJCameraComponent>())
+        {
+            const auto& t = preview->GetComponent<XJTransformComponent>();
+            const auto& c = preview->GetComponent<XJCameraComponent>();
+            mPendingView = PreviewView{t.GetLocalPosition(), t.GetLocalScale(), c.XJGetTarget(),
+                t.GetLocalRotation(), c.XJGetRadius(), c.XJGetFov(), c.XJGetAspectRatio(),
+                c.XJGetNear(), c.XJGetFar(), c.XJGetCameraMode() == CameraMode::Orbit};
+        }
+        if (mCameraController && !mPendingView)
             mCameraController->ClearOrbitPivot();
 
         mScene = nullptr;
@@ -145,12 +168,13 @@ namespace XJ
         const glm::vec3& rayDirection,
         float maxDistance)
     {
-        if (!mScene || !mCameraController || maxDistance <= 0.0f)
+        auto* displayed = mScenePreview ? mScenePreview->GetDisplayedScene() : nullptr;
+        if (!displayed || !mCameraController || maxDistance <= 0.0f)
             return;
 
         XJEditorSceneRaycastHit hit;
         if (XJEditorSceneService::RaycastClosestSceneEntity(
-                *mScene,
+                *displayed,
                 rayOrigin,
                 rayDirection,
                 maxDistance,

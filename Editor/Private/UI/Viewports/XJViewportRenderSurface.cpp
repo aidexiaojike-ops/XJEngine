@@ -144,11 +144,11 @@ namespace XJ
         }
     }
 
-    void XJViewportRenderSurface::SetScene(XJScene* scene)
+    void XJViewportRenderSurface::SetScene(XJScene* scene, XJScene* cameraSource)
     {
         if(mRenderTarget)
         {
-            mRenderTarget->SetScene(scene);
+            mRenderTarget->SetScene(scene, cameraSource);
         }
     }
 

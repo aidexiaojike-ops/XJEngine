@@ -17,7 +17,7 @@ namespace XJ
         for (auto e : view)
         {
             auto* entity = scene.GetEntity(e);
-            if (!entity)
+            if (!entity || !entity->IsActiveInHierarchy())
                 continue;
             
             if (entity->XJGetUUID() == XJUUID(XJ_PREVIEW_CAMERA_UUID))

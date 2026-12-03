@@ -146,6 +146,7 @@ namespace XJ
 
         lights.each([&](auto, const XJTransformComponent& transform, const XJLightComponent& light)
         {
+            if (!transform.XJGetOwner()->IsActiveInHierarchy()) return;
             XJMesh* mesh = nullptr;
 
             switch (light.XJGetLightType())
@@ -175,7 +176,7 @@ namespace XJ
         cameras.each([&](const XJCameraComponent& camera)
         {
             const auto* entity = camera.XJGetOwner();
-            if (!entity || entity->XJGetUUID() == renderTarget->XJGetCameraId())
+            if (!entity || !entity->IsActiveInHierarchy() || entity->XJGetUUID() == renderTarget->XJGetCameraId())
                 return;
 
             glm::mat4 model;

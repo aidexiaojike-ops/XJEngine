@@ -102,6 +102,7 @@ namespace XJ
             virtual bool Teleport(XJUUID entity, XJScriptVec3 position,
                 XJScriptVec3 rotationEulerDegrees) = 0;
             virtual bool SetLinearVelocity(XJUUID entity, XJScriptVec3 velocity) = 0;
+            virtual bool MoveCharacter(XJUUID owner, XJScriptVec3 velocity) = 0;
 
             // ---- 接触事件收件箱（PostPhysics 阶段写入，脚本下次 FixedUpdate 读取）----
             virtual void PushContactEvent(const XJPhysicsContactEvent& event) = 0;

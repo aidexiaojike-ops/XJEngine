@@ -2,6 +2,7 @@
 #define XJ_PHYSICS_WORLD_H
 
 #include "Physics/XJPhysicsTypes.h"
+#include "Physics/XJPhysicsDiagnostics.h"
 
 
 #include <glm/vec3.hpp>
@@ -79,6 +80,8 @@ namespace XJ
 
             // ---- 步进 ----
             XJPhysicsResult Step(double deltaTime);
+            uint32_t GetActiveBodyCount() const;
+            void CollectDebugLines(const glm::dvec3& eye, XJPhysicsDebugFrame& frame);
 
             // ---- 状态读取 ----
             bool GetBodyPose(XJPhysicsBodyId bodyId,
@@ -96,6 +99,46 @@ namespace XJ
               
             bool AddForce(XJPhysicsBodyId bodyId, const glm::dvec3& force);
             bool AddImpulse(XJPhysicsBodyId bodyId, const glm::dvec3& impulse);
+
+
+            // ---- 角色控制器 ----
+            // 角色句柄，和 XJPhysicsBodyId 一样是不透明值。
+            // 0 表示无效。
+            using XJCharacterId = uint32_t;
+
+            XJPhysicsResult CreateCharacter(const glm::dvec3& position,
+                double radius, double halfHeight, double maxSlopeDegrees,
+                double stepHeight, double snapToGroundDistance,
+                XJCharacterId& outId);
+
+            bool DestroyCharacter(XJCharacterId characterId);
+
+            // 每固定步调用一次：提交期望速度并推进角色。
+            bool UpdateCharacter(XJCharacterId characterId,
+                const glm::dvec3& desiredVelocity, double gravityFactor,
+                double deltaTime);
+
+            bool GetCharacterPose(XJCharacterId characterId,
+                glm::dvec3& outPosition, glm::dquat& outRotation) const;
+
+            bool IsCharacterGrounded(XJCharacterId characterId) const;
+
+            using XJJointId = uint32_t;
+
+            // 创建关节。两个实体必须都已经有 Body。
+           // 关节创建。bodyAValue / bodyBValue 是 XJPhysicsBodyId::Value
+            // （已包含序列号的 32 位打包值）。
+            // UUID 到 BodyID 的解析在 XJPhysicsSystem 层完成。
+            XJPhysicsResult CreateJoint(XJPhysicsJointType type,
+                uint32_t bodyAValue, uint32_t bodyBValue,
+                const glm::dvec3& worldAnchorA, const glm::dvec3& worldAnchorB,
+                const glm::dvec3& hingeAxis, const glm::dvec3& hingeNormal,
+                double limitMinRadians, double limitMaxRadians,
+                double minDistance, double maxDistance,
+                XJJointId& outId);
+
+            bool DestroyJoint(XJJointId jointId);
+            bool SetJointEnabled(XJJointId jointId, bool enabled);
 
         private:
             class Impl;

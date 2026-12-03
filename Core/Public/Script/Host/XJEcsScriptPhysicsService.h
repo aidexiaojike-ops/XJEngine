@@ -49,6 +49,8 @@ namespace XJ
             void SetCurrentCaller(XJUUID owner, XJUUID slotId) override;
             void MarkBodyDirty(XJUUID owner) override;
 
+            bool MoveCharacter(XJUUID owner, XJScriptVec3 velocity) override;
+
         private:
             // 每个调用者的"最后一次 OverlapSphere 结果"。
             // key 由 owner + slot 组成：同一实体的两个脚本槽位互不干扰。

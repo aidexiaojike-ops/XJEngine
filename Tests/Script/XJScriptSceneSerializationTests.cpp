@@ -90,6 +90,24 @@ int main()
     Check(rebuilt && rebuilt->Entities[0].Script.Slots[0].FieldOverrides.size() == 4,
           "runtime scene rebuild preserves overrides");
 
+    auto* child = runtimeScene.CreateEntityWithTransform("Child");
+    runtimeEntity->XJAddChild(child);
+    runtimeEntity->SetActiveSelf(false);
+    Check(child->IsActiveSelf() && !child->IsActiveInHierarchy(), "parent hides child without changing its own flag");
+    Check(XJ::XJSceneAssetSerializer::BuildFromScene(runtimeScene, true)->Entities.empty(), "inactive subtree excluded from play");
+    auto saved = XJ::XJSceneAssetSerializer::BuildFromScene(runtimeScene);
+    const auto activePath = root / "Active.xjscene";
+    Check(XJ::XJSceneAssetSerializer::SaveToFile(*saved, activePath), "save disabled subtree");
+    auto restored = XJ::XJSceneAssetSerializer::LoadFromFile(activePath);
+    XJ::XJScene editorCopy;
+    Check(restored && XJ::XJSceneInstantiator::Instantiate(*restored, editorCopy), "restore disabled subtree");
+    Check(!editorCopy.FindEntityByUUID(runtimeEntity->XJGetUUID())->IsActiveSelf() && editorCopy.FindEntityByUUID(child->XJGetUUID())->IsActiveSelf(), "local active flags round trip");
+    runtimeEntity->SetActiveSelf(true);
+    Check(child->IsActiveInHierarchy(), "enabling parent restores child");
+    child->SetActiveSelf(false);
+    auto play = XJ::XJSceneAssetSerializer::BuildFromScene(runtimeScene, true);
+    Check(play->Entities.size() == 1 && play->Entities.front().Children.empty(), "no dangling reference to disabled child");
+
     XJ::XJScene indexedScene;
     const XJ::XJUUID indexedId{9001};
     XJ::XJEntity* indexedEntity = indexedScene.CreateEntityWithUUID(indexedId, "Indexed");

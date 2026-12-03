@@ -2,6 +2,7 @@
 #define XJ_PHYSICS_TYPES_H
 
 #include <cstdint>
+#include "Physics/XJPhysicsLayers.h"
 
 #include <glm/vec3.hpp>
 #include <vector>
@@ -35,7 +36,16 @@ namespace XJ
     {
         Box = 0,
         Sphere,
-        Capsule
+        Capsule,
+
+        // 凸包：从点集生成。只适合 Dynamic/Kinematic。
+        ConvexHull,
+        // 三角网格：只能做 Static。
+        // Jolt 的 MeshShape 不支持动态物体，且没有体积/惯性，
+        // 强行给 Dynamic 用会导致行为异常。
+        TriangleMesh,
+        // 高度场：只能做 Static。
+        HeightField
     };
     // 单个子形状的物理描述。
     // 这是"物理层"的描述，不含欧拉角——旋转在这里已经是四元数，
@@ -50,6 +60,25 @@ namespace XJ
         glm::dvec3 HalfExtent{ 0.5 };   // Box：半长（沿三个轴）
         double Radius = 0.5;            // Sphere / Capsule
         double HalfHeight = 0.5;        // Capsule：圆柱段半高，不含两端半球
+
+        // ---- ConvexHull ----
+        // 凸包源点（局部空间）。不需要是凸包顶点，
+        // Jolt 会自己算 hull；内部点/面点都可以直接给。
+        std::vector<glm::dvec3> HullPoints;
+
+        // ---- TriangleMesh ----
+        // 局部空间的顶点与三角形索引。
+        // 索引必须是 3 的倍数。
+        std::vector<glm::dvec3> MeshVertices;
+        std::vector<uint32_t> MeshIndices;
+
+        // ---- HeightField ----
+        // 方形采样，sampleCount 必须是 2^n + 1（如 33 / 65 / 129）。
+        // 高度值按行主序：heights[y * sampleCount + x]。
+        std::vector<float> HeightSamples;
+        uint32_t HeightSampleCount = 0;
+        // 世界尺寸：x/z 是格子总宽，y 是高度缩放。
+        glm::dvec3 HeightScale{ 1.0 };
     };
 
     // 一个刚体的完整创建描述。
@@ -65,6 +94,7 @@ namespace XJ
         glm::dvec3 Scale{ 1.0 };
 
         XJMotionType MotionType = XJMotionType::Static;
+        unsigned LayerId = 32; // Unspecified in legacy scenes: derive from motion type.
 
         double Mass = 1.0;              // 仅 Dynamic 使用
 
@@ -119,6 +149,7 @@ namespace XJ
 
     struct XJPhysicsWorldConfig//物理世界设置
     {
+        XJPhysicsLayers Layers;
         glm::dvec3 Gravity{ 0.0, -9.81, 0.0 };
 
         uint32_t MaxBodies = 1024;
@@ -131,6 +162,18 @@ namespace XJ
         // 0 = 单线程 JobSystem（确定性好、好调试）；
         // > 0 = 线程池，指定工作线程数。
         uint32_t WorkerThreadCount = 0;
+
+        // 两个刚体接触时，摩擦/弹性如何合成。
+        // Jolt 默认：摩擦 = sqrt(a*b)，弹性 = max(a,b)。
+        enum class XJPhysicsMaterialCombine
+        {
+            GeometricMean = 0,   // 默认，适合大多数情况
+            ArithmeticMean,      // 更"平均"，两侧手感接近
+            Minimum,
+            Maximum
+        };
+        
+        XJPhysicsMaterialCombine MaterialCombine = XJPhysicsMaterialCombine::GeometricMean;
     };
 
     // ---------------- 碰撞层 ----------------
@@ -173,6 +216,20 @@ namespace XJ
         glm::dvec3 Point{ 0.0 };
         glm::dvec3 Normal{ 0.0 };
         bool Sensor = false;
+    };
+
+    enum class XJPhysicsJointType
+    {
+        Fixed = 0,   // 完全焊死
+        Hinge,       // 铰链，单轴旋转
+        Point,       // 球铰，两点重合但不限制旋转
+        Distance     // 保持两点距离
+    };
+
+    enum class XJPhysicsJointState
+    {
+        Active = 0,
+        Disabled
     };
 
 

@@ -4,6 +4,8 @@
 #include "UI/XJEditorSelection.h"
 
 #include <cstdint>
+#include <optional>
+#include <glm/gtc/quaternion.hpp>
 #include <vector>
 
 
@@ -25,7 +27,7 @@ namespace XJ
             void BindCameraController(XJEditorCameraController* cameraController);  //绑定相机控制
             XJEntity* EnsurePreviewCamera(XJScene* scene, uint64_t previewCameraEntityId);  //确保编辑器窗口
             void SetupCamerasForScene(XJScene* scene, uint64_t previewCameraEntityId);  //更新摄像机和场景
-            void ClearAllCameraReferences();    //删除摄像机
+            void ClearAllCameraReferences(bool preservePreviewView = false);
             void ClearIfDeleted(XJScene& scene, const std::vector<XJEditorEntityId>& ids);  //清理摄像机 卸载
             void ValidateCameraPointers();  //验证摄像机
             void OnMouseScroll(float yOffset);  //控制
@@ -42,6 +44,14 @@ namespace XJ
             bool IsProtectedEditorCamera(XJEditorEntityId id) const;
 
         private:
+            struct PreviewView
+            {
+                glm::vec3 Position, Scale, OrbitTarget;
+                glm::quat Rotation;
+                float Radius, Fov, Aspect, Near, Far;
+                bool Orbit;
+            };
+            std::optional<PreviewView> mPendingView;
             void ApplyCameraBindings(); 
             XJEntity* ResolveEntity(XJEditorEntityId id) const;
             //窗口

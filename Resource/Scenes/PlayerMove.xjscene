@@ -1,0 +1,440 @@
+{
+  "asset": {
+    "handle": "3932127361484636162",
+    "name": "PlayerMove",
+    "type": "Scene"
+  },
+  "objects": [
+    {
+      "children": [],
+      "components": {
+        "camera": {
+          "enabled": true,
+          "far": 100.0,
+          "fov": 60.0,
+          "near": 0.10000000149011612,
+          "orbit": false,
+          "primary": false,
+          "radius": 6.0,
+          "target": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "type": "CameraComponent",
+          "uuid": "5430459976243129979"
+        },
+        "transform": {
+          "pos": [
+            0.0,
+            2.0062687397003174,
+            11.943375587463379
+          ],
+          "rot": [
+            -0.0,
+            0.0,
+            -0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "type": "TransformComponent",
+          "uuid": "1108702541913844754"
+        }
+      },
+      "name": "Empty Entity",
+      "parent": "6266943021350498907",
+      "type": "Entity",
+      "uuid": "4103555374268306999"
+    },
+    {
+      "children": [],
+      "components": {
+        "collider": {
+          "shapes": [
+            {
+              "halfHeight": 0.5,
+              "isSensor": false,
+              "localEuler": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "localPos": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "radius": 0.5,
+              "shapeId": 1,
+              "size": [
+                0.5,
+                0.5,
+                0.5
+              ],
+              "type": 0
+            }
+          ],
+          "type": "ColliderComponent",
+          "uuid": "6405011044378739559"
+        },
+        "meshRenderer": {
+          "materials": [
+            "asset://3/7727386359093277130"
+          ],
+          "mesh": "asset://1/112231601533046109",
+          "type": "MeshRendererComponent",
+          "uuid": "11475619686754519818"
+        },
+        "rigidBody": {
+          "allowSleep": true,
+          "angularDamping": 0.05000000074505806,
+          "continuousCollision": false,
+          "enabled": true,
+          "friction": 0.20000000298023224,
+          "gravityFactor": 1.0,
+          "linearDamping": 0.05000000074505806,
+          "lockAngularX": false,
+          "lockAngularY": false,
+          "lockAngularZ": false,
+          "lockLinearX": false,
+          "lockLinearY": false,
+          "lockLinearZ": false,
+          "mass": 1.0,
+          "motionType": 0,
+          "restitution": 0.0,
+          "type": "RigidBodyComponent",
+          "uuid": "7199158003233931868"
+        },
+        "transform": {
+          "pos": [
+            -0.4805176854133606,
+            3.0001208782196045,
+            -8.815132141113281
+          ],
+          "rot": [
+            -0.0,
+            0.0,
+            -0.0
+          ],
+          "scale": [
+            12.038382530212402,
+            13.668234825134277,
+            1.3648817539215088
+          ],
+          "type": "TransformComponent",
+          "uuid": "12183076097550467663"
+        }
+      },
+      "name": "Cube",
+      "parent": null,
+      "type": "Entity",
+      "uuid": "13374766734226037061"
+    },
+    {
+      "children": [],
+      "components": {
+        "collider": {
+          "shapes": [
+            {
+              "halfHeight": 0.5,
+              "isSensor": false,
+              "localEuler": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "localPos": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "radius": 0.5,
+              "shapeId": 1,
+              "size": [
+                0.5,
+                0.5,
+                0.5
+              ],
+              "type": 0
+            }
+          ],
+          "type": "ColliderComponent",
+          "uuid": "18334498306051656369"
+        },
+        "meshRenderer": {
+          "materials": [
+            "asset://3/7727386359093277130"
+          ],
+          "mesh": "asset://1/536870914",
+          "type": "MeshRendererComponent",
+          "uuid": "18186041788529667502"
+        },
+        "rigidBody": {
+          "allowSleep": true,
+          "angularDamping": 0.05000000074505806,
+          "continuousCollision": false,
+          "enabled": true,
+          "friction": 0.20000000298023224,
+          "gravityFactor": 1.0,
+          "linearDamping": 0.05000000074505806,
+          "lockAngularX": false,
+          "lockAngularY": false,
+          "lockAngularZ": false,
+          "lockLinearX": false,
+          "lockLinearY": false,
+          "lockLinearZ": false,
+          "mass": 1.0,
+          "motionType": 0,
+          "restitution": 0.0,
+          "type": "RigidBodyComponent",
+          "uuid": "11625677476495440380"
+        },
+        "transform": {
+          "pos": [
+            4.271153926849365,
+            -0.6190071702003479,
+            -4.464277744293213
+          ],
+          "rot": [
+            17.34286117553711,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            10.205977439880371,
+            4.450791835784912,
+            9.694450378417969
+          ],
+          "type": "TransformComponent",
+          "uuid": "11166031798583448693"
+        }
+      },
+      "name": "Empty Entity",
+      "parent": null,
+      "type": "Entity",
+      "uuid": "962184894985560350"
+    },
+    {
+      "children": [],
+      "components": {
+        "collider": {
+          "shapes": [
+            {
+              "halfHeight": 0.5,
+              "isSensor": false,
+              "localEuler": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "localPos": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "radius": 0.5,
+              "shapeId": 1,
+              "size": [
+                0.5,
+                0.5,
+                0.5
+              ],
+              "type": 0
+            }
+          ],
+          "type": "ColliderComponent",
+          "uuid": "13721750067260911191"
+        },
+        "meshRenderer": {
+          "materials": [
+            "asset://3/8557768953746195919",
+            "asset://3/8557768953746195919"
+          ],
+          "mesh": "asset://1/6009562244236087423",
+          "type": "MeshRendererComponent",
+          "uuid": "13281834774305304331"
+        },
+        "rigidBody": {
+          "allowSleep": true,
+          "angularDamping": 0.05000000074505806,
+          "continuousCollision": false,
+          "enabled": true,
+          "friction": 0.20000000298023224,
+          "gravityFactor": 1.0,
+          "linearDamping": 0.05000000074505806,
+          "lockAngularX": false,
+          "lockAngularY": false,
+          "lockAngularZ": false,
+          "lockLinearX": false,
+          "lockLinearY": false,
+          "lockLinearZ": false,
+          "mass": 1.0,
+          "motionType": 0,
+          "restitution": 0.0,
+          "type": "RigidBodyComponent",
+          "uuid": "2952258714879054696"
+        },
+        "transform": {
+          "pos": [
+            -8.534640727475562e-08,
+            -6.958557921839524e-31,
+            0.5062443017959595
+          ],
+          "rot": [
+            180.0,
+            -89.99999237060547,
+            180.0
+          ],
+          "scale": [
+            15.954204559326172,
+            1.0,
+            16.400558471679688
+          ],
+          "type": "TransformComponent",
+          "uuid": "8215597077746012301"
+        }
+      },
+      "name": "Empty Entity",
+      "parent": null,
+      "type": "Entity",
+      "uuid": "7461034039090236024"
+    },
+    {
+      "children": [],
+      "components": {
+        "light": {
+          "color": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "enabled": true,
+          "innerAngleDegrees": 20.0,
+          "intensity": 1.0,
+          "lightType": 0,
+          "outerAngleDegrees": 30.0,
+          "range": 10.0,
+          "type": "LightComponent",
+          "uuid": "6764134248663175806"
+        },
+        "transform": {
+          "pos": [
+            -1.262453317642212,
+            2.0477569103240967,
+            -1.011608600616455
+          ],
+          "rot": [
+            39.842132568359375,
+            -23.39803695678711,
+            -70.29985046386719
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "type": "TransformComponent",
+          "uuid": "686915874862470959"
+        }
+      },
+      "name": "Empty Entity",
+      "parent": null,
+      "type": "Entity",
+      "uuid": "7876629874148155947"
+    },
+    {
+      "children": [
+        "4103555374268306999"
+      ],
+      "components": {
+        "characterController": {
+          "enabled": true,
+          "gravityFactor": 9.800000190734863,
+          "halfHeight": 0.6000000238418579,
+          "maxSlopeAngleDegrees": 50.0,
+          "radius": 0.30000001192092896,
+          "snapToGroundDistance": 0.30000001192092896,
+          "stepHeight": 0.30000001192092896,
+          "type": "CharacterControllerComponent",
+          "uuid": "15345710791931484617"
+        },
+        "collider": {
+          "shapes": [
+            {
+              "halfHeight": 0.5,
+              "isSensor": false,
+              "localEuler": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "localPos": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "radius": 0.5,
+              "shapeId": 1,
+              "size": [
+                0.5,
+                0.5,
+                0.5
+              ],
+              "type": 0
+            }
+          ],
+          "type": "ColliderComponent",
+          "uuid": "3871469376043991715"
+        },
+        "meshRenderer": {
+          "materials": [
+            "asset://3/7727386359093277130"
+          ],
+          "mesh": "asset://1/536870913",
+          "type": "MeshRendererComponent",
+          "uuid": "1373314818028843557"
+        },
+        "script": {
+          "schemaVersion": 2,
+          "slots": [
+            {
+              "enabled": true,
+              "overrides": [],
+              "script": "asset://6/8156790039258714641",
+              "slotId": "17173749080936504253"
+            }
+          ],
+          "type": "ScriptComponent",
+          "uuid": "16176050072430049771"
+        },
+        "transform": {
+          "pos": [
+            0.0,
+            1.5791568756103516,
+            4.612522602081299
+          ],
+          "rot": [
+            -0.0,
+            0.0,
+            -0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "type": "TransformComponent",
+          "uuid": "8118305330547966658"
+        }
+      },
+      "name": "Player",
+      "parent": null,
+      "type": "Entity",
+      "uuid": "6266943021350498907"
+    }
+  ],
+  "version": 4
+}

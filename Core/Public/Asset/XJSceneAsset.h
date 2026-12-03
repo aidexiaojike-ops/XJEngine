@@ -4,6 +4,7 @@
 //资产数据结构  FindEntity对UUID找到实体
 
 #include "Asset/XJAsset.h"
+#include "Physics/XJCharacterSettings.h"
 #include "Script/Bytecode/XJScriptBytecode.h"
 #include <unordered_map>
 #include "Asset/XJAssetRef.h"
@@ -78,10 +79,13 @@ namespace XJ
         float HalfHeight = 0.5f;
 
         bool IsSensor = false;
+        bool UseRenderMesh = false;
+        uint32_t MaxHullPoints = 256;
     };
 
     struct XJSceneColliderData
     {
+        unsigned LayerId = 32;
         XJUUID UUID = 0;
         std::vector<XJSceneColliderShapeData> Shapes;
     };
@@ -143,6 +147,7 @@ namespace XJ
 
     struct XJSceneEntityData//场景 资产的entity
     {
+        bool ActiveSelf = true;
         XJUUID UUID = 0;
         std::string Type = "Entity";
         std::string Name;
@@ -159,6 +164,7 @@ namespace XJ
         // 物理组件标志。默认 false 是旧场景兼容的关键：
         // 没有这两个 key 的旧文件读进来后保持 false，不会凭空生成物理体。
         bool HasRigidBody = false;
+        bool HasCharacterController = false;
         bool HasCollider = false;
 
         XJSceneTransformData Transform;
@@ -167,6 +173,8 @@ namespace XJ
         XJSceneLightData Light;
         XJSceneScriptData Script;
         XJSceneRigidBodyData RigidBody;
+        XJUUID CharacterControllerUUID = 0;
+        XJCharacterSettings CharacterController;
         XJSceneColliderData Collider;
     };
 
