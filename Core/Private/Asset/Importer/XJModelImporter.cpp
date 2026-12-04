@@ -1,9 +1,10 @@
 #include "Asset/Importer/XJModelImporter.h"
 #include "Geometry/XJBoundingBox.h"
-// #include <tiny_gltf.h>
+#include <tiny_gltf.h>
 #include "spdlog/spdlog.h"
 #include <cstring>
 #include <limits>
+#include <cmath>
 
 
 namespace XJ
@@ -26,71 +27,70 @@ namespace XJ
             size_t& stride,
             size_t& elementSize) -> bool
         {
-            if (accessorIndex < 0 || accessorIndex >= static_cast<int>(model.accessors.size()))
+            const auto reject = [name](const char* reason)
             {
-                spdlog::error("glTF: invalid {} accessor index {}", name, accessorIndex);
+                spdlog::error("glTF: {} accessor: {}", name, reason);
                 return false;
-            }
+            };
 
-            accessor = &model.accessors[accessorIndex];
+            if (accessorIndex < 0 || static_cast<size_t>(accessorIndex) >= model.accessors.size())
+                return reject("index out of range");
 
-            if (accessor->sparse.isSparse)
-            {
-                spdlog::error("glTF: sparse accessor is not supported for {}", name);
-                return false;
-            }
+            const auto& source = model.accessors[accessorIndex];
+            if(source.sparse.isSparse)
+                return reject("sparse accessor is not supported");
 
-            if (accessor->bufferView < 0 || accessor->bufferView >= static_cast<int>(model.bufferViews.size()))
-            {
-                spdlog::error("glTF: invalid {} bufferView {}", name, accessor->bufferView);
-                return false;
-            }
+            if (source.type != expectedType || source.componentType != expectedComponentType)
+                return reject("unexpected element format");
+            //读取模型属性
+            const int componentCount = tinygltf::GetNumComponentsInType(source.type);
+            const int componentBytes = tinygltf::GetComponentSizeInBytes(source.componentType);
+            if (componentCount <= 0 || componentBytes <= 0)
+                return reject("invalid element format");
 
-            if (accessor->type != expectedType || accessor->componentType != expectedComponentType)
-            {
-                spdlog::error("glTF: invalid {} accessor format", name);
-                return false;
-            }
+            if (source.bufferView < 0 ||
+                static_cast<size_t>(source.bufferView) >= model.bufferViews.size())
+                return reject("invalid bufferView index");
+            
+            const auto& view = model.bufferViews[source.bufferView];
+            if (view.buffer < 0 || static_cast<size_t>(view.buffer) >= model.buffers.size())
+                return reject("invalid buffer index"); 
+            
+            const auto& bytes = model.buffers[view.buffer].data;
+            const size_t alignment = static_cast<size_t>(componentBytes);
+            const size_t element = static_cast<size_t>(componentCount) * alignment;
+            const size_t step = view.byteStride == 0 ? element : view.byteStride;
 
-            const tinygltf::BufferView& bufferView = model.bufferViews[accessor->bufferView];
-            if (bufferView.buffer < 0 || bufferView.buffer >= static_cast<int>(model.buffers.size()))
-            {
-                spdlog::error("glTF: invalid {} buffer index {}", name, bufferView.buffer);
-                return false;
-            }
-
-            const tinygltf::Buffer& buffer = model.buffers[bufferView.buffer];
-
-            elementSize =
-                static_cast<size_t>(tinygltf::GetNumComponentsInType(accessor->type)) *
-                static_cast<size_t>(tinygltf::GetComponentSizeInBytes(accessor->componentType));
-            // glTF accessor 允许通过 byteStride 存储交错顶点数据。
-            // 如果 byteStride 为 0，表示数据紧密排列，步长就是单个元素大小。
-            const int byteStride = accessor->ByteStride(bufferView);
-            if (byteStride < 0)
-            {
-                spdlog::error("glTF: invalid {} byteStride {}", name, byteStride);
-                return false;
-            }
-
-            stride = byteStride > 0 ? static_cast<size_t>(byteStride) : elementSize;
-            if (stride < elementSize)
-            {
-                spdlog::error("glTF: {} byteStride is smaller than element size", name);
-                return false;
-            }
-
-            const size_t start = bufferView.byteOffset + accessor->byteOffset;
-            const size_t requiredSize = accessor->count == 0 ? 0 : (accessor->count - 1) * stride + elementSize;
-
-            if (start > buffer.data.size() || requiredSize > buffer.data.size() - start)
-            {
-                spdlog::error("glTF: {} accessor range exceeds buffer size", name);
-                return false;
-            }
-
-            data = buffer.data.data() + start;
+            // 当前调用点只有 float 顶点属性和标量索引。索引不能使用顶点交错布局。
+            if (step < element || step % alignment != 0 ||
+                (view.byteStride != 0 &&
+                 (expectedType == TINYGLTF_TYPE_SCALAR ||
+                  step < 4 || step > 252 || step % 4 != 0)))
+                return reject("invalid byteStride");
+                
+            // 先证明整块 view 落在 buffer 内；不用可能溢出的 offset + length。
+            if (view.byteOffset > bytes.size() ||
+                view.byteLength > bytes.size() - view.byteOffset)
+                return reject("bufferView exceeds its buffer");
+                
+            const size_t offset = source.byteOffset;
+            if (source.count == 0 || offset > view.byteLength ||
+                offset % alignment != 0 || view.byteOffset % alignment != 0)
+                return reject("invalid count or byteOffset");
+            
+            const size_t available = view.byteLength - offset;
+            
+            // 最后一个元素后不要求 padding。先留出 element，再验证步数，
+            // 等价于 (count - 1) * step + element <= available，但不会溢出。
+            if (element > available || source.count - 1 > (available - element) / step)
+                return reject("read range exceeds bufferView");
+            
+            accessor = &source;
+            data = bytes.data() + (view.byteOffset + offset);
+            stride = step;
+            elementSize = element;
             return true;
+
         };
 
         auto readVec3 = [](const uint8_t* data, size_t stride, size_t index)
@@ -106,8 +106,9 @@ namespace XJ
             std::memcpy(&value, data + index * stride, sizeof(float) * 2);
             return value;
         };
-        // 只导入调用者指定的 mesh。旧代码遍历所有 mesh，会把多个 mesh 合并成一个资产。
-        if (meshIndex < 0 || meshIndex >= static_cast<int>(model.meshes.size()))
+
+        // ExtractMesh 开头检查 meshIndex。
+        if (meshIndex < 0 || static_cast<size_t>(meshIndex) >= model.meshes.size())
         {
             spdlog::error("glTF: invalid mesh index {}", meshIndex);
             return meshAsset;
@@ -180,12 +181,28 @@ namespace XJ
                 continue;
             }
 
+            bool positionsValid = true;
             for (size_t i = 0; i < vertexCount; ++i)
             {
                 Vertex vertex{};
                 vertex.Position = readVec3(positionData, positionStride, i);
-                primitiveBounds.Expand(vertex.Position);//计算bound
+                if (!std::isfinite(vertex.Position.x) ||
+                    !std::isfinite(vertex.Position.y) ||
+                    !std::isfinite(vertex.Position.z))
+                {
+                    positionsValid = false;
+                    break;
+                }
+            
+                primitiveBounds.Expand(vertex.Position);
                 meshAsset->mVertices.push_back(vertex);
+            }
+
+            if (!positionsValid)
+            {
+                spdlog::error("glTF: primitive contains a non-finite POSITION");
+                rollbackPrimitive();
+                continue;
             }
             // NORMAL 是可选属性；如果存在但数量不匹配，跳过写入，避免越界覆盖顶点数组。
             auto normalIt = primitive.attributes.find("NORMAL");
@@ -248,13 +265,10 @@ namespace XJ
 
             if (primitive.indices >= 0)
             {// getAccessorData() 校验前   primitive.indices 越界
-                if (primitive.indices >= static_cast<int>(model.accessors.size()))
+                // 索引分支预读 model.accessors[primitive.indices] 前，外层已检查 >= 0。
+                if (static_cast<size_t>(primitive.indices) >= model.accessors.size())
                 {
-                    spdlog::error(
-                        "glTF: primitive has invalid "
-                        "index accessor {}",
-                        primitive.indices);
-                    
+                    spdlog::error("glTF: invalid index accessor {}", primitive.indices);
                     rollbackPrimitive();
                     continue;
                 }
@@ -409,17 +423,5 @@ namespace XJ
         return meshAsset;
     }
 
-    bool XJGltfImporter::LoadMeshAsset(const std::string& path)
-    {
-        tinygltf::TinyGLTF loader;
-        std::string err, warn;
-        if (!loader.LoadBinaryFromFile(&mModel, &err, &warn, path))
-        {
-            spdlog::error("XJGltfImporter::Load failed: {}", path);
-            return false;
-        }
-        mFilePath = path;
-        return true;
-    }
    
 }

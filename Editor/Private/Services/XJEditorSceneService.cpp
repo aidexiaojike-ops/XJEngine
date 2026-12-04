@@ -190,6 +190,30 @@ namespace XJ
             return found;
         }
 
+        XJAssetRef RendererSource(XJEntity& entity)
+        {
+            if (entity.HasComponent<XJModelInstanceComponent>())
+                return entity.GetComponent<XJModelInstanceComponent>().Model;
+            if (entity.HasComponent<XJMeshAssetRefComponent>())
+                return entity.GetComponent<XJMeshAssetRefComponent>().Mesh;
+            return {};
+        }
+
+        XJSurfaceMaterial* InspectorMaterial(XJScene& scene, XJEntity& entity, uint32_t slot)
+        {
+            if (entity.HasComponent<XJModelInstanceComponent>())
+            {
+                // All generated parts share the instance's selected material.
+                auto parts = scene.XJGetEcsRegistry().view<XJGeneratedModelNodeComponent, XJSurfaceMaterialComponent>();
+                for (auto id : parts)
+                    if (parts.get<XJGeneratedModelNodeComponent>(id).InstanceRoot == entity.XJGetUUID())
+                        return parts.get<XJSurfaceMaterialComponent>(id).XJGetMaterial(slot);
+                return nullptr;
+            }
+            return entity.HasComponent<XJSurfaceMaterialComponent>()
+                ? entity.GetComponent<XJSurfaceMaterialComponent>().XJGetMaterial(slot) : nullptr;
+        }
+
         bool IsValidMeshAsset(XJAssetRegistry& assetRegistry, XJAssetHandle meshAsset)//是否有模型资产
         {
             if (meshAsset == 0)
@@ -328,7 +352,7 @@ namespace XJ
 
         std::optional<XJEditorEntityView> BuildEntityViewRecursive(XJEntity* entity, const XJEditorSceneService::ShouldExposeEntityCallback& shouldExposeEntity)
         {
-            if (!entity)
+            if (!entity || entity->HasComponent<XJGeneratedModelNodeComponent>())
                 return std::nullopt;
 
             XJEditorEntityId entityId = static_cast<XJEditorEntityId>(entity->XJGetUUID());
@@ -342,17 +366,14 @@ namespace XJ
             view.Name = entity->XJGetName().empty() ? "XJUnnamed" : entity->XJGetName();
             //获取所有组件
             view.HasTransform = entity->HasComponent<XJTransformComponent>();
-            view.HasMesh = entity->HasComponent<XJMeshAssetRefComponent>();
+            const auto source = RendererSource(*entity);
+            view.HasMesh = source.IsValid();
+            view.MeshAsset = source.Handle;
             view.HasLight = entity->HasComponent<XJLightComponent>();
             view.HasCamera = entity->HasComponent<XJCameraComponent>();
             view.HasSceneRef = entity->HasComponent<XJSceneAssetRefComponent>();
             view.HasScript = entity->HasComponent<XJScriptComponent>();
             //查看信息
-            if (view.HasMesh)
-            {
-                const auto& meshRef = entity->GetComponent<XJMeshAssetRefComponent>();
-                view.MeshAsset = meshRef.Mesh.IsValid() ? meshRef.Mesh.Handle : 0;
-            }
 
             if (view.HasSceneRef)
             {
@@ -631,17 +652,10 @@ namespace XJ
     {
         if (id == XJ_INVALID_EDITOR_ENTITY_ID)
             return nullptr;
-        //循环所有ecs 通过ID找到
-        for (const auto& [enttEntity, entityPtr] : scene.GetEntities())
-        {
-            if (!entityPtr)
-                continue;
 
-            if (static_cast<XJEditorEntityId>(entityPtr->XJGetUUID()) == id)
-                return entityPtr.get();
-        }
-
-        return nullptr;
+        auto* entity = scene.FindEntityByUUID(XJUUID{id});
+        return entity && !entity->HasComponent<XJGeneratedModelNodeComponent>()
+            ? entity : nullptr;
     }
 
     XJEditorTransformGizmoViewModel XJEditorSceneService::BuildTransformGizmoView(XJScene& scene, XJEditorEntityId entityId, XJEditorTransformSpace space)
@@ -707,6 +721,14 @@ namespace XJ
             return result;
 
         const auto& registry = scene.XJGetEcsRegistry();
+
+        const auto models = registry.view<const XJModelInstanceComponent>();
+        models.each([&](entt::entity id, const XJModelInstanceComponent& instance)
+        {
+            if (instance.Model.Handle == assetHandle || instance.Material.Handle == assetHandle)
+                if (auto* entity = scene.GetEntity(id))
+                    result.push_back(static_cast<XJEditorEntityId>(entity->XJGetUUID()));
+        });
 
         auto meshView = registry.view<XJMeshAssetRefComponent>();
         for (auto entity : meshView)
@@ -782,11 +804,7 @@ namespace XJ
     XJAssetHandle XJEditorSceneService::GetMeshAssetFromEntity(XJScene& scene, XJEditorEntityId entityId)
     {
         XJEntity* entity = FindEntityById(scene, entityId);
-        if (!entity || !entity->HasComponent<XJMeshAssetRefComponent>())
-            return 0;
-
-        const auto& meshRef = entity->GetComponent<XJMeshAssetRefComponent>();
-        return meshRef.Mesh.IsValid() ? meshRef.Mesh.Handle : 0;
+        return entity ? RendererSource(*entity).Handle : 0;
     }
 
     bool XJEditorSceneService::RaycastClosestSceneEntity(
@@ -849,7 +867,11 @@ namespace XJ
                         continue;
 
                     closestDistance = hit.Distance;
-                    outHit.Entity = static_cast<XJEditorEntityId>(entity->XJGetUUID());
+                    XJUUID selection = entity->XJGetUUID();
+                    if (entity->HasComponent<XJGeneratedModelNodeComponent>())
+                        selection = entity->GetComponent<XJGeneratedModelNodeComponent>().InstanceRoot;
+                                    
+                    outHit.Entity = static_cast<XJEditorEntityId>(selection);
                     outHit.Distance = hit.Distance;
                     outHit.Position = hit.Position;
                     outHit.Normal = hit.Normal;
@@ -1111,12 +1133,12 @@ namespace XJ
                 details.Camera.ModeName = "Unknown";
         }
 
-        if (entity->HasComponent<XJMeshAssetRefComponent>())
+        const auto source = RendererSource(*entity);
+        if (source.IsValid())
         {
-            const auto& meshRef = entity->GetComponent<XJMeshAssetRefComponent>();
-            details.Mesh.Valid = meshRef.Mesh.IsValid();
-            details.Mesh.MeshAsset = meshRef.Mesh.Handle;
-            details.Mesh.MeshUri = meshRef.Mesh.ToUri();
+            details.Mesh.Valid = true;
+            details.Mesh.MeshAsset = source.Handle;
+            details.Mesh.MeshUri = source.ToUri();
 
             XJEditorMaterialSlotView defaultSlot;
             defaultSlot.SlotIndex = 0;
@@ -1126,7 +1148,17 @@ namespace XJ
             defaultSlot.DisplayName = "Default Unlit Material";
             details.Mesh.MaterialSlots.push_back(defaultSlot);
 
-            if(entity->HasComponent<XJMaterialAssetRefComponent>())//获取mesh组件上的材质组件
+            if (source.Type == XJAssetType::Model)
+            {
+                auto& slot = details.Mesh.MaterialSlots.front();
+                const auto material = entity->GetComponent<XJModelInstanceComponent>().Material;
+                slot.HasMaterialAsset = material.IsValid();
+                slot.MaterialAsset = material.Handle;
+                slot.MaterialUri = material.ToUri();
+                if (slot.HasMaterialAsset && assetRegistry)
+                    PopulateMaterialSlotParameters(slot, *assetRegistry);
+            }
+            else if(entity->HasComponent<XJMaterialAssetRefComponent>())//获取mesh组件上的材质组件
             {
                 const auto& materialRef = entity->GetComponent<XJMaterialAssetRefComponent>();
 
@@ -1507,16 +1539,20 @@ namespace XJ
 
     XJEditorEntityId XJEditorSceneService::CreateEmptyEntity(XJScene& scene, const std::string& name, XJEditorEntityId parentId)
     {
-        XJEntity* entity = scene.CreateEntity(name.empty() ? "Empty Entity" : name);
+        XJEntity* parent = nullptr;
+        if (parentId != XJ_INVALID_EDITOR_ENTITY_ID)
+        {
+            parent = FindEntityById(scene, parentId);
+            if (!parent)
+                return XJ_INVALID_EDITOR_ENTITY_ID;
+        }
+
+        auto* entity = scene.CreateEntity(name.empty() ? "Empty Entity" : name);
         if (!entity)
             return XJ_INVALID_EDITOR_ENTITY_ID;
 
-        if (parentId != XJ_INVALID_EDITOR_ENTITY_ID)
-        {
-            XJEntity* parent = FindEntityById(scene, parentId);
-            if (parent)
-                parent->XJAddChild(entity);
-        }
+        if (parent)
+            parent->XJAddChild(entity);
 
         return static_cast<XJEditorEntityId>(entity->XJGetUUID());
     }
@@ -1645,6 +1681,9 @@ namespace XJ
         {
             case XJEditorComponentType::Transform:
             {
+                if (entity->HasComponent<XJModelInstanceComponent>())
+                    return false; // 模型实例根必须有 Transform
+
                 if(!entity->HasComponent<XJTransformComponent>())
                     return false;
 
@@ -1662,6 +1701,11 @@ namespace XJ
             case XJEditorComponentType::MeshRenderer:
             {
                 bool removed = false;//移除模型也要移除材质
+                if (entity->HasComponent<XJModelInstanceComponent>())
+                {
+                    XJSceneInstantiator::RemoveModelRenderer(scene, *entity);
+                    removed = true;
+                }
 
                 if(entity->HasComponent<XJMeshAssetRefComponent>())
                 {
@@ -1783,7 +1827,7 @@ namespace XJ
         if(!entity || !entity->IsValid())
             return false;
 
-        if(entity->HasComponent<XJMeshAssetRefComponent>())
+        if(entity->HasAnyComponent<XJModelInstanceComponent, XJMeshAssetRefComponent>())
             return false;
         
         if(!IsValidMeshAsset(assetRegistry, defaultMeshAsset))
@@ -1807,18 +1851,42 @@ namespace XJ
         if (!entity || !entity->IsValid())
             return false;
 
-        if (!entity->HasComponent<XJMeshAssetRefComponent>())
+        const auto source = RendererSource(*entity);
+        if (!source.IsValid() || source.Handle == meshAsset)
             return false;
 
-        if (!IsValidMeshAsset(assetRegistry, meshAsset))
+        const auto meta = assetRegistry.GetMeta(meshAsset);
+        if (!meta) return false;
+        if (meta->Type == XJAssetType::Model)
+        {
+            XJAssetRef material;
+            if (source.Type == XJAssetType::Model)
+                material = entity->GetComponent<XJModelInstanceComponent>().Material;
+            else if (entity->HasComponent<XJMaterialAssetRefComponent>())
+            {
+                const auto& refs = entity->GetComponent<XJMaterialAssetRefComponent>().Materials;
+                if (!refs.empty()) material = refs.front();
+            }
+            instantiateContext.Registry = &assetRegistry;
+            instantiateContext.DefaultTexture = defaultTexture;
+            instantiateContext.DefaultSampler = defaultSampler;
+            return XJSceneInstantiator::SetModelRenderer(scene, *entity, {meshAsset, meta->Type}, material, instantiateContext);
+        }
+        if (meta->Type != XJAssetType::Mesh)
             return false;
 
+        if (source.Type == XJAssetType::Model)
+            entity->AddComponent<XJMaterialAssetRefComponent>().Materials = {entity->GetComponent<XJModelInstanceComponent>().Material};
         if (!RebuildSurfaceMeshRenderData(*entity, meshAsset, assetRegistry, instantiateContext, defaultTexture, defaultSampler))
         {
+            if (source.Type == XJAssetType::Model) entity->RemoveComponent<XJMaterialAssetRefComponent>();
             return false;
         }
 
-        auto& meshRef = entity->GetComponent<XJMeshAssetRefComponent>();
+        if (source.Type == XJAssetType::Model)
+            XJSceneInstantiator::RemoveModelRenderer(scene, *entity);
+        auto& meshRef = entity->HasComponent<XJMeshAssetRefComponent>()
+            ? entity->GetComponent<XJMeshAssetRefComponent>() : entity->AddComponent<XJMeshAssetRefComponent>();
         meshRef.Mesh = XJAssetRef{ meshAsset, XJAssetType::Mesh };
 
         return true;
@@ -1833,6 +1901,12 @@ namespace XJ
         if (!entity || !entity->IsValid())
             return false;
 
+        if (entity->HasComponent<XJModelInstanceComponent>())
+        {
+            if (slotIndex != 0 || !IsValidMaterialAsset(assetRegistry, materialAsset)) return false;
+            return XJSceneInstantiator::SetModelRenderer(scene, *entity, RendererSource(*entity),
+                {materialAsset, XJAssetType::Material}, instantiateContext);
+        }
         if (!entity->HasComponent<XJMeshAssetRefComponent>())
             return false;
 
@@ -1870,6 +1944,9 @@ namespace XJ
         XJEntity* entity = FindEntityById(scene, entityId);
         if (!entity || !entity->IsValid())
             return false;
+
+        if (entity->HasComponent<XJModelInstanceComponent>())
+            return slotIndex == 0 && XJSceneInstantiator::SetModelRenderer(scene, *entity, RendererSource(*entity), {}, instantiateContext);
 
         if (!entity->HasComponent<XJMeshAssetRefComponent>())
             return false;
@@ -1932,33 +2009,14 @@ namespace XJ
         // 编辑器刚修改了材质，主动失效 Inspector 快照，不依赖文件系统时间戳精度。
         InvalidateMaterialInspectorCacheEntry(materialAsset);
 
-        if(entity->HasComponent<XJSurfaceMaterialComponent>())
+        if (auto* runtimeMaterial = InspectorMaterial(scene, *entity, slotIndex))
         {
-            auto& renderComponent = entity->GetComponent<XJSurfaceMaterialComponent>();
-            XJSurfaceMaterial* runtimeMaterial = renderComponent.XJGetMaterial(slotIndex);
-
-            // Update the live material slot directly. Rebuilding the mesh renderer
-            // here would create a fresh GPU material for every slider tick.
-            if(runtimeMaterial)
-            {
-                const XJMaterialParameterValue runtimeValue = ToRuntimeMaterialParameterValue(value);
-
-                if (std::holds_alternative<XJAssetHandle>(runtimeValue))
-                {
-                    ApplyRuntimeMaterialTextureParameter(
-                        *runtimeMaterial,
-                        parameterName,
-                        std::get<XJAssetHandle>(runtimeValue),
-                        defaultTexture,
-                        defaultSampler);
-                }
-                else
-                {
-                    runtimeMaterial->SetParameterValue(parameterName, runtimeValue);
-                }
-            }
+            const auto runtimeValue = ToRuntimeMaterialParameterValue(value);
+            if (const auto* texture = std::get_if<XJAssetHandle>(&runtimeValue))
+                ApplyRuntimeMaterialTextureParameter(*runtimeMaterial, parameterName, *texture, defaultTexture, defaultSampler);
+            else
+                runtimeMaterial->SetParameterValue(parameterName, runtimeValue);
         }
-
         return true;
     }
     
@@ -2004,32 +2062,15 @@ namespace XJ
         // Reset 也会改写 .xjmat，下一次 ViewModel 刷新必须重新生成参数快照。
         InvalidateMaterialInspectorCacheEntry(materialAsset);
 
-        if(entity->HasComponent<XJSurfaceMaterialComponent>())
+        auto* runtimeMaterial = InspectorMaterial(scene, *entity, slotIndex);
+        const auto* def = shaderAsset ? shaderAsset->Schema.FindParameter(parameterName) : nullptr;
+        if (runtimeMaterial && def)
         {
-            auto& renderComponent = entity->GetComponent<XJSurfaceMaterialComponent>();
-            XJSurfaceMaterial* runtimeMaterial = renderComponent.XJGetMaterial(slotIndex);
-
-            if(runtimeMaterial)
-            {
-                if(const XJParameterDef* def = shaderAsset ? shaderAsset->Schema.FindParameter(parameterName) : nullptr)
-                {
-                    if (std::holds_alternative<XJAssetHandle>(def->DefaultValue))
-                    {
-                        ApplyRuntimeMaterialTextureParameter(
-                            *runtimeMaterial,
-                            parameterName,
-                            std::get<XJAssetHandle>(def->DefaultValue),
-                            defaultTexture,
-                            defaultSampler);
-                    }
-                    else
-                    {
-                        runtimeMaterial->SetParameterValue(parameterName, def->DefaultValue);
-                    }
-                }
-            }
+            if (const auto* texture = std::get_if<XJAssetHandle>(&def->DefaultValue))
+                ApplyRuntimeMaterialTextureParameter(*runtimeMaterial, parameterName, *texture, defaultTexture, defaultSampler);
+            else
+                runtimeMaterial->SetParameterValue(parameterName, def->DefaultValue);
         }
-
         return true;
 
     }

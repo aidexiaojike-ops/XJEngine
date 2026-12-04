@@ -72,7 +72,7 @@ namespace XJ
 
     }
 
-    std::shared_ptr<XJMaterialAsset> XJMaterialAssetSerializer::LoadFromFile(const std::filesystem::path& path)
+    static std::shared_ptr<XJMaterialAsset> LoadMaterial(const std::filesystem::path& path, bool requireSchema)
     {
         std::ifstream in(path);//获取路径
         if (!in.is_open())
@@ -102,6 +102,17 @@ namespace XJ
         std::shared_ptr<XJShaderAsset> shaderAsset;
         if (!materialAsset->ShaderPath.empty())
             shaderAsset = XJShaderAssetSerializer::LoadFromFile(materialAsset->ShaderPath);
+        if (requireSchema && (!root.is_object() || (root.contains("parameters") &&
+            (!root["parameters"].is_object() || !shaderAsset))))
+            return nullptr;
+        if (requireSchema && root.contains("parameters"))
+        {
+            if (shaderAsset->Schema.Parameters.empty())
+                return nullptr;
+            for (const auto& parameter : root["parameters"].items())
+                if (!shaderAsset->Schema.FindParameter(parameter.key()))
+                    return nullptr;
+        }
         //开始解析json文件内容
         if (root.contains("parameters") && root["parameters"].is_object() && shaderAsset)
         {
@@ -153,6 +164,16 @@ namespace XJ
         }
 
         return materialAsset;
+    }
+
+    std::shared_ptr<XJMaterialAsset> XJMaterialAssetSerializer::LoadFromFile(const std::filesystem::path& path)
+    {
+        return LoadMaterial(path, false);
+    }
+
+    std::shared_ptr<XJMaterialAsset> XJMaterialAssetSerializer::LoadForDependencyCheck(const std::filesystem::path& path)
+    {
+        return LoadMaterial(path, true);
     }
 
     bool XJMaterialAssetSerializer::SaveToFile(const XJMaterialAsset& materialAsset, const std::filesystem::path& path)

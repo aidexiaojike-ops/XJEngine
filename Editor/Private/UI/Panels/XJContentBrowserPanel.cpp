@@ -271,20 +271,17 @@ namespace XJ
                         OpenScriptEditor(meta);
                     }
                 }
-                if(!isRenaming &&
-                   (meta.Type == XJAssetType::Mesh || meta.Type == XJAssetType::Script) &&
-                   ImGui::BeginDragDropSource())
+                if (!isRenaming &&
+                    (meta.Type == XJAssetType::Mesh || meta.Type == XJAssetType::Model ||
+                     meta.Type == XJAssetType::Script) &&
+                    ImGui::BeginDragDropSource())
                 {
                     XJEditorAssetDragPayload payload{};
-
                     payload.Handle = handle;
                     payload.Type = meta.Type;
-
+                
                     ImGui::SetDragDropPayload(XJ_ASSET_PAYLOAD_NAME, &payload, sizeof(payload));
-
-                    ImGui::Text("%s %s",
-                        meta.Type == XJAssetType::Script ? "Script" : "Mesh",
-                        meta.Name.c_str());
+                    ImGui::Text("%s %s", AssetTypeToString(meta.Type), meta.Name.c_str());
                     ImGui::EndDragDropSource();
                 }
                 
@@ -483,6 +480,7 @@ namespace XJ
         {
             case XJAssetType::None:     return "None";
             case XJAssetType::Mesh:     return "Mesh";
+            case XJAssetType::Model:    return "Model";
             case XJAssetType::Texture:  return "Texture";
             case XJAssetType::Material: return "Material";
             case XJAssetType::Scene:    return "Scene";

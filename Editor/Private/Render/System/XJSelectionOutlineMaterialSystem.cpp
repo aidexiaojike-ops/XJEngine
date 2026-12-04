@@ -2,6 +2,7 @@
 
 #include "ECS/Component/Material/XJSurfaceMaterialComponent.h"
 #include "ECS/Component/XJTransformComponent.h"
+#include "ECS/Component/XJSceneAssetComponents.h"
 #include "ECS/XJEntity.h"
 #include "ECS/XJScene.h"
 #include "Graphic/XJVulkanFrameBuffer.h"
@@ -281,16 +282,26 @@ namespace XJ
 
         XJEntity* entity = scene->FindEntityByUUID(XJUUID{selected});
 
-        if (!entity || !entity->IsActiveInHierarchy() ||
-            !entity->IsValid() ||
-            !entity->HasComponent<XJTransformComponent>() ||
-            !entity->HasComponent<XJSurfaceMaterialComponent>())
-        {
-            return;
-        }
+        if (!entity || !entity->IsValid() || !entity->IsActiveInHierarchy()) return;
 
-        auto* frameBuffer =
-            renderTarget->XJGetCurrentFrameBuffer();
+        DrawPart(*entity, cmdBuffer, renderTarget);
+        if (!entity->HasComponent<XJModelInstanceComponent>()) return;
+
+        const auto nodes = scene->XJGetEcsRegistry().view<XJGeneratedModelNodeComponent>();
+        nodes.each([&](entt::entity id, const XJGeneratedModelNodeComponent& node)
+        {
+            if (node.InstanceRoot == entity->XJGetUUID())
+                if (auto* part = scene->GetEntity(id))
+                    DrawPart(*part, cmdBuffer, renderTarget);
+        });
+    }
+
+    void XJSelectionOutlineMaterialSystem::DrawPart(XJEntity& part, XJVulkanCommandBuffer cmdBuffer, XJRenderTarget* renderTarget)
+    {
+        if (!part.IsActiveInHierarchy() || !part.HasComponent<XJTransformComponent>() ||
+            !part.HasComponent<XJSurfaceMaterialComponent>()) return;
+
+        auto* frameBuffer = renderTarget->XJGetCurrentFrameBuffer();
 
         if (!frameBuffer)
             return;
@@ -306,7 +317,7 @@ namespace XJ
 
          //模型矩阵 + 行列式守卫
         glm::mat4 model;
-        if (entity->GetComponent<XJTransformComponent>().ReadWorldMatrix(model) != XJTransformStatus::Success)
+        if (part.GetComponent<XJTransformComponent>().ReadWorldMatrix(model) != XJTransformStatus::Success)
         {
             return;
         }
@@ -384,8 +395,7 @@ namespace XJ
             glm::vec3(kOutlineColor),
             2.0f * kOutlinePixels / float(height));
 
-        const auto& slots =
-            entity->GetComponent<XJSurfaceMaterialComponent>()
+        const auto& slots = part.GetComponent<XJSurfaceMaterialComponent>()
                 .XJGetSlots();
 
         std::vector<std::pair<const XJMesh*, uint32_t>>

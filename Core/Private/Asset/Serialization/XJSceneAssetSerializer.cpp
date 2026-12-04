@@ -17,7 +17,7 @@
 #include "ECS/Component/XJCharacterControllerComponent.h"
 
 
-
+#include <spdlog/spdlog.h>
 #include <stdexcept>
 #include <fstream>
 #include <algorithm>
@@ -31,6 +31,19 @@
 
 namespace XJ
 {
+
+    static bool IsGeneratedModelNode(const XJNode* node)//判断是否是生成的模型节点
+    {
+        const auto* entity = dynamic_cast<const XJEntity*>(node);
+        return entity && entity->HasComponent<XJGeneratedModelNodeComponent>();
+    }
+
+    static bool IsPersistentModelRef(const XJAssetRef& ref)//
+    {
+        return ref.IsValid() && ref.Type == XJAssetType::Model && !XJAsset::IsRuntimeHandle(ref.Handle);
+    }
+
+
     static std::string UUIDToString(XJUUID uuid)
     {
         return std::to_string(static_cast<uint64_t>(uuid));
@@ -268,8 +281,19 @@ namespace XJ
         if (e.HasTransform)
             j["components"]["transform"] = SerializeTransform(e.Transform);
 
-        if (e.HasMeshRenderer)
+        if (e.HasMeshRenderer && !e.ModelInstance)
             j["components"]["meshRenderer"] = SerializeMeshRenderer(e.MeshRenderer);
+        
+        if (e.ModelInstance)
+        {
+            j["components"]["modelInstance"] = {
+                {"type", "ModelInstanceComponent"},
+                {"uuid", UUIDToString(e.ModelInstance->UUID)},
+                {"model", e.ModelInstance->Model.ToUri()}
+            };
+            if (e.ModelInstance->Material.IsValid())
+                j["components"]["modelInstance"]["material"] = e.ModelInstance->Material.ToUri();
+        }
 
         if (e.HasCamera)
             j["components"]["camera"] = SerializeCamera(e.Camera);
@@ -532,10 +556,28 @@ namespace XJ
             e.Transform = DeserializeTransform(components["transform"]);
         }
 
-        if (components.contains("meshRenderer"))
+        if (components.contains("meshRenderer") && !components.contains("modelInstance"))
         {
             e.HasMeshRenderer = true;
             e.MeshRenderer = DeserializeMeshRenderer(components["meshRenderer"]);
+        }
+
+        if (const auto it = components.find("modelInstance"); it != components.end())
+        {
+            const XJAssetRef ref = XJAssetRef::FromUri(
+                JsonReadStringOr(*it, "model"), XJAssetType::Model);
+            
+            if (!IsPersistentModelRef(ref))
+                throw std::invalid_argument("invalid modelInstance.model");
+            
+            e.ModelInstance = XJSceneModelInstanceData{ReadUUID(*it, "uuid"), ref};
+            if (it->contains("material"))
+            {
+                auto material = XJAssetRef::FromUri(JsonReadStringOr(*it, "material"), XJAssetType::Material);
+                if (!material.IsValid() || XJAsset::IsRuntimeHandle(material.Handle))
+                    throw std::invalid_argument("invalid modelInstance.material");
+                e.ModelInstance->Material = material;
+            }
         }
 
         if (components.contains("camera"))
@@ -651,12 +693,19 @@ namespace XJ
     {
         for (const auto& entity : sceneAsset.Entities)
         {
+            if (entity.ModelInstance && (!entity.HasTransform || !IsPersistentModelRef(entity.ModelInstance->Model)))
+            {
+                spdlog::error("Scene save: invalid model instance on entity {}",
+                              static_cast<uint64_t>(entity.UUID));
+                return false;
+            }
+
             if (entity.HasScript && !IsScriptDataSerializable(entity.Script))
                 return false;
         }
 
         nlohmann::json root;
-        root["version"] = 4;
+        root["version"] = 5;
         root["asset"] = {
             {"handle", std::to_string(sceneAsset.mHandle)},
             {"type", "Scene"},
@@ -666,6 +715,8 @@ namespace XJ
         root["objects"] = nlohmann::json::array();
         for (const auto& e : sceneAsset.Entities)
             root["objects"].push_back(SerializeEntity(e));
+
+        
 
         return WriteJsonFileAtomic(path, root);
     }
@@ -687,7 +738,7 @@ namespace XJ
         }
     
         const int version = JsonReadIntOr(j, "version", 0);
-        if (version != 2 && version != 3 && version != 4)
+        if (version != 2 && version != 3 && version != 4 && version != 5)
             return nullptr;
     
         auto asset = std::make_shared<XJSceneAsset>();
@@ -700,12 +751,23 @@ namespace XJ
         if (!j.contains("objects") || !j["objects"].is_array())
             return asset;
     
-        for (const auto& objectJson : j["objects"])
+        try
         {
-            if (!objectJson.is_object() || JsonReadStringOr(objectJson, "type") != "Entity")
-                continue;
-        
-            asset->Entities.push_back(DeserializeEntity(objectJson));
+            for (const auto& objectJson : j["objects"])
+            {
+                if (!objectJson.is_object() || JsonReadStringOr(objectJson, "type") != "Entity")
+                    continue;
+            
+                auto entity = DeserializeEntity(objectJson);
+                if (entity.ModelInstance && !entity.HasTransform)
+                    throw std::invalid_argument("model instance has no Transform");
+                asset->Entities.push_back(std::move(entity));
+            }
+        }
+        catch (const std::exception& e)
+        {
+            spdlog::error("Scene load failed '{}': {}", path.string(), e.what());
+            return nullptr;
         }
 
         if (version < 4 && !MigrateLegacyCameras(*asset))
@@ -725,8 +787,20 @@ namespace XJ
                 continue;
         
             const XJEntity& entity = *entityPtr;
+            if (IsGeneratedModelNode(&entity))
+                continue;           
+
+            // 持久实体不能挂在生成节点上，否则它的 Parent 指向不会落盘的 UUID。
+            if (IsGeneratedModelNode(entity.XJGetParent()))
+            {
+                spdlog::error("Scene snapshot: entity {} has a generated model node as parent",
+                              static_cast<uint64_t>(entity.XJGetUUID()));
+                return nullptr;
+            }
+
             if (activeOnly && !entity.IsActiveInHierarchy()) continue;
         
+
             // 不保存 editor preview camera。
             if (entity.XJGetUUID() == XJUUID(XJ_PREVIEW_CAMERA_UUID))
                 continue;
@@ -735,9 +809,12 @@ namespace XJ
             if (activeOnly)
             {
                 data.Children.clear();
-                for (auto* child : entity.XJGetChildren())
-                    if (child && child->IsActiveSelf() && child->XJGetUUID() != XJUUID(XJ_PREVIEW_CAMERA_UUID))
+                for (const auto* child : entity.XJGetChildren())
+                {
+                    if (child && child->IsActiveSelf() && !IsGeneratedModelNode(child) &&
+                        child->XJGetUUID() != XJUUID(XJ_PREVIEW_CAMERA_UUID))
                         data.Children.push_back(child->XJGetUUID());
+                }
             }
             asset->Entities.push_back(data);
         }
@@ -756,8 +833,19 @@ namespace XJ
         if (entity.HasParent())
             data.Parent = entity.XJGetParent()->XJGetUUID();
 
-        for (auto* child : entity.XJGetChildren())
-            data.Children.push_back(child->XJGetUUID());
+        for (const auto* child : entity.XJGetChildren())
+        {
+            if (child && !IsGeneratedModelNode(child))
+                data.Children.push_back(child->XJGetUUID());
+        }
+        
+        if (entity.HasComponent<XJModelInstanceComponent>())
+        {
+            const auto& component = entity.GetComponent<XJModelInstanceComponent>();
+            data.ModelInstance = XJSceneModelInstanceData{
+                component.XJGetUUID(), component.Model, component.Material
+            };
+        }
 
         if (entity.HasComponent<XJTransformComponent>())
         {
@@ -769,7 +857,7 @@ namespace XJ
             data.Transform.Scale = t.GetLocalScale();
         }
 
-        if (entity.HasComponent<XJMeshAssetRefComponent>())
+        if (!data.ModelInstance && entity.HasComponent<XJMeshAssetRefComponent>())
         {
             auto& mr = entity.GetComponent<XJMeshAssetRefComponent>();
             data.HasMeshRenderer = true;
@@ -777,7 +865,7 @@ namespace XJ
             data.MeshRenderer.Mesh = mr.Mesh;
         }
 
-        if (entity.HasComponent<XJMaterialAssetRefComponent>())
+        if (!data.ModelInstance && entity.HasComponent<XJMaterialAssetRefComponent>())
         {
             data.HasMeshRenderer = true;
             data.MeshRenderer.Materials = entity.GetComponent<XJMaterialAssetRefComponent>().Materials;

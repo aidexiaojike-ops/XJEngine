@@ -135,7 +135,7 @@ namespace XJ
 
         mBootstrapAssetsValid &= RegisterBootstrapAssetChecked(mAssetRegistry, XJAssetMeta{ //来自资源文件夹的猴头
             mMonkeyMeshHandle,
-            XJ::XJAssetType::Mesh,
+            XJ::XJAssetType::Model,
             "Monkey",
             mResourceRoot / "Mesh/Monkey.glb",
             {}

@@ -6,40 +6,25 @@
   },
   "objects": [
     {
+      "active": true,
       "children": [],
       "components": {
-        "meshRenderer": {
-          "materials": [
-            "asset://3/8557768953746195919",
-            "asset://3/7727386359093277130"
-          ],
-          "mesh": "asset://1/6009562244236087423",
-          "type": "MeshRendererComponent",
-          "uuid": "11576796818196053511"
-        },
-        "script": {
-          "schemaVersion": 2,
-          "slots": [
-            {
-              "enabled": true,
-              "overrides": [],
-              "script": "asset://6/7030299552070515421",
-              "slotId": "12168061224100372937"
-            }
-          ],
-          "type": "ScriptComponent",
-          "uuid": "17454360662060324709"
+        "modelInstance": {
+          "material": "asset://3/7727386359093277130",
+          "model": "asset://7/536870913",
+          "type": "ModelInstanceComponent",
+          "uuid": "938735159601384327"
         },
         "transform": {
           "pos": [
-            -0.38376903533935547,
-            0.391321063041687,
-            0.901562511920929
+            3.4119961261749268,
+            2.2179744243621826,
+            -1.5902637243270874
           ],
           "rot": [
-            28.0,
-            -1.8566272651232563e-12,
-            5.011199391447008e-06
+            -0.0,
+            0.0,
+            -0.0
           ],
           "scale": [
             1.0,
@@ -47,21 +32,101 @@
             1.0
           ],
           "type": "TransformComponent",
-          "uuid": "6886926082213296651"
+          "uuid": "15263136000067861195"
+        }
+      },
+      "name": "Monkey",
+      "parent": null,
+      "type": "Entity",
+      "uuid": "14925753381938895434"
+    },
+    {
+      "active": true,
+      "children": [],
+      "components": {
+        "modelInstance": {
+          "material": "asset://3/7727386359093277130",
+          "model": "asset://7/112231601533046109",
+          "type": "ModelInstanceComponent",
+          "uuid": "14006931244822242220"
+        },
+        "transform": {
+          "pos": [
+            -1.5247950553894043,
+            0.5615116357803345,
+            -6.041435241699219
+          ],
+          "rot": [
+            -0.0,
+            0.0,
+            -0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "type": "TransformComponent",
+          "uuid": "9580500606175455263"
         }
       },
       "name": "Plane",
       "parent": null,
       "type": "Entity",
-      "uuid": "4927998369279968349"
+      "uuid": "15374160453924479397"
     },
     {
+      "active": true,
+      "children": [],
+      "components": {
+        "light": {
+          "color": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "enabled": true,
+          "innerAngleDegrees": 20.0,
+          "intensity": 1.0,
+          "lightType": 0,
+          "outerAngleDegrees": 30.0,
+          "range": 10.0,
+          "type": "LightComponent",
+          "uuid": "1716782987558115579"
+        },
+        "transform": {
+          "pos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rot": [
+            30.469058990478516,
+            -56.71142578125,
+            -144.8621368408203
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "type": "TransformComponent",
+          "uuid": "1156632762372815380"
+        }
+      },
+      "name": "Empty Entity",
+      "parent": null,
+      "type": "Entity",
+      "uuid": "12181390201561998318"
+    },
+    {
+      "active": true,
       "children": [],
       "components": {
         "camera": {
           "enabled": true,
           "far": 100.0,
-          "fov": 65.0,
+          "fov": 60.0,
           "near": 0.10000000149011612,
           "orbit": false,
           "primary": false,
@@ -72,201 +137,11 @@
             0.0
           ],
           "type": "CameraComponent",
-          "uuid": "201326596"
-        },
-        "script": {
-          "schemaVersion": 2,
-          "slots": [
-            {
-              "enabled": true,
-              "overrides": [],
-              "script": "asset://6/8761222450485973188",
-              "slotId": "11860073450831245548"
-            }
-          ],
-          "type": "ScriptComponent",
-          "uuid": "3765188421053200684"
+          "uuid": "5545496977761390287"
         },
         "transform": {
           "pos": [
-            0.6000000238418579,
-            5.599999904632568,
-            4.599999904632568
-          ],
-          "rot": [
-            -43.0,
-            1.8316593468625797e-06,
-            1.708049921944621e-06
-          ],
-          "scale": [
-            1.0,
-            1.0,
-            1.0
-          ],
-          "type": "TransformComponent",
-          "uuid": "201326595"
-        }
-      },
-      "name": "GameCamera",
-      "parent": null,
-      "type": "Entity",
-      "uuid": "805306370"
-    },
-    {
-      "children": [],
-      "components": {
-        "meshRenderer": {
-          "materials": [
-            ""
-          ],
-          "mesh": "asset://1/112231601533046109",
-          "type": "MeshRendererComponent",
-          "uuid": "3627269125057395425"
-        },
-        "script": {
-          "schemaVersion": 2,
-          "slots": [
-            {
-              "enabled": true,
-              "overrides": [],
-              "script": "asset://6/7839755330074132590",
-              "slotId": "10451898353213167625"
-            }
-          ],
-          "type": "ScriptComponent",
-          "uuid": "17567222802883048711"
-        },
-        "transform": {
-          "pos": [
-            1.6853842735290527,
-            1.1245442628860474,
-            -3.7945590019226074
-          ],
-          "rot": [
-            45.0,
-            33.00053024291992,
-            1.7246036804863252e-05
-          ],
-          "scale": [
-            1.0,
-            1.0,
-            1.0
-          ],
-          "type": "TransformComponent",
-          "uuid": "17444455862876442265"
-        }
-      },
-      "name": "Cube",
-      "parent": null,
-      "type": "Entity",
-      "uuid": "7710609837335484851"
-    },
-    {
-      "children": [],
-      "components": {
-        "light": {
-          "color": [
-            0.5784313678741455,
-            0.2126585841178894,
-            0.2126585841178894
-          ],
-          "enabled": true,
-          "innerAngleDegrees": 20.0,
-          "intensity": 0.8500000238418579,
-          "lightType": 0,
-          "outerAngleDegrees": 30.0,
-          "range": 32.70000076293945,
-          "type": "LightComponent",
-          "uuid": "15029157505096239949"
-        },
-        "transform": {
-          "pos": [
-            6.199999809265137,
-            1.5,
-            -2.5
-          ],
-          "rot": [
-            -146.0,
-            -26.0000057220459,
-            128.0
-          ],
-          "scale": [
-            1.0,
-            1.0,
-            1.0
-          ],
-          "type": "TransformComponent",
-          "uuid": "15995086645369547165"
-        }
-      },
-      "name": "Light",
-      "parent": null,
-      "type": "Entity",
-      "uuid": "13388089545597971824"
-    },
-    {
-      "children": [],
-      "components": {
-        "meshRenderer": {
-          "materials": [
-            "asset://3/8557768953746195919"
-          ],
-          "mesh": "asset://1/536870913",
-          "type": "MeshRendererComponent",
-          "uuid": "3148329357116340624"
-        },
-        "transform": {
-          "pos": [
-            -0.23917409777641296,
-            1.7468516826629639,
-            -1.1893521547317505
-          ],
-          "rot": [
-            -0.0,
             0.0,
-            -0.0
-          ],
-          "scale": [
-            1.0,
-            1.0,
-            1.0
-          ],
-          "type": "TransformComponent",
-          "uuid": "9042589952075421591"
-        }
-      },
-      "name": "Monkey",
-      "parent": null,
-      "type": "Entity",
-      "uuid": "3747716590721348209"
-    },
-    {
-      "children": [],
-      "components": {
-        "meshRenderer": {
-          "materials": [
-            "asset://3/7727386359093277130"
-          ],
-          "mesh": "asset://1/536870913",
-          "type": "MeshRendererComponent",
-          "uuid": "201326598"
-        },
-        "script": {
-          "schemaVersion": 2,
-          "slots": [
-            {
-              "enabled": true,
-              "overrides": [],
-              "script": "asset://6/3328211838789328890",
-              "slotId": "884764771462606626"
-            }
-          ],
-          "type": "ScriptComponent",
-          "uuid": "309429634109709925"
-        },
-        "transform": {
-          "pos": [
-            1.7665120363235474,
             0.0,
             0.0
           ],
@@ -281,31 +156,31 @@
             1.0
           ],
           "type": "TransformComponent",
-          "uuid": "201326597"
+          "uuid": "14478670007914752596"
         }
       },
-      "name": "Monkey",
+      "name": "Camera",
       "parent": null,
       "type": "Entity",
-      "uuid": "805306371"
+      "uuid": "17879648545949423065"
     },
     {
+      "active": true,
       "children": [],
       "components": {
         "meshRenderer": {
           "materials": [
-            "",
-            "asset://3/8557768953746195919"
+            ""
           ],
-          "mesh": "asset://1/6009562244236087423",
+          "mesh": "asset://1/536870914",
           "type": "MeshRendererComponent",
-          "uuid": "3139487202627780760"
+          "uuid": "12483683831981729366"
         },
         "transform": {
           "pos": [
-            0.8496588468551636,
-            1.006134033203125,
-            3.066216468811035
+            0.0,
+            0.0,
+            -2.7834110260009766
           ],
           "rot": [
             -0.0,
@@ -318,57 +193,14 @@
             1.0
           ],
           "type": "TransformComponent",
-          "uuid": "5810206693225132506"
-        }
-      },
-      "name": "Plane",
-      "parent": null,
-      "type": "Entity",
-      "uuid": "15294854298286873248"
-    },
-    {
-      "children": [],
-      "components": {
-        "light": {
-          "color": [
-            0.0,
-            0.529411792755127,
-            1.0
-          ],
-          "enabled": true,
-          "innerAngleDegrees": 20.0,
-          "intensity": 2.200000047683716,
-          "lightType": 1,
-          "outerAngleDegrees": 30.0,
-          "range": 10.0,
-          "type": "LightComponent",
-          "uuid": "17870523401191578912"
-        },
-        "transform": {
-          "pos": [
-            -1.2937595844268799,
-            2.121837615966797,
-            0.8424950838088989
-          ],
-          "rot": [
-            -0.0,
-            0.0,
-            -0.0
-          ],
-          "scale": [
-            1.0,
-            1.0,
-            1.0
-          ],
-          "type": "TransformComponent",
-          "uuid": "643040399650632771"
+          "uuid": "8844274592406863982"
         }
       },
       "name": "Empty Entity",
       "parent": null,
       "type": "Entity",
-      "uuid": "4479818723624754720"
+      "uuid": "4354397537249212746"
     }
   ],
-  "version": 4
+  "version": 5
 }

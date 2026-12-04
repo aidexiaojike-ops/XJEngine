@@ -30,16 +30,39 @@ namespace XJ
         const std::shared_ptr<XJTexture>& defaultTexture,
         const std::shared_ptr<XJSampler>& defaultSampler)// 处理从资源浏览器拖放到场景预览的资产，创建对应的实体
     {
-        if (payload.Type != XJAssetType::Mesh || payload.Handle == 0)
+        if (payload.Handle == 0 ||
+            (payload.Type != XJAssetType::Model && payload.Type != XJAssetType::Mesh))
             return false;
-
-        auto metaOpt = assetRegistry.GetMeta(payload.Handle);
-        if (!metaOpt)
+                
+        const auto metaOpt = assetRegistry.GetMeta(payload.Handle);
+        if (!metaOpt || metaOpt->Type != payload.Type)
         {
-            spdlog::error("Asset meta not found for handle: 0x{:016X}", payload.Handle);
-                return false;
+            spdlog::error("Dropped asset has invalid metadata: handle={}", payload.Handle);
+            return false;
         }
-
+        
+        if (payload.Type == XJAssetType::Model)
+        {
+            instantiateContext.Registry = &assetRegistry;
+            instantiateContext.DefaultTexture = defaultTexture;
+            instantiateContext.DefaultSampler = defaultSampler;
+        
+            auto* root = XJSceneInstantiator::AppendModelInstance(
+                scene,
+                {payload.Handle, XJAssetType::Model},
+                glm::dvec3{CalculateSpawnPositionFromDropRay(scene, payload)},
+                instantiateContext);
+            
+            if (!root)
+                return false;
+            
+            uiState.Selection.SelectedEntity =
+                static_cast<XJEditorEntityId>(root->XJGetUUID());
+            uiState.Selection.SelectedAsset = 0;
+            uiState.Selection.HighlightedEntities.clear();
+            return true;
+        }
+        
         XJEntity* entity = scene.CreateEntityWithTransform(metaOpt->Name);//创建实例添加tansform组件
         if (!entity)
             return false;

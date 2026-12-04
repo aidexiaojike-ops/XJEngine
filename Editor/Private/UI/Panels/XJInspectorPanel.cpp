@@ -24,6 +24,7 @@ namespace XJ
         {
             case XJAssetType::None: return "None";
             case XJAssetType::Mesh: return "Mesh";
+            case XJAssetType::Model: return "Model";
             case XJAssetType::Texture: return "Texture";
             case XJAssetType::Material: return "Material";
             case XJAssetType::Scene: return "Scene";
@@ -1051,18 +1052,9 @@ namespace XJ
 
 
         ImGui::PushID(parameter.Name.c_str());
-        //隐藏输入框右侧的重复标签，传入的是 ##Position 等 ID
         auto DrawParameterPrefix = [&]()
         {
-            // Draw the material row as: Name [R] [control].
-            const char* displayName =
-                label[2] == 'P'
-                    ? "Position"
-                    : label[2] == 'R'
-                        ? "Rotation"
-                        : "Scale";
-
-            ImGui::TextUnformatted(displayName);
+            ImGui::TextUnformatted(label);
 
             if (parameter.IsOverride)
             {
@@ -1315,7 +1307,7 @@ namespace XJ
 
         ImGui::Spacing();
 
-        if (ImGui::Button("Select Mesh", ImVec2(-1.0f, 0.0f)))
+        if (ImGui::Button("Select Mesh or Model", ImVec2(-1.0f, 0.0f)))
         {
             // 每次打开选择器都从空搜索开始，避免跨实体或跨场景残留。
             std::memset(mMeshSearchBuffer, 0, sizeof(mMeshSearchBuffer));
@@ -1336,7 +1328,7 @@ namespace XJ
             const auto metas = mState.AssetRegistry->XJGetAllMetas();
             for (const auto& [handle, meta] : metas)
             {
-                if (meta.Type != XJAssetType::Mesh)
+                if (meta.Type != XJAssetType::Mesh && meta.Type != XJAssetType::Model)
                     continue;
 
                 if (!search.empty() && meta.Name.find(search) == std::string::npos)
@@ -1366,7 +1358,7 @@ namespace XJ
     {
         ImGui::Spacing();
     
-        ImGui::Button("Drop Mesh Asset Here", ImVec2(-1.0f, 0.0f));
+        ImGui::Button("Drop Mesh or Model Here", ImVec2(-1.0f, 0.0f));
     
         if (!ImGui::BeginDragDropTarget())
             return;
@@ -1378,7 +1370,7 @@ namespace XJ
                 const auto* assetPayload = static_cast<const XJEditorAssetDragPayload*>(payload->Data);
             
                 if (assetPayload &&
-                    assetPayload->Type == XJAssetType::Mesh &&
+                    (assetPayload->Type == XJAssetType::Mesh || assetPayload->Type == XJAssetType::Model) &&
                     assetPayload->Handle != 0)
                 {
                     RequestSetMeshRendererMesh(details, assetPayload->Handle);

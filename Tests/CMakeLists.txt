@@ -246,6 +246,10 @@ target_compile_features(
         cxx_std_20
 )
 
+if(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(XJEditorScriptAssetTests PRIVATE -Wa,-mbig-obj)
+endif()
+
 add_test(
     NAME XJEditorScriptAssetTests
     COMMAND
@@ -572,3 +576,12 @@ if(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
 endif()
 
 add_test(NAME XJPhysicsContactTests COMMAND $<TARGET_FILE:XJPhysicsContactTests>)
+
+
+add_executable(XJGltfImporterTests Asset/XJGltfImporterTests.cpp)
+target_link_libraries(XJGltfImporterTests PRIVATE Core)
+target_compile_features(XJGltfImporterTests PRIVATE cxx_std_20)
+if(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(XJGltfImporterTests PRIVATE -Wa,-mbig-obj)
+endif()
+add_test(NAME XJGltfImporterTests COMMAND $<TARGET_FILE:XJGltfImporterTests> "${PROJECT_SOURCE_DIR}/Resource")
