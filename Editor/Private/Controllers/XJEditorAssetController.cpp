@@ -1,4 +1,7 @@
 #include "Controllers/XJEditorAssetController.h"
+#include "Asset/Serialization/XJSceneAssetSerializer.h"
+#include "ECS/Component/XJSceneAssetComponents.h"
+#include "ECS/XJEntity.h"
 
 #include "Asset/XJAssetRegistry.h"
 #include "Services/XJEditorAssetService.h"
@@ -7,9 +10,75 @@
 #include "Services/XJEditorSceneService.h"
 #include <spdlog/spdlog.h>
 #include <utility>
+#include <sstream>
 
 namespace XJ
 {
+    static std::string BuildSceneReferenceReport(const XJAssetRegistry& registry,
+        XJAssetHandle handle, XJScene* current, const std::filesystem::path& currentPath)
+    {
+        std::ostringstream report;
+        const auto matches = [handle](const XJAssetRef& ref) {
+            return ref.IsValid() && ref.Handle == handle;
+        };
+        const auto scan = [&](const XJSceneAsset* scene, const std::string& label) {
+            if (!scene) {
+                report << "\n" << label << "\n  Unable to check scene references.\n";
+                return;
+            }
+            bool started = false;
+            for (const auto& entity : scene->Entities) {
+                const auto add = [&](std::string_view field) {
+                    if (!started) {
+                        report << "\n" << label << "\n";
+                        started = true;
+                    }
+                    report << "  " << entity.Name << " ["
+                           << static_cast<uint64_t>(entity.UUID) << "]  " << field << '\n';
+                };
+                if (entity.ModelInstance) {
+                    if (matches(entity.ModelInstance->Model)) add("Model Instance / Model");
+                    if (matches(entity.ModelInstance->Material)) add("Model Instance / Material");
+                }
+                if (entity.HasMeshRenderer) {
+                    if (matches(entity.MeshRenderer.Mesh)) add("Mesh Renderer / Mesh");
+                    for (size_t i = 0; i < entity.MeshRenderer.Materials.size(); ++i)
+                        if (matches(entity.MeshRenderer.Materials[i])) add("Mesh Renderer / Materials[" + std::to_string(i) + "]");
+                }
+                if (entity.HasScript)
+                    for (const auto& slot : entity.Script.Slots)
+                        if (matches(slot.Script)) add("Script / Slot " + std::to_string(static_cast<uint64_t>(slot.SlotId)));
+            }
+        };
+        if (current) {
+            const std::string currentLabel = "Current scene (editing): " + currentPath.generic_string();
+            scan(XJSceneAssetSerializer::BuildFromScene(*current).get(),
+                 currentLabel);
+            // SourceScene is attached when instantiating the scene, not serialized in its snapshot.
+            bool firstSource = true;
+            const auto sources = current->XJGetEcsRegistry().view<XJSceneAssetRefComponent>();
+            for (auto id : sources) {
+                if (!matches(sources.get<XJSceneAssetRefComponent>(id).SourceScene)) continue;
+                const auto* entity = current->GetEntity(id);
+                if (!entity) continue;
+                if (firstSource) report << '\n' << currentLabel << '\n';
+                firstSource = false;
+                report << "  " << entity->XJGetName() << " [" << static_cast<uint64_t>(entity->XJGetUUID())
+                       << "]  Scene Asset Ref / Source Scene\n";
+            }
+        }
+        for (const auto& [sceneHandle, meta] : registry.XJGetAllMetas()) {
+            if (meta.Type != XJAssetType::Scene || sceneHandle == handle) continue;
+            const std::string label = meta.Name + " (saved): " + meta.SourcePath.generic_string();
+            try {
+                scan(XJSceneAssetSerializer::LoadFromFile(meta.SourcePath).get(), label);
+            } catch (const std::exception& e) {
+                report << '\n' << label << "\n  Unable to check scene references: " << e.what() << '\n';
+            }
+        }
+        return report.str();
+    }
+
     void XJEditorAssetController::SetScene(XJScene* scene)
     {
         mScene = scene;
@@ -30,7 +99,7 @@ namespace XJ
         mRootPath = path;
     }
 
-    void XJEditorAssetController::ProcessRequests(XJEditorUIState& uiState)// 处理来自 UI 的资产相关请求（刷新、创建、重命名、删除、导入）
+    void XJEditorAssetController::ProcessRequests(XJEditorUIState& uiState, const std::filesystem::path& currentScenePath)
     {
         // 没有注册表则无法进行任何操作
         if (!mAssetRegistry)
@@ -125,33 +194,26 @@ namespace XJ
             uiState.AssetRequests.RequestDeleteAsset = false;
             uiState.AssetRequests.DeleteAsset = {};
         
-            bool canDelete = true;
-        
-            if (mScene)
+            const auto report = BuildSceneReferenceReport(*mAssetRegistry, request.Handle, mScene, currentScenePath);
+            const auto users = mScene ? XJEditorSceneService::FindEntitiesUsingAsset(*mScene, request.Handle)
+                                      : std::vector<XJEditorEntityId>{};
+            if (!report.empty() || !users.empty())
             {
-                std::vector<XJEditorEntityId> users =
-                    XJEditorSceneService::FindEntitiesUsingAsset(*mScene, request.Handle);
-            
-                if (!users.empty())
-                {
-                    canDelete = false;
-                
-                    spdlog::warn(
-                        "Delete asset blocked: asset={} is still referenced by {} scene entities.",
-                        request.Handle,
-                        users.size());
-                    
-                    uiState.Selection.SelectedAsset = request.Handle;
-                    uiState.Selection.SelectedEntity = XJ_INVALID_EDITOR_ENTITY_ID;
-                    uiState.Selection.HighlightedEntities.clear();
-                    
-                    for (XJEditorEntityId id : users)
-                        uiState.Selection.HighlightedEntities.insert(id);
+                const auto meta = mAssetRegistry->GetMeta(request.Handle);
+                std::string error = fmt::format("Cannot delete {} [{}].\n", meta ? meta->Name : "asset", request.Handle);
+                error += report;
+                if (report.empty()) {
+                    error += "Current scene (editing): " + currentScenePath.generic_string() + "\n";
+                    for (auto id : users)
+                        error += fmt::format("  Entity [{}]\n", id);
                 }
-            }   
-             // ---------- 删除资产 ---------
-            if (canDelete &&
-                XJEditorAssetService::DeleteAsset(*mAssetRegistry, request.Handle, mRegistryPath))
+                spdlog::warn("{}", error);
+                uiState.Selection.SelectedAsset = request.Handle;
+                uiState.Selection.SelectedEntity = XJ_INVALID_EDITOR_ENTITY_ID;
+                uiState.Selection.HighlightedEntities.clear();
+                uiState.Selection.HighlightedEntities.insert(users.begin(), users.end());
+            }
+            else if (XJEditorAssetService::DeleteAsset(*mAssetRegistry, request.Handle, mRegistryPath))
             {
                 assetsChanged = true;
                 if (uiState.Selection.SelectedAsset == request.Handle)

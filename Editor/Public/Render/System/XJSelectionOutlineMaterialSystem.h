@@ -9,6 +9,7 @@
 namespace XJ
 {
     class XJMesh;
+    class XJEntity;
     class XJVulkanPipeline;
     class XJVulkanPipelineLayout;
 
@@ -37,6 +38,7 @@ namespace XJ
             std::shared_ptr<XJMesh> GetOutlineMesh(const std::shared_ptr<XJMesh>& source);
 
             void PruneCache();
+            void DrawPart(XJEntity& part, XJVulkanCommandBuffer cmdBuffer, XJRenderTarget* renderTarget);
 
             // 非拥有指针。
             // 与现有 ScenePreview 的 UIState 绑定遵循相同生命周期。

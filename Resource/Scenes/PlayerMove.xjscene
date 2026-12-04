@@ -6,53 +6,11 @@
   },
   "objects": [
     {
-      "children": [],
-      "components": {
-        "camera": {
-          "enabled": true,
-          "far": 100.0,
-          "fov": 60.0,
-          "near": 0.10000000149011612,
-          "orbit": false,
-          "primary": false,
-          "radius": 6.0,
-          "target": [
-            0.0,
-            0.0,
-            0.0
-          ],
-          "type": "CameraComponent",
-          "uuid": "5430459976243129979"
-        },
-        "transform": {
-          "pos": [
-            0.0,
-            2.0062687397003174,
-            11.943375587463379
-          ],
-          "rot": [
-            -0.0,
-            0.0,
-            -0.0
-          ],
-          "scale": [
-            1.0,
-            1.0,
-            1.0
-          ],
-          "type": "TransformComponent",
-          "uuid": "1108702541913844754"
-        }
-      },
-      "name": "Empty Entity",
-      "parent": "6266943021350498907",
-      "type": "Entity",
-      "uuid": "4103555374268306999"
-    },
-    {
+      "active": true,
       "children": [],
       "components": {
         "collider": {
+          "layerId": 32,
           "shapes": [
             {
               "halfHeight": 0.5,
@@ -67,6 +25,7 @@
                 0.0,
                 0.0
               ],
+              "maxHullPoints": 256,
               "radius": 0.5,
               "shapeId": 1,
               "size": [
@@ -74,18 +33,17 @@
                 0.5,
                 0.5
               ],
-              "type": 0
+              "type": 0,
+              "useRenderMesh": false
             }
           ],
           "type": "ColliderComponent",
           "uuid": "6405011044378739559"
         },
-        "meshRenderer": {
-          "materials": [
-            "asset://3/7727386359093277130"
-          ],
-          "mesh": "asset://1/112231601533046109",
-          "type": "MeshRendererComponent",
+        "modelInstance": {
+          "material": "asset://3/878030584296088097",
+          "model": "asset://7/112231601533046109",
+          "type": "ModelInstanceComponent",
           "uuid": "11475619686754519818"
         },
         "rigidBody": {
@@ -134,9 +92,11 @@
       "uuid": "13374766734226037061"
     },
     {
+      "active": true,
       "children": [],
       "components": {
         "collider": {
+          "layerId": 32,
           "shapes": [
             {
               "halfHeight": 0.5,
@@ -151,6 +111,7 @@
                 0.0,
                 0.0
               ],
+              "maxHullPoints": 256,
               "radius": 0.5,
               "shapeId": 1,
               "size": [
@@ -158,7 +119,8 @@
                 0.5,
                 0.5
               ],
-              "type": 0
+              "type": 0,
+              "useRenderMesh": false
             }
           ],
           "type": "ColliderComponent",
@@ -218,9 +180,11 @@
       "uuid": "962184894985560350"
     },
     {
+      "active": true,
       "children": [],
       "components": {
         "collider": {
+          "layerId": 32,
           "shapes": [
             {
               "halfHeight": 0.5,
@@ -235,6 +199,7 @@
                 0.0,
                 0.0
               ],
+              "maxHullPoints": 256,
               "radius": 0.5,
               "shapeId": 1,
               "size": [
@@ -242,7 +207,8 @@
                 0.5,
                 0.5
               ],
-              "type": 0
+              "type": 0,
+              "useRenderMesh": false
             }
           ],
           "type": "ColliderComponent",
@@ -250,12 +216,11 @@
         },
         "meshRenderer": {
           "materials": [
-            "asset://3/8557768953746195919",
             "asset://3/8557768953746195919"
           ],
-          "mesh": "asset://1/6009562244236087423",
+          "mesh": "asset://1/536870914",
           "type": "MeshRendererComponent",
-          "uuid": "13281834774305304331"
+          "uuid": "10729564692197994683"
         },
         "rigidBody": {
           "allowSleep": true,
@@ -289,9 +254,9 @@
             180.0
           ],
           "scale": [
-            15.954204559326172,
+            34.5299072265625,
             1.0,
-            16.400558471679688
+            38.88890075683594
           ],
           "type": "TransformComponent",
           "uuid": "8215597077746012301"
@@ -303,6 +268,7 @@
       "uuid": "7461034039090236024"
     },
     {
+      "active": true,
       "children": [],
       "components": {
         "light": {
@@ -346,6 +312,52 @@
       "uuid": "7876629874148155947"
     },
     {
+      "active": true,
+      "children": [],
+      "components": {
+        "camera": {
+          "enabled": true,
+          "far": 100.0,
+          "fov": 60.0,
+          "near": 0.10000000149011612,
+          "orbit": false,
+          "primary": false,
+          "radius": 6.0,
+          "target": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "type": "CameraComponent",
+          "uuid": "5430459976243129979"
+        },
+        "transform": {
+          "pos": [
+            0.0,
+            2.0062687397003174,
+            11.943375587463379
+          ],
+          "rot": [
+            -0.0,
+            0.0,
+            -0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "type": "TransformComponent",
+          "uuid": "1108702541913844754"
+        }
+      },
+      "name": "Empty Entity",
+      "parent": "6266943021350498907",
+      "type": "Entity",
+      "uuid": "4103555374268306999"
+    },
+    {
+      "active": true,
       "children": [
         "4103555374268306999"
       ],
@@ -355,13 +367,14 @@
           "gravityFactor": 9.800000190734863,
           "halfHeight": 0.6000000238418579,
           "maxSlopeAngleDegrees": 50.0,
-          "radius": 0.30000001192092896,
+          "radius": 0.9700000286102295,
           "snapToGroundDistance": 0.30000001192092896,
           "stepHeight": 0.30000001192092896,
           "type": "CharacterControllerComponent",
           "uuid": "15345710791931484617"
         },
         "collider": {
+          "layerId": 32,
           "shapes": [
             {
               "halfHeight": 0.5,
@@ -376,6 +389,7 @@
                 0.0,
                 0.0
               ],
+              "maxHullPoints": 256,
               "radius": 0.5,
               "shapeId": 1,
               "size": [
@@ -383,18 +397,17 @@
                 0.5,
                 0.5
               ],
-              "type": 0
+              "type": 0,
+              "useRenderMesh": false
             }
           ],
           "type": "ColliderComponent",
           "uuid": "3871469376043991715"
         },
-        "meshRenderer": {
-          "materials": [
-            "asset://3/7727386359093277130"
-          ],
-          "mesh": "asset://1/536870913",
-          "type": "MeshRendererComponent",
+        "modelInstance": {
+          "material": "asset://3/7727386359093277130",
+          "model": "asset://7/536870913",
+          "type": "ModelInstanceComponent",
           "uuid": "1373314818028843557"
         },
         "script": {
@@ -436,5 +449,5 @@
       "uuid": "6266943021350498907"
     }
   ],
-  "version": 4
+  "version": 5
 }

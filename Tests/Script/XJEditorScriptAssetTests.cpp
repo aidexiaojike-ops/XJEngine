@@ -1,4 +1,8 @@
 #include "Services/XJEditorAssetService.h"
+#include "Controllers/XJEditorAssetController.h"
+#include "ECS/Component/XJSceneAssetComponents.h"
+#include "ECS/Component/XJScriptComponent.h"
+#include "Asset/Serialization/XJSceneAssetSerializer.h"
 #include "Services/XJEditorSceneService.h"
 #include "ECS/XJEntity.h"
 #include "ECS/Component/XJLightComponent.h"
@@ -15,6 +19,8 @@
 #include <filesystem>
 #include <fstream>
 #include <spdlog/spdlog.h>
+#include <spdlog/sinks/ostream_sink.h>
+#include <sstream>
 #include <iterator>
 #include <string>
 #include <string_view>
@@ -34,6 +40,86 @@ namespace
     {
         std::ifstream input(path, std::ios::binary);
         return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+    }
+
+    void TestDeleteReferenceReport(const std::filesystem::path& root)
+    {
+        using namespace XJ;
+        XJAssetRegistry registry;
+        XJEditorAssetController controller;
+        XJEditorUIState state;
+        XJScene live;
+        const auto savedPath = root / "Other.xjscene";
+        const auto currentPath = root / "Editing.xjscene";
+        const auto registryPath = root / "DeleteRegistry.json";
+        const auto handle = XJEditorAssetService::CreateScriptAsset(registry, root, registryPath);
+        Check(handle != 0, "delete fixture asset created");
+        Check(registry.RegisterAsset({37, XJAssetType::Scene, "Other", savedPath, {}}), "register saved scene");
+        XJSceneAsset saved;
+        auto& entity = saved.Entities.emplace_back();
+        entity.Name = "SavedUser";
+        entity.UUID = 100;
+        entity.HasScript = true;
+        entity.Script.UUID = 401;
+        auto& slot = entity.Script.Slots.emplace_back();
+        slot.SlotId = 402;
+        slot.Script = {handle, XJAssetType::Script};
+        Check(XJSceneAssetSerializer::SaveToFile(saved, savedPath), "save referencing scene");
+        controller.SetAssetRegistry(&registry);
+        controller.SetRegistryPath(registryPath);
+        controller.SetScene(&live);
+        const auto tryDelete = [&] {
+            std::ostringstream output;
+            auto sink = std::make_shared<spdlog::sinks::ostream_sink_mt>(output);
+            auto logger = spdlog::default_logger();
+            logger->sinks().push_back(sink);
+            state.AssetRequests.RequestDeleteAsset = true;
+            state.AssetRequests.DeleteAsset.Handle = handle;
+            controller.ProcessRequests(state, currentPath);
+            logger->sinks().pop_back();
+            return output.str();
+        };
+        auto report = tryDelete();
+        Check(registry.Contains(handle) && report.find(savedPath.generic_string()) != std::string::npos &&
+              report.find("SavedUser [100]  Script / Slot 402") != std::string::npos, "closed scene blocks delete and names the field");
+
+        saved.Entities.clear();
+        Check(XJSceneAssetSerializer::SaveToFile(saved, savedPath), "remove saved reference");
+        auto* liveUser = live.CreateEntityWithUUIDAndTransform(201, "LiveUser");
+        auto& script = liveUser->AddComponent<XJScriptComponent>();
+        Check(script.AddSlot({handle, XJAssetType::Script}) != nullptr, "add unsaved script reference");
+        report = tryDelete();
+        Check(registry.Contains(handle) && report.find("LiveUser [201]") != std::string::npos &&
+              report.find(currentPath.generic_string()) != std::string::npos && state.Selection.HighlightedEntities.count(201),
+              "unsaved reference identifies and highlights current entity");
+        live.DestroyEntity(liveUser);
+        std::filesystem::remove(savedPath);
+        report = tryDelete();
+        Check(registry.Contains(handle) && report.find("Unable to check") != std::string::npos,
+              "unreadable registered scene blocks unverified delete");
+        Check(XJSceneAssetSerializer::SaveToFile(saved, savedPath), "restore empty saved scene");
+        report = tryDelete();
+        Check(report.find("Cannot delete") == std::string::npos && !registry.Contains(handle), "unreferenced asset deletes after recheck");
+    }
+
+    void TestMaterialTextureDeletion(const std::filesystem::path& root)
+    {
+        using namespace XJ;
+        XJAssetRegistry registry;
+        const auto texture = root / "fixture.png";
+        const auto material = root / "fixture.xjmat";
+        const auto schema = root / "fixture.schema";
+        std::ofstream(texture) << "fixture";
+        std::ofstream(material) << R"({"shader":"fixture.xjshader","parameters":{"DetailMap":42}})";
+        std::ofstream(root / "fixture.xjshader") << R"({"schema":"fixture.schema"})";
+        Check(registry.RegisterAsset({42, XJAssetType::Texture, "Texture", texture, {}}), "register test texture");
+        Check(registry.RegisterAsset({43, XJAssetType::Material, "Material", material, {}}), "register test material");
+        const auto remove = [&] { return XJEditorAssetService::DeleteAsset(registry, 42, root / "TextureRegistry.json"); };
+        Check(!remove() && registry.Contains(42) && std::filesystem::exists(texture), "missing schema protects texture");
+        std::ofstream(schema) << R"({"parameters":[{"name":"DetailMap","type":"texture2D","default":0,"sampler":"detail"}]})";
+        Check(!remove() && registry.Contains(42) && std::filesystem::exists(texture), "custom texture reference protects source");
+        std::ofstream(material) << R"({"shader":"fixture.xjshader","parameters":{"DetailMap":0}})";
+        Check(remove() && !registry.Contains(42) && !std::filesystem::exists(texture), "unreferenced texture can be deleted");
     }
 
     void TestRuntimeBinding()
@@ -146,6 +232,8 @@ int main()
           "saved source compiles");
 
     TestRuntimeBinding();
+    TestDeleteReferenceReport(root);
+    TestMaterialTextureDeletion(root);
     TestRuntimeInspectorFields();
     std::filesystem::remove_all(root, ec);
     spdlog::info("XJEditor script asset tests passed.");

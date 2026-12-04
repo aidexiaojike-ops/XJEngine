@@ -396,7 +396,7 @@ namespace XJ
             mImpl->UIState.TransformToolRequests.clear();
         }
 
-        mImpl->AssetController.ProcessRequests(mImpl->UIState);
+        mImpl->AssetController.ProcessRequests(mImpl->UIState, mImpl->SceneController.GetCurrentScenePath());
         mImpl->SceneController.ProcessRequests(mImpl->UIState);
 
         // 所有请求完成后统一创建一次 UI 快照。

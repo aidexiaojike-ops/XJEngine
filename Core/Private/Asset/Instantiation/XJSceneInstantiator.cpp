@@ -4,6 +4,8 @@
 #include "Asset/Loader/XJMeshAssetLoader.h"
 #include "Asset/Loader/XJScriptAssetLoader.h"
 #include "Asset/XJScriptAsset.h"
+#include "Asset/Loader/XJModelAssetLoader.h"
+#include "Asset/XJModelAsset.h"
 
 #include "ECS/Component/Material/XJSurfaceMaterialComponent.h"
 #include "ECS/Component/XJCameraComponent.h"
@@ -17,9 +19,12 @@
 #include "ECS/XJEntity.h"
 #include "ECS/XJScene.h"
 #include "Render/Resource/XJMaterialFactory.h"
+#include "Render/Resource/XJMeshFactory.h"
 #include "Render/Resource/XJMesh.h"
 
 #include <spdlog/spdlog.h>
+#include <stdexcept>
+#include <utility>
 
 #include <exception>
 #include <unordered_map>
@@ -182,6 +187,127 @@ namespace XJ
             if (std::holds_alternative<double>(value)) return XJScriptValueType::Float;
             return XJGetScriptValueType(value);
         }
+
+        const XJPreparedModel* PrepareModel(const XJAssetRef& ref, XJSceneInstantiateContext& ctx)
+        {
+            if (!ctx.Registry || !ctx.DefaultTexture || !ctx.DefaultSampler ||
+                !ref.IsValid() || ref.Type != XJAssetType::Model ||
+                XJAsset::IsRuntimeHandle(ref.Handle))
+            {
+                spdlog::error("Model prepare: invalid reference or incomplete scene context");
+                return nullptr;
+            }
+        
+            const auto meta = ctx.Registry->GetMeta(ref.Handle);
+            if (!meta || meta->Type != XJAssetType::Model)
+                return nullptr;
+            std::error_code ec;
+            const auto sourceTime = std::filesystem::last_write_time(meta->SourcePath, ec);
+            const auto sourceSize = ec ? 0 : std::filesystem::file_size(meta->SourcePath, ec);
+            if (ec)
+            {
+                spdlog::error("Cannot inspect model '{}': {}", meta->SourcePath.string(), ec.message());
+                return nullptr;
+            }
+            const auto cached = ctx.ModelCache.find(ref.Handle);
+            if (cached != ctx.ModelCache.end() && cached->second.SourcePath == meta->SourcePath &&
+                cached->second.SourceTime == sourceTime && cached->second.SourceSize == sourceSize)
+                return &cached->second;
+        
+            XJPreparedModel prepared;
+            prepared.SourcePath = meta->SourcePath;
+            prepared.SourceTime = sourceTime;
+            prepared.SourceSize = sourceSize;
+            prepared.Asset = XJModelAssetLoader::Load(ref.Handle, *ctx.Registry);
+            if (!prepared.Asset)
+                return nullptr;
+        
+            // 沿用 ECS 的实际写入约束。先验证，避免清场之后才发现无法写入。
+            for (const auto& node : prepared.Asset->Nodes)
+            {
+                XJTransformComponent candidate;
+                if (candidate.SetLocalTRS(node.Translation, node.Rotation, node.Scale) !=
+                    XJTransformStatus::Success)
+                {
+                    spdlog::error("Model '{}': node '{}' cannot be represented by Transform",
+                                  prepared.Asset->mName, node.Name);
+                    return nullptr;
+                }
+            }
+        
+            prepared.Meshes.reserve(prepared.Asset->Meshes.size());
+            for (const auto& geometry : prepared.Asset->Meshes)
+            {
+                auto mesh = XJMeshFactory::CreateFromAsset(*geometry);
+                if (!mesh || !mesh->IsValid() ||
+                    mesh->GetSubmeshCount() == 0 || mesh->GetMaterialSlotCount() == 0)
+                {
+                    spdlog::error("Model '{}': GPU upload failed at mesh {}",
+                                  prepared.Asset->mName, prepared.Meshes.size());
+                    return nullptr;
+                }
+                prepared.Meshes.push_back(std::move(mesh));
+            }
+        
+            return &ctx.ModelCache.insert_or_assign(ref.Handle, std::move(prepared)).first->second;
+        }
+
+        bool PopulateModel(XJScene& scene, XJEntity& root, const XJPreparedModel& prepared, const std::shared_ptr<XJSurfaceMaterial>& material)
+        {
+            if (!root.HasComponent<XJTransformComponent>() || !material)
+                return false;
+        
+            std::vector<XJEntity*> created;
+            created.reserve(prepared.Asset->Nodes.size());
+        
+            try
+            {
+                for (const auto& node : prepared.Asset->Nodes)
+                {
+                    auto* entity = scene.CreateEntity(node.Name);
+                    if (!entity)
+                        throw std::runtime_error("could not create node entity");
+                
+                    // 创建后立刻登记，哪怕还没成功挂到父节点，也能回滚。
+                    auto* parent = node.Parent < 0 ? &root : created[node.Parent];
+                    created.push_back(entity);
+                
+                    auto& generated = entity->AddComponent<XJGeneratedModelNodeComponent>();
+                    generated.InstanceRoot = root.XJGetUUID();
+                
+                    auto& transform = entity->AddComponent<XJTransformComponent>();
+                    if (transform.SetLocalTRS(node.Translation, node.Rotation, node.Scale) !=
+                        XJTransformStatus::Success)
+                        throw std::runtime_error("could not apply node transform");
+                
+                    parent->XJAddChild(entity);
+                    if (entity->XJGetParent() != parent)
+                        throw std::runtime_error("could not attach model node");
+                
+                    if (node.Mesh < 0)
+                        continue;
+                
+                    const auto& mesh = prepared.Meshes[node.Mesh];
+                    auto& renderer = entity->AddComponent<XJSurfaceMaterialComponent>();
+                    for (uint32_t i = 0; i < mesh->GetSubmeshCount(); ++i)
+                        renderer.AddMesh(mesh, material, i);
+                
+                    if (renderer.XJGetMeshCount() != mesh->GetSubmeshCount())
+                        throw std::runtime_error("could not assign model submeshes");
+                }
+                return true;
+            }
+            catch (const std::exception& e)
+            {
+                spdlog::error("Model '{}' instance creation failed: {}",
+                              prepared.Asset->mName, e.what());
+                
+                // 父在前、子在后，逆序删除时不会再访问已经被父级递归销毁的指针。
+                for (auto it = created.rbegin(); it != created.rend(); ++it)
+                    scene.DestroyEntity(*it);
+                return false;
+            }
+        }
     }
 
     bool XJSceneInstantiator::ValidateAsset(const XJSceneAsset& asset, XJSceneInstantiateContext& ctx)
@@ -192,6 +318,20 @@ namespace XJ
         std::unordered_set<XJUUID> characterComponentIds;
         std::unordered_set<XJUUID> colliderComponentIds;
         entityIds.reserve(asset.Entities.size());
+
+        for (const auto& data : asset.Entities)
+        {
+            if (!data.ModelInstance)
+                continue;
+        
+            if (!data.HasTransform || !PrepareModel(data.ModelInstance->Model, ctx) ||
+                !CreateMaterialForSlot({data.ModelInstance->Material}, 0, ctx))
+            {
+                spdlog::error("Scene validation: model instance on entity {} could not be prepared",
+                              static_cast<uint64_t>(data.UUID));
+                return false;
+            }
+        }
 
         for(const auto& entityData : asset.Entities)
         {
@@ -466,6 +606,7 @@ namespace XJ
 
         // 所有资源先写入临时 Context。验证失败时不会污染调用方缓存和 EntityMap。
         XJSceneInstantiateContext preparedContext = *ctx;
+        preparedContext.ModelCache.clear();
         preparedContext.EntityMap.clear();
         preparedContext.SceneMaterialCache.clear();
         preparedContext.SceneDefaultMaterial.reset();
@@ -509,6 +650,23 @@ namespace XJ
             return false;
         }
 
+        for (const auto& data : asset.Entities)
+        {
+            if (!data.ModelInstance)
+                continue;
+        
+            auto* root = preparedContext.EntityMap.at(data.UUID);
+            const auto& prepared = preparedContext.ModelCache.at(data.ModelInstance->Model.Handle);
+            auto material = CreateMaterialForSlot({data.ModelInstance->Material}, 0, preparedContext);
+        
+            if (!PopulateModel(outScene, *root, prepared, material))
+            {
+                outScene.DestroyAllEntity();
+                preparedContext.EntityMap.clear();
+                return false;
+            }
+        }
+
         // EntityMap 只用于本次层级恢复，不能在 Context 中长期保存实体裸指针。
         preparedContext.EntityMap.clear();
         // Scene 和全部资源都成功后，才提交 Context。
@@ -539,6 +697,15 @@ namespace XJ
         
             if (data.HasTransform)
                 ApplyTransform(data, *entity);
+
+            if (data.ModelInstance)
+            {
+                auto& component = entity->AddComponent<XJModelInstanceComponent>();
+                component.Model = data.ModelInstance->Model;
+                component.Material = data.ModelInstance->Material;
+                if (data.ModelInstance->UUID != 0)
+                    component.XJSetUUID(data.ModelInstance->UUID);
+            }
         
             if (data.HasMeshRenderer &&
                 !ApplyMeshRenderer(
@@ -588,6 +755,107 @@ namespace XJ
 
         return entity;
     }
+
+    XJEntity* XJSceneInstantiator::AppendModelInstance(XJScene& scene, const XJAssetRef& model, const glm::dvec3& position, XJSceneInstantiateContext& ctx)
+    {
+        XJEntity* root = nullptr;
+        try
+        {
+            const auto* prepared = PrepareModel(model, ctx);
+            if (!prepared)
+                return nullptr;    
+
+            auto material = CreateMaterialForSlot({}, 0, ctx);
+            if (!material)
+                return nullptr;    
+
+            root = scene.CreateEntity(prepared->Asset->mName);
+            if (!root)
+                return nullptr;    
+
+            auto& transform = root->AddComponent<XJTransformComponent>();
+            if (transform.SetLocalPosition(position) != XJTransformStatus::Success)
+                throw std::invalid_argument("invalid model instance position");    
+
+            root->AddComponent<XJModelInstanceComponent>().Model = model;      
+
+            if (ctx.SourceScene.IsValid())
+            {
+                auto& ref = root->AddComponent<XJSceneAssetRefComponent>();
+                ref.SourceScene = ctx.SourceScene;
+                ref.SourceEntity = root->XJGetUUID();
+            }      
+
+            if (PopulateModel(scene, *root, *prepared, material))
+                return root;
+        }
+        catch (const std::exception& e)
+        {
+            spdlog::error("Append model instance failed: {}", e.what());
+        }      
+
+        if (root)
+            scene.DestroyEntity(root);
+        return nullptr;
+    }
+
+    static std::vector<XJUUID> GeneratedChildren(XJEntity& root)
+    {
+        std::vector<XJUUID> ids;
+        for (auto* node : root.XJGetChildren())
+        {
+            auto* child = dynamic_cast<XJEntity*>(node);
+            if (child && child->HasComponent<XJGeneratedModelNodeComponent>() &&
+                child->GetComponent<XJGeneratedModelNodeComponent>().InstanceRoot == root.XJGetUUID())
+                ids.push_back(child->XJGetUUID());
+        }
+        return ids;
+    }
+
+    void XJSceneInstantiator::RemoveModelRenderer(XJScene& scene, XJEntity& root)
+    {
+        for (auto id : GeneratedChildren(root))
+            scene.DestroyEntity(scene.FindEntityByUUID(id));
+        root.RemoveComponent<XJModelInstanceComponent>();
+    }
+
+    bool XJSceneInstantiator::SetModelRenderer(XJScene& scene, XJEntity& root, XJAssetRef model, XJAssetRef material, XJSceneInstantiateContext& ctx)
+    {
+        const auto* prepared = PrepareModel(model, ctx);
+        if (!prepared) return false;
+        auto surface = CreateMaterialForSlot({material}, 0, ctx);
+        if (!surface) return false;
+
+        if (root.HasComponent<XJModelInstanceComponent>() &&
+            root.GetComponent<XJModelInstanceComponent>().Model.Handle == model.Handle)
+        {
+            auto renderers = scene.XJGetEcsRegistry().view<XJGeneratedModelNodeComponent, XJSurfaceMaterialComponent>();
+            for (auto id : renderers)
+            {
+                if (renderers.get<XJGeneratedModelNodeComponent>(id).InstanceRoot != root.XJGetUUID()) continue;
+                auto& renderer = scene.GetEntity(id)->GetComponent<XJSurfaceMaterialComponent>();
+                for (uint32_t i = 0; i < renderer.XJGetMeshCount(); ++i)
+                    renderer.SetSlotMaterial(i, surface);
+            }
+            root.GetComponent<XJModelInstanceComponent>().Material = material;
+            return true;
+        }
+
+        const auto oldChildren = GeneratedChildren(root);
+        if (!PopulateModel(scene, root, *prepared, surface)) return false;
+
+        auto& instance = root.HasComponent<XJModelInstanceComponent>()
+            ? root.GetComponent<XJModelInstanceComponent>() : root.AddComponent<XJModelInstanceComponent>();
+        instance.Model = model;
+        instance.Material = material;
+        root.RemoveComponent<XJMeshAssetRefComponent>();
+        root.RemoveComponent<XJMaterialAssetRefComponent>();
+        root.RemoveComponent<XJSurfaceMaterialComponent>();
+        for (auto id : oldChildren)
+            scene.DestroyEntity(scene.FindEntityByUUID(id));
+        return true;
+    }
+
     //添加代码组件
     bool XJSceneInstantiator::ApplyScript(const XJSceneEntityData& data, XJEntity& entity)
     {

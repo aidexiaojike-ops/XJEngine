@@ -32,7 +32,7 @@ namespace XJ
         {
             switch (type)
             {
-                case XJAssetType::Mesh:
+                case XJAssetType::Model:
                     return "GltfImporter";
                 case XJAssetType::Texture:
                     return "TextureImporter";
@@ -61,7 +61,7 @@ namespace XJ
         std::string ext = ToLower(path.extension().string());
 
         if (ext == ".glb")//读取模型2
-            return XJAssetType::Mesh;
+            return XJAssetType::Model;
 
         if (ext == ".xjscene")//读取场景
             return XJAssetType::Scene;

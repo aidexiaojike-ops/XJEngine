@@ -8,8 +8,10 @@
 #include "Asset/XJAssetRegistry.h"
 #include "Asset/XJMaterialAsset.h"
 #include "Asset/XJSceneAsset.h"
-#include "Asset/Importer/XJModelImporter.h" 
+#include "Asset/XJModelAsset.h"
+
 #include "Asset/Importer/XJMaterialImporter.h"
+#include "Asset/Loader/XJModelAssetLoader.h"
 #include "Asset/Register/XJAssetRegistryScanner.h"
 #include "Asset/Serialization/XJMaterialAssetSerializer.h"
 #include "Asset/Serialization/XJSceneAssetSerializer.h"
@@ -229,7 +231,7 @@ namespace XJ
         {
             switch (type)
             {
-                case XJAssetType::Mesh:     return "GltfImporter";
+                case XJAssetType::Model:    return "GltfImporter";
                 case XJAssetType::Texture:  return "TextureImporter";
                 case XJAssetType::Material: return "MaterialSerializer";
                 case XJAssetType::Scene:    return "SceneSerializer";
@@ -464,60 +466,38 @@ namespace XJ
 
     void FillMeshBoundsFromPath(XJEditorAssetDetailsView& view, const std::filesystem::path& sourcePath)
     {
-        if (IsBuiltinTJCubeSource(sourcePath))
-        {
-            view.HasMeshBounds = true;
-            view.MeshBounds.Valid = true;
-            view.MeshBounds.Min = glm::vec3(-0.5f);
-            view.MeshBounds.Max = glm::vec3(0.5f);
-            view.MeshBounds.Center = glm::vec3(0.0f);
-            view.MeshBounds.Extents = glm::vec3(0.5f);
-
-            XJEditorMeshBoundsView::SubmeshBounds submesh;
-            submesh.SubmeshIndex = 0;
-            submesh.MaterialSlot = 0;
-            submesh.Min = view.MeshBounds.Min;
-            submesh.Max = view.MeshBounds.Max;
-            view.MeshBounds.Submeshes.push_back(submesh);
-
-            return;
-        }
-        XJGltfImporter importer;
-
-        if (!importer.LoadMeshAsset(sourcePath.string()))
-            return;
-
-        auto meshAsset = importer.ExtractMesh(0);
-
-        if (!meshAsset)
-            return;
-
-        XJBoundingBox total;
-        for (const XJMeshPrimitive& primitive : meshAsset->mPrimitives)
-        {
-            if (!primitive.Bounds.IsValid())
-                continue;
-
-            total.Merge(primitive.Bounds);
-
-            XJEditorMeshBoundsView::SubmeshBounds submesh;
-            submesh.SubmeshIndex = static_cast<uint32_t>(view.MeshBounds.Submeshes.size());
-            submesh.MaterialSlot = primitive.MaterialSlot;
-            submesh.Min = primitive.Bounds.Min;
-            submesh.Max = primitive.Bounds.Max;
-
-            view.MeshBounds.Submeshes.push_back(submesh);
-        }
-
-        if (!total.IsValid())
+        if (!IsBuiltinTJCubeSource(sourcePath))
             return;
 
         view.HasMeshBounds = true;
         view.MeshBounds.Valid = true;
-        view.MeshBounds.Min = total.Min;
-        view.MeshBounds.Max = total.Max;
-        view.MeshBounds.Center = total.GetCenter();
-        view.MeshBounds.Extents = total.GetExtents();
+        view.MeshBounds.Min = glm::vec3(-0.5f);
+        view.MeshBounds.Max = glm::vec3(0.5f);
+        view.MeshBounds.Center = glm::vec3(0.0f);
+        view.MeshBounds.Extents = glm::vec3(0.5f);
+        XJEditorMeshBoundsView::SubmeshBounds submesh{};
+        submesh.Min = view.MeshBounds.Min;
+        submesh.Max = view.MeshBounds.Max;
+        view.MeshBounds.Submeshes.push_back(submesh);
+    }
+
+
+    void FillModelBounds(XJEditorAssetDetailsView& view, const XJAssetRegistry& registry, XJAssetHandle handle)
+    {
+        const auto model = XJModelAssetLoader::Load(handle, registry);
+        if (!model || !model->Bounds.IsValid())
+            return;
+
+        const glm::dvec3 min{model->Bounds.Min};
+        const glm::dvec3 max{model->Bounds.Max};
+
+        view.HasMeshBounds = true;
+        view.MeshBounds.Valid = true;
+        view.MeshBounds.Min = model->Bounds.Min;
+        view.MeshBounds.Max = model->Bounds.Max;
+        // double 中间值避免两个有效 float 相加或相减时溢出。
+        view.MeshBounds.Center = glm::vec3{(min + max) * 0.5};
+        view.MeshBounds.Extents = glm::vec3{(max - min) * 0.5};
     }
 
     XJEditorAssetDetailsView XJEditorAssetService::BuildAssetDetailsView(const XJAssetRegistry& assetRegistry, XJAssetHandle handle)
@@ -605,7 +585,7 @@ namespace XJ
                 }
             }
         }
-        else if (meta.Type == XJAssetType::Mesh)
+        else if (meta.Type == XJAssetType::Mesh || meta.Type == XJAssetType::Model)
         {
             const std::filesystem::path meshPath = meta.SourcePath.lexically_normal();
 
@@ -618,7 +598,10 @@ namespace XJ
             }
             else
             {
-                FillMeshBoundsFromPath(view, meshPath);
+                if (meta.Type == XJAssetType::Model)
+                    FillModelBounds(view, assetRegistry, handle);
+                else
+                    FillMeshBoundsFromPath(view, meshPath);
 
                 // 时间戳读取失败时不缓存（内置 TJCube 无源文件，每次走特判，开销可忽略）。
                 MeshBoundsCacheEntry entry;
@@ -881,6 +864,34 @@ namespace XJ
         auto meta = assetRegistry.GetMeta(handle);
         if (!meta)
             return false;
+
+        if (meta->Type == XJAssetType::Texture)
+        {
+            for (const auto& [id, dependency] : assetRegistry.XJGetAllMetas())
+            {
+                if (dependency.Type != XJAssetType::Material) continue;
+                try
+                {
+                    const auto material = XJMaterialAssetSerializer::LoadForDependencyCheck(dependency.SourcePath);
+                    if (!material)
+                    {
+                        spdlog::warn("Cannot delete texture {}: cannot verify material '{}'", handle, dependency.SourcePath.string());
+                        return false;
+                    }
+                    for (const auto& [name, value] : material->Parameters)
+                        if (const auto* ref = std::get_if<XJAssetHandle>(&value); ref && *ref == handle)
+                        {
+                            spdlog::warn("Cannot delete texture {}: material '{}' references it in '{}'", handle, dependency.SourcePath.string(), name);
+                            return false;
+                        }
+                }
+                catch (const std::exception& e)
+                {
+                    spdlog::warn("Cannot delete texture {}: cannot verify '{}': {}", handle, dependency.SourcePath.string(), e.what());
+                    return false;
+                }
+            }
+        }
 
         std::vector<std::filesystem::path> paths;
         auto addPath = [&paths](const std::filesystem::path& path)

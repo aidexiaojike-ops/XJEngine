@@ -22,6 +22,7 @@ XJEngine 是一个基于 Vulkan 和 EnTT 的实验性 C++20 游戏引擎与编�
 - [快速开始](#快速开始)
 - [构建配置](#构建配置)
 - [编辑器工作流](#编辑器工作流)
+  - [导入与放置 GLB 模型](#导入与放置-glb-模型)
   - [视口渲染模式与线框](#视口渲染模式与线框)
 - [引擎架构](#引擎架构)
 - [项目结构](#项目结构)
@@ -40,7 +41,7 @@ XJEngine 是一个基于 Vulkan 和 EnTT 的实验性 C++20 游戏引擎与编�
 | **Vulkan 渲染** | Scene/Game 离屏目标、深度缓冲、构建期 GLSL → SPIR-V、结构化 Swapchain acquire/present 与窗口尺寸变化处理 |
 | **ECS 与变换** | EnTT 实体/组件、稳定 UUID 查找、支持父子层级的 Local/World 变换、带校验的四元数/TRS 编辑 |
 | **材质与光照** | JSON Shader Schema、SPIR-V 反射、Unlit/Lit Surface 材质、方向光/点光/聚光灯、材质与管线缓存 |
-| **资产与场景** | CPU Asset / GPU Resource 分层、glTF 2.0 导入、Submesh 材质槽、AABB、`.xjmeta` 元数据、场景格式 v4 与 v2/v3 迁移 |
+| **资产与场景** | Model、Mesh 与 GPU 资源分层；二进制 glTF（`.glb`）节点层级与共享网格；`.xjmeta` 元数据和 `.xjscene` v5 模型引用 |
 | **内置脚本** | `.xjs` 词法/语法/编译管线、字节码验证、执行限制、带类型的值、宿主服务、ECS 生命周期与运行时槽同步 |
 | **编辑器面板** | Hierarchy、Inspector、Content Browser、Console、Scene/Game Preview、Docking 与独立 ImGui 窗口 |
 | **Local/World 编辑** | Scene 工具栏坐标空间切换、Inspector 数值编辑、拒绝反馈、基于快照的 Undo/Redo |
@@ -130,8 +131,17 @@ Windows 下用户 UI 状态跟随可执行文件目录，不依赖启动工作�
 
 1. 在 **Hierarchy** 中选择实体，或在 **Scene Preview** 中点击场景几何体或相机线框。几何体拾取先进行世界空间 AABB 粗筛，再执行 CPU 射线-三角形检测。
 2. 在 **Inspector** 中编辑组件值、材质参数、相机、灯光和脚本槽。Hierarchy 支持创建、删除、重命名与切换实体启用状态。父级停用会影响子级；停用实体不会被克隆到 Play 场景。
-3. 在 **Content Browser** 中管理资产，将 Mesh 资产拖入 Scene Preview 可创建实体。外部文件拖放由独立的编辑器导入控制器处理。
+3. 在 **Content Browser** 中管理资产。将 Mesh 拖入 Scene Preview 创建单网格实体，将 Model 拖入则创建模型实例。外部文件拖放由导入控制器处理。
 4. 场景保存为 `.xjscene`。场景和材质编辑使用基于快照的 Undo/Redo，最多保留 100 条历史。
+
+### 导入与放置 GLB 模型
+
+1. 将 `.glb` 导入项目，或放入 `Resource/` 后刷新资产注册表。即使文件位于 `Resource/Mesh/`，Content Browser 也会将它显示为 **Model**。项目自带 Cube、Monkey 和 Plane 示例。
+2. 在 Edit 模式下，从 **Content Browser** 把 Model 拖入 **Scene Preview**，编辑器会在落点创建并选中实例根。也可以在已有实体的 **Mesh Renderer** Inspector 中使用 **Select Mesh or Model**，或拖到 **Drop Mesh or Model Here**。
+3. 移动、旋转或缩放实例根即可编辑整个模型。点击生成的网格节点会选中实例根，选中轮廓覆盖实例网格。根实体可指定一个供所有子网格共享的引擎材质覆盖。生成节点不出现在可编辑的 Hierarchy 中，不能逐个编辑。
+4. 保存并重开场景，或进入 Play，引擎会从引用的 GLB 重建节点层级。[`TestSwitchScene.xjscene`](Resource/Scenes/TestSwitchScene.xjscene) 包含同一模型的多个实例。移动项目资产时，保留 `.glb`、`.xjmeta` 和场景引用的一致性。
+
+从 Content Browser 删除资产时，编辑器会检查当前编辑场景和已注册的保存场景。若存在阻止删除的引用，Console 会列出场景、实体和字段。删除纹理还会检查材质参数（包括 Schema 定义的纹理参数）；无法读取依赖时会阻止删除，而不是视为未使用。
 
 ### Local/World 变换编辑
 
@@ -198,9 +208,9 @@ Windows 下用户 UI 状态跟随可执行文件目录，不依赖启动工作�
 - 在 Edit 模式下，通过 Inspector 添加 **Collider**（默认是盒形）。用 **Add Shape** 添加盒、球或胶囊，组成复合碰撞体；每个形状可单独设置偏移和旋转，同一碰撞体共享传感器标记。选择 **Render Mesh** 可用实体的渲染网格生成碰撞形状：静态或运动学刚体使用三角网格，动态刚体使用凸包近似。只有 Collider 时创建静态刚体；添加 **Rigid Body** 后可配置运动类型、质量、阻尼、重力、摩擦、恢复系数、休眠、CCD 和轴向锁。
 - 在 Collider 的 **Collision Layer** 中选层，也可保留 **Automatic**。在 **Game Preview → Collision Layers → Project collision matrix** 中设置 32 个层之间是否互相碰撞。对称矩阵保存到 [`Resource/Config/PhysicsLayers.json`](Resource/Config/PhysicsLayers.json)，下一次 Play 生效。
 - 添加 **Character Controller** 后，可在脚本中调用 `Character.Move` 驱动胶囊角色。角色控制器使用自己的碰撞形状，不能与 Rigid Body 挂在同一个实体上。打开 [`PlayerMove.xjscene`](Resource/Scenes/PlayerMove.xjscene)，进入 Play 并聚焦 **Game Preview**，用 WASD 或方向键移动并推挤动态刚体，参见 [`PlayerPush.xjs`](Resource/Script/PlayerPush.xjs)。
-- 刚体、碰撞体和角色控制器均保存到 `.xjscene` v4。Play 在克隆场景中模拟，默认固定步频为 60 Hz。每步先运行脚本 `OnFixedUpdate`，物理系统再执行排队命令、步进 Jolt、将位姿写回 Transform 并发布接触事件。Stop 时先销毁脚本系统，再释放物理世界。
+- 刚体、碰撞体和角色控制器均保存到 `.xjscene`。Play 在克隆场景中模拟，默认固定步频为 60 Hz。每步先运行脚本 `OnFixedUpdate`，物理系统再执行排队命令、步进 Jolt、将位姿写回 Transform 并发布接触事件。Stop 时先销毁脚本系统，再释放物理世界。
 - 在 Scene 或 Game Preview 的 **Display → Collision wireframe** 中查看碰撞形状。Scene Preview 显示编辑场景的形状；Game Preview 在 Play 时显示实时物理形状。Game Preview 的 **Display → Performance stats** 显示刚体总数、活跃数、角色数及最近一次和峰值固定步耗时。
-- 打开 [`SpawnMeshDemo.xjscene`](Resource/Scenes/SpawnMeshDemo.xjscene)，进入 Play，聚焦 **Game Preview** 后点击鼠标左键。[`SpawnMesh.xjs`](Resource/Script/SpawnMesh.xjs) 会生成使用模板网格和材质的实体，并为它添加动态刚体和盒形碰撞体。可调整脚本槽的 `count`、`interval`、`mass`、`spawnPosition` 与 `halfExtent` 字段。Stop 后丢弃运行时生成的实体。
+- 打开 [`SpawnMeshDemo.xjscene`](Resource/Scenes/SpawnMeshDemo.xjscene)，进入 Play，聚焦 **Game Preview** 后点击鼠标左键。[`SpawnMesh.xjs`](Resource/Script/SpawnMesh.xjs) 复制模板实体上直接挂载的 Mesh Renderer 槽，不复制 Model 实例层级，再为生成实体添加动态刚体和盒形碰撞体。可调整 `count`、`interval`、`mass`、`spawnPosition` 与 `halfExtent`。Stop 后丢弃生成的实体。
 
 ## 引擎架构
 
@@ -220,7 +230,7 @@ File -> Scanner / Importer -> Asset (CPU) -> Factory -> Render Resource (GPU)
 - `XJTransformComponent` 将本地 TRS 私有化，归一化四元数旋转，提供角度制 XYZ 欧拉角接口（`Rx * Ry * Rz`）。带校验的 setter 返回 `XJTransformStatus`，失败写入保持原子性。
 - 世界求值检查父链环和非有限数值；以双精度计算后，GPU 与拾取消费端进一步检查 float 可表示性。
 - 相机使用世界位置/旋转，本地前方为 `-Z`、上方为 `+Y`。View Matrix 读取不修改 ECS 或轨道参数，Free/Orbit 控制器提交带校验的世界姿态修改。
-- 场景格式 **v4** 保存本地 TRS 与相机轨道模式/目标/半径。加载 v2/v3 时将旧 yaw/pitch 相机姿态迁移为父级相对变换，无法表示的姿态会被拒绝。
+- 场景写入使用 **v5**，包含模型实例引用；读取支持 v2 至 v5。加载 v2/v3 时仍会迁移旧 yaw/pitch 相机姿态，但能读取旧场景版本不代表能自动把旧的 GLB Mesh 引用转成 Model 实例。
 - `XJSystemScheduler` 提供事务式 Start/Stop、带逐帧上限的固定步进和延迟运行时修改安全点；`XJInput` 提供键盘/鼠标保持、按下、释放快照与轴向查询。
 - 调度器按 `PrePhysics → Physics → PostPhysics → Default` 顺序执行更新，同一阶段内保持注册顺序。创建仍按注册顺序执行，销毁顺序相反。
 
@@ -250,12 +260,18 @@ File -> Scanner / Importer -> Asset (CPU) -> Factory -> Render Resource (GPU)
 ### 资产与编辑器所有权
 
 - Asset 保存 CPU 数据，Factory 创建 GPU 网格、纹理与材质；`.xjmeta` 旁置文件保留资产句柄/类型/导入器信息，注册表隔离持久化句柄与运行时生成句柄。
-- glTF 2.0 导入将三角形 primitive 合并进共享缓冲，保留逐 primitive 索引范围、材质槽和包围盒，跳过不支持的非三角形模式；Mesh 保留 CPU 顶点位置/索引用于拾取。
+- [`XJModelAsset`](Core/Public/Asset/XJModelAsset.h) 保存父节点关系、节点本地 TRS、共享 Mesh 和模型空间包围盒。导入选用 GLB 的默认场景，未指定默认场景时选第一个。每个网格保留三角形 primitive 范围及 CPU 顶点位置和索引，供拾取与 Wireframe 使用。引用同一源网格的多个节点复用导入后的数据。
 - `XJJsonIO` 提供共享 JSON 读取与原子写入；场景序列化器和实例化器负责 `.xjscene` 资产与 ECS 层级之间的转换。
 - `Src/main.cpp` 创建 `XJEditorApplication`；`XJEditorRuntime` 管理工作区、Play Controller、视口系统、帧渲染、输入绑定与 UI Host。
 - View 读取 ViewModel 并提交请求/输入快照，Controller/Service 应用修改；`XJEditorTransformToolsController` 发布空间设置与 `XJEditorTransformGizmoViewModel`，Gizmo 渲染系统消费显示快照，并发布实际绘制的 `XJGizmoRenderedFrame` 供交互使用。
 - `XJGizmoInteractionController` 在使用绘制帧前验证 epoch、实体、空间和设置修订号，再构建对应操作约束。CPU 拾取按绘制倒序检测双面三角形，精确命中优先，并以邻近像素采样辅助细手柄命中。移动使用冻结的轴与拖动平面，旋转累加展开后的绕轴环角度，缩放将轴向距离映射为正指数倍率。所有目标经 Scene Controller/Service 的带校验 `XJGizmoTransformSnapshot` 预览应用：应用前复核实体、结构修订号和父级姿态，再写入本地或世界 TRS，每次拖动统一提交或回滚。
 - `XJViewportRenderSurface` 管理离屏渲染目标与 resize 时的延迟描述符释放；`XJEditorLog` 将 spdlog 桥接为按修订号更新的 Console 快照，并裁剪单行日志绘制范围。
+
+#### 模型持久化契约
+
+- v5 场景保存实例根的 Transform 和 `components.modelInstance`，其中包含组件 UUID、持久化 Model 引用 `asset://7/<handle>` 及可选材质引用。普通 Mesh Renderer 仍使用 Mesh 引用 `asset://1/<handle>`。Model 根不会被扁平化为单个 Mesh Renderer 保存。
+- [`XJSceneInstantiator`](Core/Private/Asset/Instantiation/XJSceneInstantiator.cpp) 在加载场景和进入 Play 时准备模型几何并生成 ECS 子节点。生成节点不写入场景快照，也没有持久化身份。需要挂载手动创建的实体时，请以实例根为父节点，而不是以生成节点为父节点。
+- 旧项目中把 `.glb` 当作 Mesh 引用的场景，需要通过 Inspector 重新选择 Model，或从 Content Browser 重新创建实例。内置资产的 GLB 元数据与场景引用已同步更新；仅修改场景版本号不会修复指向已改类 GLB 的 `asset://1/...` 引用。
 
 ### 内置脚本
 
@@ -377,6 +393,7 @@ ctest --test-dir build -C Release --output-on-failure
 - Local/World 验收行为、字段隔离、反射/有损缩放、拒绝反馈与 Undo/Redo 保留。
 - 材质上传状态和视口请求、能力与统计。
 - `XJViewportDisplayTests` 验证 Game 的 Wireframe 请求会写入 Game 的渲染选项，并保持 Scene 模式不变；该测试覆盖控制器的请求路由，不验证画面像素。
+- `XJGltfImporterTests` 覆盖 accessor 缓冲区边界与溢出、节点层级和网格共享、变换后的包围盒、循环层级拒绝、内置 GLB 元数据及加载，以及生成节点不写入快照。编辑器测试还覆盖模型渲染器的 Inspector 视图和资产删除前的依赖检查。
 - 无需 GPU 的世界网格布局、Transform Gizmo 几何与帧计算：九个唯一手柄、有限且非退化的三角形列表、几何边界、透视尺寸调整与无效视口高度。
 - `XJTransformGizmoGeometryTests` 还验证 X 轴手柄拾取、无效帧拒绝与拖拽数学：沿 X 轴移动、重复计算不累积、正对视线轴拒绝、旋转后的 Local X 跟随其世界方向，以及跨越 ±180° 的连续旋转展开。
 - `XJGizmoTransactionTests` 在无 GPU 环境下直接驱动 Controller/Service 预览事务：取消完整恢复姿态且不产生历史或 dirty；一次缩放拖动提交只创建一条 Undo，Redo 恢复最终缩放；无变化提交保留原有 Redo 链；World 有损缩放保留本地反射符号；负 World 缩放被拒绝且不写历史。
@@ -406,6 +423,7 @@ ctest --test-dir build -C Release --output-on-failure
 - Scene/Game Preview 支持 FinalScreen 和网格 Wireframe。网格线框不会用填充面遮挡背面边缘，也不绘制非三角形图元；BaseColor、LinearDepth、WorldNormal 和 Lighting 视口模式尚未实现。
 - Windows SDK/DLL 构建流程仍需针对 Linux/macOS 适配。
 - Lit 为基础前向光照；完整 PBR、阴影、后处理和骨骼动画尚未实现。
+- Model 导入支持二进制 `.glb` 的静态三角形几何，不计算蒙皮、形态目标或动画，不把 GLB 内嵌材质导入为可编辑的引擎材质，也不支持为生成节点逐个覆盖材质。剪切等无法表示为本地 TRS 的矩阵会被拒绝。物理 **Render Mesh** 和脚本 `MeshRenderer.CopyFrom` 使用实体自身的几何，不合并 Model 根的生成子节点。
 - Export/Package 尚未实现，开发运行依赖项目源 `Resource/` 目录。
 - 资源所有权与较大场景行为仍需持续验证，不承诺固定实体数量、加载并发能力或帧率。
 
@@ -421,6 +439,7 @@ ctest --test-dir build -C Release --output-on-failure
 - [x] 场景持久化物理组件、Play 中的查询与接触事件、脚本生成刚体
 - [x] Inspector 逐项编辑 Collider 形状、项目碰撞矩阵、角色控制器和碰撞诊断
 - [x] Scene/Game Preview 独立的网格 Wireframe 模式
+- [x] 保留层级的 GLB 模型实例、v5 场景引用和资产删除依赖检查
 - [ ] 编辑器关节配置与场景保存
 - [ ] Gizmo 平面/自由移动、吸附、操作切换与多选编辑
 - [ ] BaseColor、LinearDepth、WorldNormal 和 Lighting 视口模式

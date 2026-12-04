@@ -12,6 +12,7 @@
 #include <glm/glm.hpp>
 #include <vector>
 #include <string>
+#include <optional>
 
 namespace XJ
 {
@@ -145,6 +146,13 @@ namespace XJ
             Slots;
     };
 
+    struct XJSceneModelInstanceData//场景模型实例数据
+    {
+        XJUUID UUID = 0;
+        XJAssetRef Model;
+        XJAssetRef Material;
+    };
+
     struct XJSceneEntityData//场景 资产的entity
     {
         bool ActiveSelf = true;
@@ -176,6 +184,8 @@ namespace XJ
         XJUUID CharacterControllerUUID = 0;
         XJCharacterSettings CharacterController;
         XJSceneColliderData Collider;
+        
+        std::optional<XJSceneModelInstanceData> ModelInstance;
     };
 
     class XJSceneAsset : public XJAsset

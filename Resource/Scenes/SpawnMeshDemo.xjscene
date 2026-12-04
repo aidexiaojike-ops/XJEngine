@@ -152,7 +152,7 @@
           "materials": [
             "asset://3/7727386359093277130"
           ],
-          "mesh": "asset://1/536870913",
+          "mesh": "asset://1/536870914",
           "type": "MeshRendererComponent",
           "uuid": "3148329357116340624"
         },
@@ -239,5 +239,5 @@
       "uuid": "805306370"
     }
   ],
-  "version": 4
+  "version": 5
 }

@@ -19,7 +19,8 @@ namespace XJ
         Material = 3,
         Scene = 4,
         Shader = 5,
-        Script = 6
+        Script = 6,
+        Model = 7
     };
 
 

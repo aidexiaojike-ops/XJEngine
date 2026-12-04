@@ -27,6 +27,19 @@ namespace XJ
         public:
             std::vector<XJAssetRef> Materials;
     };
+
+    class XJModelInstanceComponent : public XJComponent
+    {
+        public:
+            XJAssetRef Model;
+            XJAssetRef Material;
+    };
+
+    class XJGeneratedModelNodeComponent : public XJComponent
+    {
+        public:
+            XJUUID InstanceRoot = 0;
+    };
 }
 
 #endif

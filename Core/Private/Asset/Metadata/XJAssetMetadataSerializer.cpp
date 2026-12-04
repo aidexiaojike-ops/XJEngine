@@ -17,6 +17,8 @@ namespace XJ
             {
                 case XJAssetType::Mesh:
                     return "Mesh";
+                case XJAssetType::Model:
+                    return "Model";
                 case XJAssetType::Texture:
                     return "Texture";
                 case XJAssetType::Material:
@@ -36,6 +38,8 @@ namespace XJ
         {
             if (value == "Mesh")
                 return XJAssetType::Mesh;
+            if (value == "Model")
+                return XJAssetType::Model;
             if (value == "Texture")
                 return XJAssetType::Texture;
             if (value == "Material")

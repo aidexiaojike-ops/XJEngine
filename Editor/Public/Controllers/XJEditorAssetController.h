@@ -16,7 +16,7 @@ namespace XJ
             void SetRegistryPath(const std::filesystem::path& path);
             void SetRootPath(const std::filesystem::path& path);
 
-            void ProcessRequests(XJEditorUIState& uiState);
+            void ProcessRequests(XJEditorUIState& uiState, const std::filesystem::path& currentScenePath);
             void SetScene(XJScene* scene);
 
         private:

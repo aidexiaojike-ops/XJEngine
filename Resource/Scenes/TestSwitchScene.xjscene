@@ -8,12 +8,9 @@
     {
       "children": [],
       "components": {
-        "meshRenderer": {
-          "materials": [
-            ""
-          ],
-          "mesh": "asset://1/536870913",
-          "type": "MeshRendererComponent",
+        "modelInstance": {
+          "model": "asset://7/536870913",
+          "type": "ModelInstanceComponent",
           "uuid": "202375176"
         },
         "transform": {
@@ -44,12 +41,9 @@
     {
       "children": [],
       "components": {
-        "meshRenderer": {
-          "materials": [
-            "asset://3/878030584296088097"
-          ],
-          "mesh": "asset://1/536870913",
-          "type": "MeshRendererComponent",
+        "modelInstance": {
+          "model": "asset://7/536870913",
+          "type": "ModelInstanceComponent",
           "uuid": "202375174"
         },
         "transform": {
@@ -80,12 +74,9 @@
     {
       "children": [],
       "components": {
-        "meshRenderer": {
-          "materials": [
-            "asset://3/8557768953746195919"
-          ],
-          "mesh": "asset://1/536870913",
-          "type": "MeshRendererComponent",
+        "modelInstance": {
+          "model": "asset://7/536870913",
+          "type": "ModelInstanceComponent",
           "uuid": "202375172"
         },
         "transform": {

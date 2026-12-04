@@ -11,7 +11,7 @@
     "imported": "",
     "name": "Cube",
     "source": "Mesh/Cube.glb",
-    "type": 1
+    "type": 7
   },
   "2208031170186802523": {
     "handle": 2208031170186802523,
@@ -67,7 +67,7 @@
     "imported": "",
     "name": "Monkey",
     "source": "Mesh/Monkey.glb",
-    "type": 1
+    "type": 7
   },
   "536870914": {
     "handle": 536870914,
@@ -81,7 +81,7 @@
     "imported": "",
     "name": "Plane",
     "source": "Mesh/Plane.glb",
-    "type": 1
+    "type": 7
   },
   "610917028000000001": {
     "handle": 610917028000000001,

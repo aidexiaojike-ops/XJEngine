@@ -22,6 +22,7 @@ XJEngine is an experimental C++20 game engine and editor built on Vulkan and EnT
 - [Quick Start](#quick-start)
 - [Build Configuration](#build-configuration)
 - [Editor Workflow](#editor-workflow)
+  - [Import and place GLB models](#import-and-place-glb-models)
   - [Viewport render modes and wireframes](#viewport-render-modes-and-wireframes)
 - [Architecture](#architecture)
 - [Project Structure](#project-structure)
@@ -40,7 +41,7 @@ XJEngine is an experimental C++20 game engine and editor built on Vulkan and EnT
 | **Vulkan rendering** | Off-screen Scene/Game targets, depth buffers, GLSL-to-SPIR-V build steps, structured swapchain acquire/present and resize handling |
 | **ECS and transforms** | EnTT entities/components, stable UUID lookup, hierarchy-aware local/world transforms, checked quaternion/TRS edits |
 | **Materials and lighting** | JSON shader schemas, SPIR-V reflection, Unlit/Lit surface materials, directional/point/spot lights, material and pipeline caches |
-| **Assets and scenes** | CPU Asset / GPU Resource separation, glTF 2.0 import, submesh material slots, AABBs, `.xjmeta` metadata, scene format v4 with v2/v3 migration |
+| **Assets and scenes** | Separate Model, Mesh and GPU resources; binary glTF (`.glb`) node hierarchy and shared mesh data; `.xjmeta` metadata and `.xjscene` v5 model references |
 | **Built-in scripting** | `.xjs` lexer/parser/compiler, bytecode verification, execution limits, typed values, host services, ECS lifecycle and live slot synchronization |
 | **Editor panels** | Hierarchy, Inspector, Content Browser, Console, Scene/Game Preview, docking and detached ImGui windows |
 | **Local/World editing** | Scene toolbar space switch, Inspector numeric editing, rejection feedback, snapshot-based Undo/Redo |
@@ -130,8 +131,17 @@ On Windows, user UI state follows the executable directory rather than the launc
 
 1. Select entities in **Hierarchy** or click scene geometry or a camera wireframe in **Scene Preview**. Geometry picking uses world-space AABB filtering followed by CPU ray-triangle tests.
 2. Use **Inspector** for component values, material parameters, cameras, lights and script slots. Hierarchy supports entity creation, deletion, renaming and toggling an entity's active state. Parent inactivity affects descendants, and inactive entities are omitted from the Play clone.
-3. Use **Content Browser** for asset operations and drag Mesh assets into Scene Preview to create entities. External file drops are handled separately by the editor's import controller.
+3. Use **Content Browser** for asset operations. Drag a Mesh into Scene Preview for a single mesh entity, or drag a Model to create a model instance. External file drops are handled separately by the import controller.
 4. Save scenes as `.xjscene`. Scene and material edits participate in snapshot-based Undo/Redo, with up to 100 history entries.
+
+### Import and place GLB models
+
+1. Import a `.glb` into the project or place it under `Resource/` and refresh the registry. In Content Browser it appears as **Model**, even if the file lives under `Resource/Mesh/`. The bundled Cube, Monkey and Plane GLBs are examples.
+2. In Edit mode, drag the Model from **Content Browser** into **Scene Preview**. The editor creates and selects an instance root at the drop position. To use an existing entity, use **Select Mesh or Model** in its **Mesh Renderer** inspector or drag the asset onto **Drop Mesh or Model Here**.
+3. Move, rotate or scale the instance root to edit the whole model. Picking any generated mesh node selects that root; the selection outline covers the instance meshes. The root exposes one optional engine material override shared by all its submeshes. Generated nodes are hidden from the authoring hierarchy and are not separately editable.
+4. Save and reopen the scene, or enter Play. The engine rebuilds the generated node hierarchy from the referenced GLB. [`TestSwitchScene.xjscene`](Resource/Scenes/TestSwitchScene.xjscene) contains multiple instances of the same model. Keep the `.glb`, its `.xjmeta` and the scene references together when moving project assets.
+
+When deleting assets in Content Browser, the editor checks the current editing scene and registered saved scenes for references. The Console reports the scene, entity and field when a reference blocks deletion. Texture deletion also checks material parameters, including schema-defined texture parameters; an unreadable dependency blocks deletion rather than being treated as unused.
 
 ### Local/World Transform editing
 
@@ -198,9 +208,9 @@ Scene grid, selection outlines, light/camera helpers and Transform Gizmos remain
 - In Edit mode, add **Collider** in Inspector (a box by default). Use **Add Shape** to build a compound collider from boxes, spheres or capsules, with per-shape offsets and rotations and a shared sensor flag. **Render Mesh** uses the entity's mesh as triangles for static/kinematic bodies or a convex hull for dynamic bodies. A collider alone creates a static body; add **Rigid Body** to configure motion, mass, damping, gravity, friction, restitution, sleep, CCD and axis locks.
 - Use **Collision Layer** on a collider to select a layer or leave it on **Automatic**. In **Game Preview → Collision Layers → Project collision matrix**, edit which of the 32 layers interact. The symmetric matrix is saved to [`Resource/Config/PhysicsLayers.json`](Resource/Config/PhysicsLayers.json) and applied on the next Play.
 - Add **Character Controller** for a capsule driven by `Character.Move` from script. It supplies its own collision shape and cannot be combined with a Rigid Body on the same entity. Open [`PlayerMove.xjscene`](Resource/Scenes/PlayerMove.xjscene), enter Play, focus **Game Preview**, and use WASD or the arrow keys to move and push dynamic bodies with [`PlayerPush.xjs`](Resource/Script/PlayerPush.xjs).
-- Save rigid bodies, colliders and character controllers in `.xjscene` v4. Play simulates a clone at 60 Hz by default: scripts run `OnFixedUpdate`, physics applies queued commands, steps Jolt, writes poses back to Transform and publishes contacts. On Stop, script teardown runs before the physics world is released.
+- Save rigid bodies, colliders and character controllers in `.xjscene`. Play simulates a clone at 60 Hz by default: scripts run `OnFixedUpdate`, physics applies queued commands, steps Jolt, writes poses back to Transform and publishes contacts. On Stop, script teardown runs before the physics world is released.
 - Use **Display → Collision wireframe** in Scene or Game Preview to inspect collision shapes. Scene Preview displays the authored shapes; Game Preview displays live physics during Play. **Display → Performance stats** in Game Preview shows total and active bodies, character count, and last/peak fixed-step time.
-- Open [`SpawnMeshDemo.xjscene`](Resource/Scenes/SpawnMeshDemo.xjscene), enter Play, focus **Game Preview**, then left-click. [`SpawnMesh.xjs`](Resource/Script/SpawnMesh.xjs) spawns an entity using the template mesh and materials and gives it a dynamic rigid body with a box collider. Edit the script slot's `count`, `interval`, `mass`, `spawnPosition` and `halfExtent` fields to vary the result. Stop discards the spawned entities.
+- Open [`SpawnMeshDemo.xjscene`](Resource/Scenes/SpawnMeshDemo.xjscene), enter Play, focus **Game Preview**, then left-click. [`SpawnMesh.xjs`](Resource/Script/SpawnMesh.xjs) copies a direct Mesh Renderer's slots, not a Model instance hierarchy, and adds a dynamic rigid body with a box collider. Edit the script slot's `count`, `interval`, `mass`, `spawnPosition` and `halfExtent` fields to vary the result. Stop discards the spawned entities.
 
 ## Architecture
 
@@ -220,7 +230,7 @@ File -> Scanner / Importer -> Asset (CPU) -> Factory -> Render Resource (GPU)
 - `XJTransformComponent` keeps local TRS private, normalizes quaternion rotation and exposes degree-based XYZ Euler accessors (`Rx * Ry * Rz`). Checked setters return `XJTransformStatus`; failed writes are atomic.
 - World evaluation checks parent chains for cycles and non-finite values. GPU and picking consumers check float representability after double-precision evaluation.
 - Cameras use world position/rotation, local forward `-Z` and up `+Y`. View-matrix reads do not mutate ECS or orbit settings; Free/Orbit controllers submit checked world-pose changes.
-- Scene format **v4** stores local TRS and camera orbit mode/target/radius. Loading v2/v3 migrates legacy yaw/pitch camera poses to parent-relative transforms and rejects unrepresentable poses.
+- The scene writer emits **v5**, including model instance references. The reader accepts v2–v5; v2/v3 camera migration still converts legacy yaw/pitch poses to parent-relative transforms. Reading an older scene version does not convert old GLB Mesh references to Model instances.
 - `XJSystemScheduler` provides transactional Start/Stop, fixed-step updates with a per-frame cap, and safe-point callbacks for deferred runtime mutations. `XJInput` exposes keyboard/mouse held/pressed/released snapshots and axis queries.
 - The scheduler runs updates in `PrePhysics → Physics → PostPhysics → Default` order, preserving registration order within each phase. Creation still follows registration order and teardown reverses it.
 
@@ -250,12 +260,18 @@ File -> Scanner / Importer -> Asset (CPU) -> Factory -> Render Resource (GPU)
 ### Assets and editor ownership
 
 - Assets are CPU-side data; factories create GPU meshes, textures and materials. `.xjmeta` sidecars preserve asset handles/type/importer data, and the registry separates persistent from runtime-generated handles.
-- glTF 2.0 import merges triangle primitives into shared buffers with per-primitive index ranges, material slots and bounds; unsupported non-triangle modes are skipped. Meshes retain CPU position/index copies for picking.
+- [`XJModelAsset`](Core/Public/Asset/XJModelAsset.h) keeps parent links, node-local TRS, shared mesh references and model-space bounds. Import uses the GLB's default scene (or its first scene when none is marked default). Each imported mesh keeps triangle primitive ranges and CPU position/index copies for picking and Wireframe. Multiple nodes that reference the same source mesh reuse the imported mesh data.
 - `XJJsonIO` provides shared JSON readers and atomic writes. Scene serializers and instantiators convert between `.xjscene` assets and live ECS hierarchies.
 - `Src/main.cpp` creates `XJEditorApplication`; `XJEditorRuntime` owns workspace, play controller, viewport system, frame renderer, input bindings and UI host.
 - Views read ViewModels and submit requests/input snapshots. Controllers/Services apply mutations. `XJEditorTransformToolsController` publishes space settings and `XJEditorTransformGizmoViewModel`; the Gizmo render system consumes this display snapshot and publishes the actual `XJGizmoRenderedFrame` for interaction.
 - `XJGizmoInteractionController` validates the rendered frame's epoch, entity, space and settings revision before using it, then picks the operation-specific constraint. CPU picking tests double-sided triangles in reverse draw order, preferring exact hits with nearby pixel samples for thin handles. Move uses a frozen axis/drag plane, rotate accumulates unwrapped ring angles around the selected axis, and scale maps axis distance to a positive exponential factor. Every target goes through the scene controller/service's checked `XJGizmoTransformSnapshot` preview, which verifies entity, structure revision and parent pose before applying local or world TRS values, with one commit or rollback per drag.
 - `XJViewportRenderSurface` owns off-screen render targets and defers descriptor release on resize. `XJEditorLog` bridges spdlog into revision-based Console snapshots with clipped single-line rendering.
+
+#### Model persistence contract
+
+- A v5 scene stores the authored root Transform and `components.modelInstance` with the component UUID, a persistent `asset://7/<handle>` Model reference and an optional material reference. An ordinary Mesh Renderer still uses a Mesh reference (`asset://1/<handle>`). A Model root is not saved as a flattened Mesh Renderer.
+- [`XJSceneInstantiator`](Core/Private/Asset/Instantiation/XJSceneInstantiator.cpp) prepares model geometry and instantiates generated ECS children for scene load and Play. Generated nodes are excluded from scene snapshots and do not have persistent identities. Parent authored entities to the instance root, not to generated nodes.
+- For older project scenes that referenced a `.glb` as a Mesh, reassign it as a Model in the Inspector or recreate the instance from Content Browser. The bundled GLB metadata and scene references have been updated together. Changing only the scene version does not repair an `asset://1/...` reference to a reclassified GLB.
 
 ### Built-in scripting
 
@@ -377,6 +393,7 @@ Coverage includes:
 - Local/World acceptance behavior, field isolation, reflected/lossy scale, rejection feedback and Undo/Redo preservation.
 - Material upload state and viewport requests, capabilities and statistics.
 - `XJViewportDisplayTests` checks that a Game Wireframe request reaches the Game render target options without changing the Scene mode. This verifies controller routing, not rendered pixels.
+- `XJGltfImporterTests` covers accessor buffer boundaries and overflow, hierarchy and mesh sharing, transformed bounds, cyclic graph rejection, bundled GLB metadata/loading and omission of generated nodes from snapshots. Editor tests also cover the model renderer Inspector view and dependency checks before deleting assets.
 - CPU-only world-grid layout and Transform Gizmo geometry/frame calculations: nine unique handles, finite/non-degenerate triangle lists, geometry bounds, perspective scaling and invalid viewport height.
 - `XJTransformGizmoGeometryTests` also checks X-axis handle picking, invalid-frame rejection and drag math: X-axis motion, non-accumulating repeated calculations, view-aligned axis rejection, rotated Local X following its world direction, and continuous rotation unwrap across ±180°.
 - `XJGizmoTransactionTests` exercises the controller/service preview without a GPU: cancel restores the full pose with no history or dirty state, a committed scale drag creates exactly one Undo and Redo restores the final scale, a no-op commit preserves the existing Redo chain, World lossy scale preserves local reflection signs, and a negative World scale is rejected without history.
@@ -406,6 +423,7 @@ These tests do not replace manual Vulkan validation or visual viewport checks. P
 - FinalScreen and mesh Wireframe are available in Scene/Game Preview. Wireframe does not perform solid-surface occlusion or render non-triangle primitives; BaseColor, LinearDepth, WorldNormal and Lighting are not implemented as viewport modes.
 - The Windows SDK/DLL build setup still needs platform-specific adaptation for Linux/macOS.
 - Lit is basic forward lighting; full PBR, shadows, post-processing and skeletal animation are not implemented.
+- Model import supports binary `.glb` and static triangle geometry. It does not evaluate skins, morph targets or animation, import embedded glTF materials as editable engine materials, or support per-generated-node material overrides. Matrices that cannot be represented as local TRS, such as shear, are rejected. Physics `Render Mesh` and script `MeshRenderer.CopyFrom` use geometry on the entity itself; they do not merge a Model root's generated descendants.
 - Export/Package is not implemented; development runs depend on the project's source `Resource/` directory.
 - Resource ownership and larger-scene behavior still need continued validation. No fixed entity-count, loading-concurrency or frame-rate guarantees are made.
 
@@ -421,6 +439,7 @@ Status, not a release schedule:
 - [x] Scene-persisted physics components, Play queries and contacts, and scripted rigid-body spawning
 - [x] Per-shape Collider editing, project collision matrix, character controller and collision diagnostics
 - [x] Independent mesh Wireframe mode in Scene and Game Preview
+- [x] Hierarchical GLB Model instances, v5 scene references and asset deletion checks
 - [ ] Joint authoring and scene persistence
 - [ ] Gizmo plane/free movement, snapping, operation switching and multi-selection editing
 - [ ] BaseColor, LinearDepth, WorldNormal and Lighting viewport modes

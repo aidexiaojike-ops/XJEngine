@@ -1,4 +1,6 @@
 #include "Asset/Instantiation/XJSceneInstantiator.h"
+#include "Asset/XJAssetRegistry.h"
+#include "ECS/Component/XJSceneAssetComponents.h"
 #include "Asset/Serialization/XJSceneAssetSerializer.h"
 #include "Camera/XJCameraController.h"
 #include "Camera/XJCameraMath.h"
@@ -49,6 +51,48 @@ namespace
                 if (!std::isfinite(a[column][row]) || !std::isfinite(b[column][row]) ||
                     std::abs(a[column][row] - b[column][row]) > tolerance) return false;
         return true;
+    }
+
+    void TestModelRendererInspector(const std::filesystem::path& directory)
+    {
+        XJScene scene;
+        auto* root = scene.CreateEntityWithTransform("Dropped Plane");
+        auto& instance = root->AddComponent<XJModelInstanceComponent>();
+        instance.Model = {42, XJAssetType::Model};
+        instance.Material = {99, XJAssetType::Material};
+        const auto id = root->XJGetUUID();
+        auto* generated = scene.CreateEntityWithTransform("Plane geometry");
+        generated->AddComponent<XJGeneratedModelNodeComponent>().InstanceRoot = id;
+        const auto generatedId = generated->XJGetUUID();
+        auto* authored = scene.CreateEntityWithTransform("Authored");
+        root->XJAddChild(generated);
+        root->XJAddChild(authored);
+
+        auto details = XJEditorSceneService::BuildEntityDetailsView(scene, id, nullptr, {});
+        Check(details.Mesh.Valid && details.Mesh.MeshAsset == 42 && details.Mesh.MaterialSlots.size() == 1 &&
+              details.Mesh.MaterialSlots.front().MaterialAsset == 99, "model root exposes its renderer and material");
+        XJAssetRegistry registry;
+        XJSceneInstantiateContext context;
+        Check(!XJEditorSceneService::AddMeshRendererComponent(scene, id, 1, registry, context, {}, {}) &&
+              !root->HasComponent<XJMeshAssetRefComponent>(), "cannot add a second renderer to a dropped model");
+        const auto path = directory / "DuplicateRenderer.xjscene";
+        auto snapshot = XJSceneAssetSerializer::BuildFromScene(scene);
+        Check(XJSceneAssetSerializer::SaveToFile(*snapshot, path), "save model renderer");
+        nlohmann::json json;
+        { std::ifstream file(path); file >> json; }
+        for (auto& object : json["objects"])
+            if (object["components"].contains("modelInstance"))
+                object["components"]["meshRenderer"] = {{"mesh", "asset://1/536870914"}};
+        { std::ofstream file(path); file << json; }
+        auto loaded = XJSceneAssetSerializer::LoadFromFile(path);
+        const auto* data = loaded ? loaded->FindEntity(id) : nullptr;
+        Check(data && !data->HasMeshRenderer && data->ModelInstance && data->ModelInstance->Material.Handle == 99,
+              "reopen retains model material and suppresses the duplicate renderer");
+        std::filesystem::remove(path);
+        Check(XJEditorSceneService::DeleteComponent(scene, id, XJEditorComponentType::MeshRenderer) &&
+              root->IsValid() && !root->HasComponent<XJModelInstanceComponent>() &&
+              !scene.FindEntityByUUID(generatedId) && authored->XJGetParent() == root,
+              "remove renderer preserves root and authored child");
     }
 
     void TestInspectorTransformEditing()
@@ -449,7 +493,7 @@ namespace
             const auto savedPath = root / ("New" + std::to_string(version) + ".xjscene");
             Check(XJSceneAssetSerializer::SaveToFile(*saved, savedPath), "v4 scene saved");
             { std::ifstream file(savedPath); nlohmann::json output; file >> output;
-              Check(output["version"] == 4, "new scene version is 4"); }
+              Check(output["version"] == 5, "new scene version is 5"); }
             const auto reloaded = XJSceneAssetSerializer::LoadFromFile(savedPath);
             Check(reloaded != nullptr, "v4 scene reloaded");
             XJScene clone;
@@ -484,6 +528,7 @@ int main()
     TestCameraGizmoPicking();
     TestSceneMigration(root);
     TestInspectorTransformEditing();
+    TestModelRendererInspector(root);
     std::filesystem::remove(root);
     spdlog::info("Transform integration tests passed.");
     return EXIT_SUCCESS;
