@@ -213,6 +213,7 @@ namespace XJ
 
     void XJBaseMaterialSystem::OnRender(XJVulkanCommandBuffer cmdBuffer, XJRenderTarget *renderTarget)
     {
+        if (renderTarget && renderTarget->GetViewOptions().Mode == XJRenderViewMode::Wireframe) return;
         //entt::each
         // XJAppContext *kAppContext = XJApplication::XJGetAppContext();
         XJScene *scene = XJGetScene();

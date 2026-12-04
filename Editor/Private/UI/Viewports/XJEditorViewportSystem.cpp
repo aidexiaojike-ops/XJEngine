@@ -10,6 +10,7 @@
 #include "Render/System/XJSurfaceMaterialSystem.h"
 #include "Render/System/XJWorldGridMaterialSystem.h"
 #include "Render/System/XJSceneGizmoMaterialSystem.h"
+#include "Render/System/XJMeshWireframeMaterialSystem.h"
 #include "Render/System/XJDebugLineMaterialSystem.h"
 #include "UI/XJEditorUIState.h"
 #include "Render/System/XJTransformGizmoMaterialSystem.h"
@@ -93,6 +94,7 @@ namespace XJ
         mImpl->ScenePreview->AddMaterialSystem<XJSurfaceMaterialSystem>();
         mImpl->ScenePreview->AddMaterialSystem<XJWorldGridMaterialSystem>();
         mImpl->ScenePreview->AddMaterialSystem<XJSelectionOutlineMaterialSystem>(info.UIState);
+        mImpl->ScenePreview->AddMaterialSystem<XJMeshWireframeMaterialSystem>();
         mImpl->ScenePreview->AddMaterialSystem<XJSceneGizmoMaterialSystem>();
         mImpl->ScenePreview->AddMaterialSystem<XJDebugLineMaterialSystem>(&info.UIState->SceneWire);
         mImpl->ScenePreview->AddMaterialSystem<XJTransformGizmoMaterialSystem>(info.UIState);
@@ -112,6 +114,16 @@ namespace XJ
 
         mImpl->GamePreview->AddMaterialSystem<XJBaseMaterialSystem>();
         mImpl->GamePreview->AddMaterialSystem<XJSurfaceMaterialSystem>();
+        mImpl->GamePreview->AddMaterialSystem<XJMeshWireframeMaterialSystem>();
+        for (auto id : {XJEditorViewportId::Scene, XJEditorViewportId::Game})
+        {
+            if (auto* target = ResolveRenderTarget(id))
+            {
+                auto supported = target->GetViewCapabilities().Supported;
+                supported[static_cast<size_t>(XJRenderViewMode::Wireframe)] = true;
+                target->SetViewCapabilities(supported);
+            }
+        }
         if (info.UIState) mImpl->GamePreview->AddMaterialSystem<XJDebugLineMaterialSystem>(&info.UIState->PhysicsWire);
         mImpl->GamePreview->BindUIState(info.UIState);
 

@@ -25,7 +25,8 @@ namespace XJ
             {XJEditorRenderMode::BaseColor, XJRenderViewMode::BaseColor, "BaseColor"},
             {XJEditorRenderMode::LinearDepth, XJRenderViewMode::LinearDepth, "LinearDepth"},
             {XJEditorRenderMode::WorldNormal, XJRenderViewMode::WorldNormal, "WorldNormal"},
-            {XJEditorRenderMode::Lighting, XJRenderViewMode::Lighting, "Lighting"}
+            {XJEditorRenderMode::Lighting, XJRenderViewMode::Lighting, "Lighting"},
+            {XJEditorRenderMode::Wireframe, XJRenderViewMode::Wireframe, "Wireframe"}
         };
     }
 

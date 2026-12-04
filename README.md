@@ -22,6 +22,7 @@ XJEngine is an experimental C++20 game engine and editor built on Vulkan and EnT
 - [Quick Start](#quick-start)
 - [Build Configuration](#build-configuration)
 - [Editor Workflow](#editor-workflow)
+  - [Viewport render modes and wireframes](#viewport-render-modes-and-wireframes)
 - [Architecture](#architecture)
 - [Project Structure](#project-structure)
 - [API Examples](#api-examples)
@@ -45,6 +46,7 @@ XJEngine is an experimental C++20 game engine and editor built on Vulkan and EnT
 | **Local/World editing** | Scene toolbar space switch, Inspector numeric editing, rejection feedback, snapshot-based Undo/Redo |
 | **Transform Gizmo interaction** | Nine-part Local/World Gizmo with approximately constant screen size, handle picking, hover/active highlights and single-axis move, rotate and scale dragging with one-shot commit/cancel and Undo |
 | **Scene helpers** | Adaptive world grid, light and camera wireframes, selected-mesh outline, AABB + triangle and camera-wireframe picking, picked-surface orbit pivot |
+| **Viewport display** | Independent FinalScreen and mesh Wireframe modes for Scene/Game Preview; separate collision wireframe, performance stats and frame-time graph controls |
 | **Play mode** | Runtime scene cloning, Play/Pause/Resume/Stop, runtime inspection and script-slot mutations without editing the source scene |
 | **Physics** | Jolt simulation in Play; scene-persisted rigid bodies, compound colliders and character controllers; editable shapes, render-mesh collision, 32-layer collision matrix, queries, contact events and collision wireframes |
 | **Diagnostics** | spdlog-backed Console, viewport performance snapshots, frame history and material upload statistics |
@@ -169,7 +171,20 @@ Operation behavior:
 - Scene Preview draws a world grid with adaptive **1/2/5-series spacing**, at least **1 meter**, X/Z coordinate labels, ticks, spacing text and edge fading.
 - The grid uses depth testing but does not write depth. Layout follows the camera and viewport; invalid camera poses skip the grid rather than reuse a cached view.
 - Grid, light and camera wireframes, the selected-mesh outline and Transform Gizmos are Scene-only helpers; Game Preview renders without these editor passes. Hierarchy can create an empty entity or a Camera entity.
-- Only the **Final** render-view mode is implemented. BaseColor, LinearDepth, WorldNormal and Lighting controls remain capability-disabled.
+
+### Viewport render modes and wireframes
+
+Open **Display → Rendering Mode** in **Scene Preview** or **Game Preview**. The mode is set per viewport, so you can inspect mesh topology in Scene while keeping the shaded view in Game, or switch only Game to Wireframe during Play. This is a display setting; it does not change materials, mesh assets, the saved scene or simulation.
+
+| Control | What it shows | When to use it |
+|---------|---------------|----------------|
+| **FinalScreen** (render mode) | Normal shaded rendering through the Base and Surface material systems | Check materials and lighting, or return to the default view |
+| **Wireframe** (render mode) | Edges of render-mesh triangles, including internal triangulation; replaces the normal filled mesh draws in that viewport | Inspect imported topology, triangulation and submeshes |
+| **Collision wireframe** (separate checkbox) | Physics shapes, not the render mesh; can be overlaid in either render mode | Compare colliders with the visible geometry, or inspect live collision shapes in Game during Play |
+
+**Quick check:** Open a scene with a mesh, such as [`SpawnMeshDemo.xjscene`](Resource/Scenes/SpawnMeshDemo.xjscene). Switch Scene to **Wireframe** and leave Game on **FinalScreen**. Look for triangle diagonals on the mesh; Game should remain shaded. To compare shapes, open [`PlayerMove.xjscene`](Resource/Scenes/PlayerMove.xjscene), enable **Collision wireframe** in Game and enter Play. A collider and the corresponding mesh need not have the same edges. Select **FinalScreen** again to restore filled draws; uncheck the collision overlay separately.
+
+Scene grid, selection outlines, light/camera helpers and Transform Gizmos remain separate passes and can still be visible in Wireframe mode. The mesh pass depth-tests its lines against existing depth but does not write depth or draw a filled mesh depth prepass. Back-side edges can therefore remain visible; this is a topology view, not hidden-line rendering or a silhouette-only view. **BaseColor**, **LinearDepth**, **WorldNormal** and **Lighting** are still disabled.
 
 ### Play mode and scripts
 
@@ -224,6 +239,13 @@ File -> Scanner / Importer -> Asset (CPU) -> Factory -> Render Resource (GPU)
 - `Unlit.schema` and `Lit.schema` share the surface runtime. Lit supports base color/albedo texture, specular strength and shininess with forward directional/point/spot lighting; this is not a full PBR renderer.
 - Shared `XJFrameUbo` and `XJLightUbo` carry camera/frame data and **one directional, up to eight point and eight spot lights**. Lights persist type, enabled state, color, intensity, range and cone angles.
 - Material instance IDs and parameter/resource revisions synchronize per-frame-slot uploads. Descriptor pools expand on demand; factory caches use weak references and reuse expired material slots.
+
+#### Mesh Wireframe render path
+
+1. The Display menu submits a viewport request. [`XJEditorViewportDisplayController`](Editor/Private/Controllers/XJEditorViewportDisplayController.cpp) checks the target's capabilities and applies the mode through `XJRenderViewOptions`; Scene and Game advertise Wireframe independently.
+2. The Base and Surface material systems skip their normal draws for a Wireframe target. [`XJMeshWireframeMaterialSystem`](Editor/Private/Render/System/XJMeshWireframeMaterialSystem.cpp) visits active entities with a valid world Transform and draws the mesh submeshes referenced by their Base/Surface slots.
+3. The first draw for a source mesh in a viewport builds indexed line geometry from CPU positions and triangle indices. It removes self-edges and deduplicates undirected edges **within each submesh** (not across submesh boundaries or between distinct vertex indices at the same position). The viewport's wireframe system caches the generated mesh without keeping the source mesh alive.
+4. [`XJEditorLineMaterialSystem`](Editor/Private/Render/System/XJEditorLineMaterialSystem.cpp) supplies the shared Vulkan `LINE_LIST` pipeline for mesh edges and Scene light/camera gizmos, using the existing `EditorLightGizmo` shaders. It passes the per-draw MVP and line color as push constants. This path does not switch polygon rasterization to `LINE` or require `fillModeNonSolid` for the wireframe.
 
 ### Assets and editor ownership
 
@@ -354,6 +376,7 @@ Coverage includes:
 - Quaternion/TRS math, parent inheritance, failed-write atomicity, camera controls/read-only queries, world lighting/picking/bounds and scene v2/v3-to-v4 migration.
 - Local/World acceptance behavior, field isolation, reflected/lossy scale, rejection feedback and Undo/Redo preservation.
 - Material upload state and viewport requests, capabilities and statistics.
+- `XJViewportDisplayTests` checks that a Game Wireframe request reaches the Game render target options without changing the Scene mode. This verifies controller routing, not rendered pixels.
 - CPU-only world-grid layout and Transform Gizmo geometry/frame calculations: nine unique handles, finite/non-degenerate triangle lists, geometry bounds, perspective scaling and invalid viewport height.
 - `XJTransformGizmoGeometryTests` also checks X-axis handle picking, invalid-frame rejection and drag math: X-axis motion, non-accumulating repeated calculations, view-aligned axis rejection, rotated Local X following its world direction, and continuous rotation unwrap across ±180°.
 - `XJGizmoTransactionTests` exercises the controller/service preview without a GPU: cancel restores the full pose with no history or dirty state, a committed scale drag creates exactly one Undo and Redo restores the final scale, a no-op commit preserves the existing Redo chain, World lossy scale preserves local reflection signs, and a negative World scale is rejected without history.
@@ -365,10 +388,14 @@ Coverage includes:
 
 These tests do not replace manual Vulkan validation or visual viewport checks. Preview transactions are covered at controller/service level; viewport input capture, cancellation triggers and lifecycle paths still need manual integration checks.
 
+**Wireframe visual checklist:** Switch each viewport independently in Edit and Play, return to FinalScreen, and toggle Collision wireframe separately. Check a multi-submesh mesh, an inactive entity, and a viewport resize. Expect mesh edges only for the active mesh in the chosen Wireframe viewport, Fill restored on FinalScreen, and no change to collider visibility unless the collision toggle changes.
+
 ## Performance and Diagnostics
 
 - Viewport overlays show completed-frame time/FPS, script CPU time and active instances, draw calls and material uploads, with a **128-sample frame history**. These snapshots are not GPU timing measurements or a performance guarantee.
 - Existing optimizations include UUID indexing, revision-based ViewModel/Console refresh, material/texture/pipeline reuse, per-frame-slot upload tracking and reusable script execution scratch storage.
+- Wireframe can incur CPU edge generation and a buffer upload on first use in each viewport. Repeated draws reuse cached line geometry. Use **Display → Performance stats** to compare draw calls in the same view; fewer material draws do not imply lower GPU time.
+- If no mesh lines appear, check that the viewport has a valid camera and an active mesh with triangle indices and a Base/Surface slot. To isolate the issue, turn off **Collision wireframe**, switch back to **FinalScreen**, and confirm the mesh is visible there. If neither view draws as expected, check the Console and the generated shader files, including `EditorLightGizmo.vert.spv` and `EditorLightGizmo.frag.spv`.
 - Diagnostics use **spdlog** and the editor Console. Normal statistics collection does not rely on per-frame info/debug logging.
 - For startup/resource failures, check SDK resolution, GPU drivers, project-root selection and generated `.spv` files. For script input, check Game/application focus and Play state first.
 
@@ -376,7 +403,7 @@ These tests do not replace manual Vulkan validation or visual viewport checks. P
 
 - Gizmo editing is limited to one handle and one entity per drag. Plane/free movement, multi-axis handles, snapping, numeric entry during a drag, a Move/Rotate/Scale operation switch and multi-selection editing are not implemented. Rotation requires a sufficiently visible ring, and nearly view-aligned move/scale axes require a different viewing angle. Scale factors stay positive, so drag-scaling cannot cross zero or flip local reflection signs.
 - The editor simulates physics only during Play. Inspector does not author raw geometry for convex hulls, triangle meshes or heightfields. Joints have no Inspector controls or scene persistence. Static planes are available through the C++ world API, not as ECS collider shapes; sphere sweeps are C++-only.
-- Only Final viewport rendering is implemented; diagnostic render modes remain unavailable.
+- FinalScreen and mesh Wireframe are available in Scene/Game Preview. Wireframe does not perform solid-surface occlusion or render non-triangle primitives; BaseColor, LinearDepth, WorldNormal and Lighting are not implemented as viewport modes.
 - The Windows SDK/DLL build setup still needs platform-specific adaptation for Linux/macOS.
 - Lit is basic forward lighting; full PBR, shadows, post-processing and skeletal animation are not implemented.
 - Export/Package is not implemented; development runs depend on the project's source `Resource/` directory.
@@ -393,9 +420,10 @@ Status, not a release schedule:
 - [x] Gizmo handle picking/highlights and Local/World single-axis move, rotate and scale dragging with commit/cancel
 - [x] Scene-persisted physics components, Play queries and contacts, and scripted rigid-body spawning
 - [x] Per-shape Collider editing, project collision matrix, character controller and collision diagnostics
+- [x] Independent mesh Wireframe mode in Scene and Game Preview
 - [ ] Joint authoring and scene persistence
 - [ ] Gizmo plane/free movement, snapping, operation switching and multi-selection editing
-- [ ] Additional viewport render modes
+- [ ] BaseColor, LinearDepth, WorldNormal and Lighting viewport modes
 - [ ] PBR, shadows and post-processing
 - [ ] Animation and broader core/render integration tests
 - [ ] Standalone asset packaging and non-Windows build support

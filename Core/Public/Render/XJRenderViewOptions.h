@@ -14,6 +14,7 @@ namespace XJ
         LinearDepth,
         WorldNormal,
         Lighting,
+        Wireframe,
         Count
     };
 
