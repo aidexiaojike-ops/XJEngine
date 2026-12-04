@@ -22,6 +22,7 @@ XJEngine 是一个基于 Vulkan 和 EnTT 的实验性 C++20 游戏引擎与编�
 - [快速开始](#快速开始)
 - [构建配置](#构建配置)
 - [编辑器工作流](#编辑器工作流)
+  - [视口渲染模式与线框](#视口渲染模式与线框)
 - [引擎架构](#引擎架构)
 - [项目结构](#项目结构)
 - [API 示例](#api-示例)
@@ -45,6 +46,7 @@ XJEngine 是一个基于 Vulkan 和 EnTT 的实验性 C++20 游戏引擎与编�
 | **Local/World 编辑** | Scene 工具栏坐标空间切换、Inspector 数值编辑、拒绝反馈、基于快照的 Undo/Redo |
 | **Transform Gizmo 交互** | 九部件 Local/World Gizmo、近似固定屏幕尺寸、手柄拾取、悬停/活动高亮，以及可一次性提交/取消并进入 Undo 的单轴移动、旋转和缩放拖拽 |
 | **Scene 辅助显示** | 自适应世界网格、灯光与相机线框、选中 Mesh 轮廓、AABB + 三角形及相机线框拾取、以命中表面点为轨道旋转中心 |
+| **视口显示** | Scene/Game Preview 独立选择 FinalScreen 或网格 Wireframe；碰撞线框、性能统计与帧时间曲线分别控制 |
 | **Play 模式** | 运行时场景克隆、Play/Pause/Resume/Stop、运行时检查与脚本槽修改，不直接编辑源场景 |
 | **物理** | Play 中的 Jolt 模拟；场景持久化刚体、复合碰撞体和角色控制器；支持形状编辑、渲染网格碰撞、32 层碰撞矩阵、查询、接触事件与碰撞线框 |
 | **诊断** | 基于 spdlog 的 Console、视口性能快照、帧历史与材质上传统计 |
@@ -169,7 +171,20 @@ Windows 下用户 UI 状态跟随可执行文件目录，不依赖启动工作�
 - Scene Preview 绘制自适应 **1/2/5 系列格距**的世界网格，最小 **1 米**，包含 X/Z 坐标标签、刻线、格距说明和边缘淡出。
 - 网格启用深度测试但不写深度。布局随相机和视口变化；相机姿态无效时跳过网格，不复用缓存视图。
 - 世界网格、灯光与相机线框、选中 Mesh 轮廓和 Transform Gizmo 均为 Scene 专用辅助显示，Game Preview 不包含这些编辑器通道。Hierarchy 可创建空实体或 Camera 实体。
-- 当前仅实现 **Final** 视图模式，BaseColor、LinearDepth、WorldNormal 和 Lighting 仍按能力禁用。
+
+### 视口渲染模式与线框
+
+在 **Scene Preview** 或 **Game Preview** 打开 **Display → Rendering Mode**。两者独立设置，可以在 Scene 检查网格拓扑，同时让 Game 保持着色显示，也可以在 Play 中只切换 Game。切换只影响视口显示，不修改材质、网格资产、场景文件或物理模拟。
+
+| 控件 | 显示内容 | 适用场景 |
+|------|----------|----------|
+| **FinalScreen**（渲染模式） | 通过 Base 和 Surface 材质系统正常着色 | 检查材质和光照，或恢复默认显示 |
+| **Wireframe**（渲染模式） | 用渲染网格的三角形边替代该视口的常规填充绘制，包含内部三角剖分边 | 检查导入网格的拓扑、三角剖分和子网格 |
+| **Collision wireframe**（独立复选框） | 显示物理碰撞形状，不是渲染网格；可叠加在以上任一模式上 | 对比碰撞体与模型外形，或在 Play 中查看 Game 里的实时碰撞形状 |
+
+**快速验证：** 打开包含网格的场景，例如 [`SpawnMeshDemo.xjscene`](Resource/Scenes/SpawnMeshDemo.xjscene)。将 Scene 切到 **Wireframe**，Game 保持 **FinalScreen**；Scene 中应能看到三角形边，Game 则仍显示着色结果。要对比碰撞形状，可打开 [`PlayerMove.xjscene`](Resource/Scenes/PlayerMove.xjscene)，在 Game 打开 **Collision wireframe** 后进入 Play。碰撞体的边不一定与模型的边重合。切回 **FinalScreen** 恢复填充绘制；碰撞线框需要单独关闭。
+
+世界网格、选中轮廓、灯光与相机辅助线及 Transform Gizmo 各有独立渲染通道，切换到 Wireframe 后仍可显示。网格线框会对已有深度做测试，但不写深度，也不先绘制填充网格来遮挡背面的线，因此背面边缘可能可见。它用于检查拓扑，不是消隐线框，也不是只显示外轮廓。**BaseColor**、**LinearDepth**、**WorldNormal** 和 **Lighting** 仍处于禁用状态。
 
 ### Play 模式与脚本
 
@@ -224,6 +239,13 @@ File -> Scanner / Importer -> Asset (CPU) -> Factory -> Render Resource (GPU)
 - `Unlit.schema` 与 `Lit.schema` 共用 Surface 运行时。Lit 支持基础颜色/Albedo 纹理、高光强度、光泽度与方向光/点光/聚光灯前向光照，尚不是完整 PBR 渲染器。
 - 共享 `XJFrameUbo`、`XJLightUbo` 提供相机/帧数据及 **1 个方向光、最多 8 个点光和 8 个聚光灯**。灯光持久化类型、启用状态、颜色、强度、范围和锥角。
 - 材质实例 ID 与参数/资源修订号控制逐 frame slot 上传同步；描述符池按需扩容，工厂缓存使用弱引用并复用过期材质槽。
+
+#### 网格线框渲染流程
+
+1. Display 菜单提交视口请求；[`XJEditorViewportDisplayController`](Editor/Private/Controllers/XJEditorViewportDisplayController.cpp) 校验目标能力，再通过 `XJRenderViewOptions` 应用模式。Scene 和 Game 各自声明对 Wireframe 的支持。
+2. 当目标是 Wireframe 时，Base 和 Surface 材质系统跳过常规绘制。[`XJMeshWireframeMaterialSystem`](Editor/Private/Render/System/XJMeshWireframeMaterialSystem.cpp) 遍历启用且世界 Transform 有效的实体，绘制 Base/Surface 材质槽引用的子网格。
+3. 某个源网格在视口首次绘制时，从 CPU 顶点位置和三角形索引生成线段索引。跳过两个端点索引相同的边，并在**同一子网格内**对无向边去重；不跨子网格去重，也不合并位置相同但索引不同的顶点。线框系统缓存生成的网格，但不会延长源网格的生命周期。
+4. [`XJEditorLineMaterialSystem`](Editor/Private/Render/System/XJEditorLineMaterialSystem.cpp) 为网格边和 Scene 的灯光/相机辅助线提供共用的 Vulkan `LINE_LIST` 管线，复用 `EditorLightGizmo` Shader，并通过 Push Constants 传入每次绘制的 MVP 和颜色。线框不通过 `LINE` 多边形光栅化，也不依赖 `fillModeNonSolid`。
 
 ### 资产与编辑器所有权
 
@@ -354,6 +376,7 @@ ctest --test-dir build -C Release --output-on-failure
 - 四元数/TRS 数学、父级继承、失败写入原子性、相机控制/只读查询、世界空间灯光/拾取/包围盒与场景 v2/v3 → v4 迁移。
 - Local/World 验收行为、字段隔离、反射/有损缩放、拒绝反馈与 Undo/Redo 保留。
 - 材质上传状态和视口请求、能力与统计。
+- `XJViewportDisplayTests` 验证 Game 的 Wireframe 请求会写入 Game 的渲染选项，并保持 Scene 模式不变；该测试覆盖控制器的请求路由，不验证画面像素。
 - 无需 GPU 的世界网格布局、Transform Gizmo 几何与帧计算：九个唯一手柄、有限且非退化的三角形列表、几何边界、透视尺寸调整与无效视口高度。
 - `XJTransformGizmoGeometryTests` 还验证 X 轴手柄拾取、无效帧拒绝与拖拽数学：沿 X 轴移动、重复计算不累积、正对视线轴拒绝、旋转后的 Local X 跟随其世界方向，以及跨越 ±180° 的连续旋转展开。
 - `XJGizmoTransactionTests` 在无 GPU 环境下直接驱动 Controller/Service 预览事务：取消完整恢复姿态且不产生历史或 dirty；一次缩放拖动提交只创建一条 Undo，Redo 恢复最终缩放；无变化提交保留原有 Redo 链；World 有损缩放保留本地反射符号；负 World 缩放被拒绝且不写历史。
@@ -365,10 +388,14 @@ ctest --test-dir build -C Release --output-on-failure
 
 这些测试不能替代手动 Vulkan 验证或视口视觉检查。预览事务已有 Controller/Service 级覆盖；视口输入占用、取消触发条件和生命周期路径仍需手动集成检查。
 
+**线框画面验收：** 在 Edit 和 Play 中分别切换两个视口，再切回 FinalScreen，并独立开关 Collision wireframe。检查多子网格模型、停用实体和视口尺寸变化：网格边只应出现在选了 Wireframe 的视口中，停用实体不应绘制，切回 FinalScreen 应恢复填充，碰撞线框则只受自己的开关控制。
+
 ## 性能与诊断
 
 - 视口叠层显示已完成帧耗时/FPS、脚本 CPU 时间与活动实例数、Draw Call 和材质上传，保留 **128 个帧历史采样**；这些快照不是 GPU 计时或性能保证。
 - 已有优化包括 UUID 索引、按修订号刷新 ViewModel/Console、材质/纹理/管线复用、逐 frame slot 上传跟踪与可复用的脚本执行 scratch 存储。
+- 每个视口首次使用某个网格的 Wireframe 时，需要在 CPU 上生成边并上传缓冲；后续绘制复用缓存。可用 **Display → Performance stats** 比较同一视图的 Draw Call，但材质绘制减少不代表 GPU 耗时一定下降。
+- 看不到网格线时，先确认视口有有效相机，实体已启用，并且 Base/Surface 材质槽引用了带三角形索引的网格。关闭 **Collision wireframe**，切回 **FinalScreen** 确认模型可见。若显示仍异常，查看 Console 和构建生成的 Shader 文件，包括 `EditorLightGizmo.vert.spv` 与 `EditorLightGizmo.frag.spv`。
 - 诊断使用 **spdlog** 与编辑器 Console，常规统计采集不依赖逐帧 info/debug 日志。
 - 启动或资源失败时先检查 SDK 解析、显卡驱动、项目根目录与生成的 `.spv`；脚本无输入时先检查 Game/应用焦点和 Play 状态。
 
@@ -376,7 +403,7 @@ ctest --test-dir build -C Release --output-on-failure
 
 - Gizmo 编辑每次拖动仅限一个手柄和一个实体。平面/自由移动、多轴手柄、吸附、拖动中数值输入、Move/Rotate/Scale 操作切换和多选编辑尚未实现。旋转需要旋转环有足够可见度，移动/缩放轴接近正对视线时需要调整视角。缩放倍率始终为正，拖拽缩放不能穿过零或翻转本地反射符号。
 - 编辑器仅在 Play 中运行物理模拟。Inspector 不支持直接编辑凸包、三角网格或高度场的原始几何数据。关节尚无 Inspector 控件，不随场景保存。静态平面由底层 C++ 物理世界提供，不是 ECS 碰撞体类型；球形扫掠暂无脚本接口。
-- 仅实现 Final 视口渲染，诊断渲染模式尚不可用。
+- Scene/Game Preview 支持 FinalScreen 和网格 Wireframe。网格线框不会用填充面遮挡背面边缘，也不绘制非三角形图元；BaseColor、LinearDepth、WorldNormal 和 Lighting 视口模式尚未实现。
 - Windows SDK/DLL 构建流程仍需针对 Linux/macOS 适配。
 - Lit 为基础前向光照；完整 PBR、阴影、后处理和骨骼动画尚未实现。
 - Export/Package 尚未实现，开发运行依赖项目源 `Resource/` 目录。
@@ -393,9 +420,10 @@ ctest --test-dir build -C Release --output-on-failure
 - [x] Gizmo 手柄拾取/高亮与可提交/取消的 Local/World 单轴移动、旋转和缩放拖拽
 - [x] 场景持久化物理组件、Play 中的查询与接触事件、脚本生成刚体
 - [x] Inspector 逐项编辑 Collider 形状、项目碰撞矩阵、角色控制器和碰撞诊断
+- [x] Scene/Game Preview 独立的网格 Wireframe 模式
 - [ ] 编辑器关节配置与场景保存
 - [ ] Gizmo 平面/自由移动、吸附、操作切换与多选编辑
-- [ ] 更多视口渲染模式
+- [ ] BaseColor、LinearDepth、WorldNormal 和 Lighting 视口模式
 - [ ] PBR、阴影与后处理
 - [ ] 动画与更广泛的核心/渲染集成测试
 - [ ] 独立资产打包与非 Windows 构建支持

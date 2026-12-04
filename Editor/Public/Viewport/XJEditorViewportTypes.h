@@ -20,7 +20,8 @@ namespace XJ
         BaseColor,
         LinearDepth,
         WorldNormal,
-        Lighting
+        Lighting,
+        Wireframe
     };
 }
 

@@ -32,6 +32,7 @@ namespace
             for (auto& capabilities : Capabilities)
             {
                 capabilities.Available = true;
+                capabilities.Renderer.Supported[static_cast<size_t>(XJ::XJRenderViewMode::Wireframe)] = true;
                 capabilities.Renderer.Supported[static_cast<size_t>(XJ::XJRenderViewMode::BaseColor)] = true;
             }
         }
@@ -86,6 +87,11 @@ namespace
         Check(state.ViewportDisplays[gameIndex].Settings.ShowPerformance &&
               !state.ViewportDisplays[sceneIndex].Settings.ShowPerformance,
               "viewport preferences are independent");
+
+        state.ViewportRequests.push_back({game, XJ::XJSetViewportRenderMode{XJ::XJEditorRenderMode::Wireframe}});
+        controller.ProcessRequests();
+        Check(service.Options[gameIndex].Mode == XJ::XJRenderViewMode::Wireframe &&
+              service.Options[sceneIndex].Mode == XJ::XJRenderViewMode::Final, "wireframe affects only the requested viewport");
 
         state.ViewportRequests.push_back({game, XJ::XJSetViewportRenderMode{XJ::XJEditorRenderMode::BaseColor}});
         controller.ProcessRequests();

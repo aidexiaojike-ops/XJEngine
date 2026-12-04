@@ -49,6 +49,7 @@ namespace XJ
     }
     void XJSurfaceMaterialSystem::OnRender(XJVulkanCommandBuffer cmdBuffer, XJRenderTarget* renderTarget) 
     {
+        if (renderTarget && renderTarget->GetViewOptions().Mode == XJRenderViewMode::Wireframe) return;
         XJScene *scene = XJGetScene();
 
         if(!scene){return;}//如果场景不存在，直接返回
