@@ -16,6 +16,7 @@ namespace XJ
         RigidBody,   
         Collider,
         CharacterController,
+        PhysicsJoint,
     };
 }
 

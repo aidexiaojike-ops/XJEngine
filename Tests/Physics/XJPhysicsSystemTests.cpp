@@ -4,11 +4,14 @@
 #include "ECS/Component/XJCharacterControllerComponent.h"
 #include "ECS/Component/XJRigidBodyComponent.h"
 #include "ECS/Component/XJTransformComponent.h"
+#include "ECS/Component/XJPhysicsJointComponent.h"
 #include "ECS/XJEntity.h"
 #include "ECS/XJScene.h"
 
 #include <spdlog/spdlog.h>
-
+#include <glm/gtc/constants.hpp>
+#include <glm/gtc/quaternion.hpp>
+#include <algorithm>
 #include <glm/glm.hpp>
 
 #include <cmath>
@@ -39,6 +42,87 @@ namespace
 
         auto& collider = entity.AddComponent<XJ::XJColliderComponent>();
         collider.Shapes.push_back(shape);
+    }
+    void TestJointRebinding()
+    {
+        using namespace XJ;
+        XJScene scene;
+        auto* a = scene.CreateEntityWithTransform("Owner");
+        auto* b = scene.CreateEntityWithTransform("First");
+        auto* c = scene.CreateEntityWithTransform("Second");
+        c->GetComponent<XJTransformComponent>().SetLocalPosition({4,0,0});
+        for (auto* e : {a, b, c}) AddBoxCollider(*e, glm::vec3(.1f), true);
+        auto& body = a->AddComponent<XJRigidBodyComponent>();
+        body.MotionType = XJMotionType::Dynamic;
+        body.AllowSleep = false;
+        auto& first = a->AddComponent<XJPhysicsJointComponent>().Settings;
+        first.Type = XJPhysicsJointType::Point;
+        first.OtherEntity = b->XJGetUUID();
+        XJPhysicsWorldConfig config;
+        config.Gravity = {0,0,0};
+        XJPhysicsSystem physics(scene, config);
+        physics.OnCreate();
+        const auto expectAnchor = [&](double x) {
+            for (int i = 0; i < 120; ++i) physics.OnFixedUpdate(kFixedDeltaTime);
+            glm::dvec3 position;
+            Check(a->GetComponent<XJTransformComponent>().ReadWorldPosition(position) == XJTransformStatus::Success &&
+                  std::abs(position.x - x) < .05, "joint uses current target and component");
+        };
+        expectAnchor(0);
+        first.OtherEntity = c->XJGetUUID();
+        expectAnchor(4);
+        a->RemoveComponent<XJPhysicsJointComponent>();
+        auto& replacement = a->AddComponent<XJPhysicsJointComponent>().Settings;
+        replacement.Type = XJPhysicsJointType::Point;
+        replacement.OtherEntity = c->XJGetUUID();
+        replacement.LocalAnchorB = {2,0,0};
+        expectAnchor(6);
+        physics.OnDestroy();
+    }
+
+    void TestRotatedDoorHinge() 
+    {
+        using namespace XJ;
+        XJScene scene;
+        auto* group = scene.CreateEntityWithTransform("Assembly");
+        auto* door = scene.CreateEntityWithTransform("Door");
+        auto* frame = scene.CreateEntityWithTransform("Frame");
+        group->XJAddChild(door); group->XJAddChild(frame);
+        auto& g = group->GetComponent<XJTransformComponent>();
+        Check(g.SetLocalTRSEuler({7,3,-2}, {0,0,90}, {1,1,1}) == XJTransformStatus::Success, "rotate assembly");
+        door->GetComponent<XJTransformComponent>().SetLocalPosition({1,0,0});
+        frame->GetComponent<XJTransformComponent>().SetLocalPosition({-.3,0,0});
+        AddBoxCollider(*door, {.92f,.12f,.1f});
+        AddBoxCollider(*frame, {.05f,.05f,.05f}); // Collider-only -> static body
+        auto& rb = door->AddComponent<XJRigidBodyComponent>();
+        rb.MotionType = XJMotionType::Dynamic;
+        rb.AllowSleep = false;
+        auto& s = door->AddComponent<XJPhysicsJointComponent>().Settings;
+        s.OtherEntity = frame->XJGetUUID(); s.Type = XJPhysicsJointType::Hinge;
+        s.LocalAnchorA = {-1,0,0}; s.LocalAnchorB = {.3f,0,0};
+        s.LocalAxisA = {0,1,0}; s.LocalNormalA = {1,0,0};
+        s.LimitMinRadians = 0.f; s.LimitMaxRadians = glm::radians(60.f);
+
+        XJPhysicsWorldConfig cfg;
+        cfg.Gravity = {0,0,-9.81}; // 初始力臂为世界 +Y，铰链轴为世界 -X
+        XJPhysicsSystem physics(scene, cfg);
+        physics.OnCreate();
+        const glm::dvec3 pivot{7,3,-2}, initialRadial{0,1,0}, worldAxis{-1,0,0};
+        double peak = 0, finalAngle = 0;
+        for (int i = 0; i < 240; ++i) {
+            physics.OnFixedUpdate(kFixedDeltaTime);
+            XJTransformWorldState w;
+            Check(door->GetComponent<XJTransformComponent>().EvaluateWorld(w) == XJTransformStatus::Success, "read door pose");
+            glm::dvec3 hingePoint{w.Matrix * glm::dvec4(s.LocalAnchorA, 1.0)};
+            Check(glm::length(hingePoint - pivot) < .04, "door edge stays at rotated frame pivot");
+            glm::dvec3 radial = glm::normalize(glm::dvec3{w.Matrix[3]} - pivot);
+            Check(std::abs(glm::dot(radial, worldAxis)) < .04, "rotation stays in the hinge plane");
+            finalAngle = std::atan2(glm::dot(worldAxis, glm::cross(initialRadial, radial)), glm::dot(initialRadial, radial));
+            peak = std::max(peak, finalAngle);
+        }
+        Check(physics.GetStatistics().BodyCount == 2, "both door bodies exist");
+        Check(peak <= glm::radians(65.0) && finalAngle >= glm::radians(55.0), "door moves and stops near +60 degrees");
+        physics.OnDestroy();
     }
 
     // 静态地面 + 动态箱子，跑 120 步看是否落地
@@ -287,6 +371,8 @@ int main()
     TestTeleportApplied();
     TestEntityDestroyRemovesBody();
     TestRepeatedCreateDestroy();
+    TestRotatedDoorHinge();
+    TestJointRebinding();
 
     spdlog::info("XJPhysicsSystemTests passed");
     return EXIT_SUCCESS;

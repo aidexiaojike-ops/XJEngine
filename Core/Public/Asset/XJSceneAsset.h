@@ -5,6 +5,7 @@
 
 #include "Asset/XJAsset.h"
 #include "Physics/XJCharacterSettings.h"
+#include "Physics/XJJointSettings.h"
 #include "Script/Bytecode/XJScriptBytecode.h"
 #include <unordered_map>
 #include "Asset/XJAssetRef.h"
@@ -153,6 +154,13 @@ namespace XJ
         XJAssetRef Material;
     };
 
+    struct XJSceneJointData
+    {
+        XJUUID UUID{0};          // 组件身份，不是门的 UUID
+        XJJointSettings Settings;
+        
+    };
+
     struct XJSceneEntityData//场景 资产的entity
     {
         bool ActiveSelf = true;
@@ -186,6 +194,8 @@ namespace XJ
         XJSceneColliderData Collider;
         
         std::optional<XJSceneModelInstanceData> ModelInstance;
+          // XJSceneEntityData 成员：无值 = 实体没有 Joint，有值但目标为 0 = 已加组件，尚未连接。
+        std::optional<XJSceneJointData> Joint;
     };
 
     class XJSceneAsset : public XJAsset
@@ -197,6 +207,7 @@ namespace XJ
 
             XJSceneEntityData* FindEntity(XJUUID uuid);//根据 UUID 查找实体
             const XJSceneEntityData* FindEntity(XJUUID uuid) const;
+            bool ValidateJoints() const;
     };
     
 }

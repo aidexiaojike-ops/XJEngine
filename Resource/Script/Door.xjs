@@ -1,0 +1,9 @@
+class DoorPush : ScriptBehaviour
+{
+    public:
+        void OnFixedUpdate(float dt)
+        {
+            float push = Input.GetAxis("Horizontal");
+            RigidBody.AddForce(Entity.Self(), Vec3(0.0f, 0.0f, push * 20.0f));
+        }
+}

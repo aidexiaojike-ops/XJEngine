@@ -5,6 +5,7 @@
 #include "Camera/XJCameraController.h"
 #include "Camera/XJCameraMath.h"
 #include "ECS/Component/XJCameraComponent.h"
+#include "ECS/Component/XJPhysicsJointComponent.h"
 #include "ECS/Component/XJTransformComponent.h"
 #include "ECS/XJEntity.h"
 #include "ECS/XJReservedUUID.h"
@@ -456,6 +457,23 @@ namespace
               "hidden preview camera is excluded from picking");
     }
 
+    void TestDeleteJointTargetSubtree()
+    {
+        XJScene scene;
+        auto* door = scene.CreateEntityWithUUIDAndTransform(101, "Door");
+        auto* group = scene.CreateEntityWithUUIDAndTransform(202, "Group");
+        auto* frame = scene.CreateEntityWithUUIDAndTransform(303, "Frame");
+        group->XJAddChild(frame);
+        door->AddComponent<XJPhysicsJointComponent>().Settings.OtherEntity = 303;
+        const auto before = XJSceneAssetSerializer::BuildFromScene(scene);
+        XJEditorSceneService::DeleteEntities(scene, {202, 303});
+        Check(!scene.FindEntityByUUID(202) && !scene.FindEntityByUUID(303), "selected subtree deleted");
+        Check(door->GetComponent<XJPhysicsJointComponent>().Settings.OtherEntity == 0, "surviving joint disconnected");
+        Check(before && XJSceneInstantiator::Instantiate(*before, scene), "restore pre-delete snapshot");
+        Check(scene.FindEntityByUUID(303) && scene.FindEntityByUUID(101)->GetComponent<XJPhysicsJointComponent>().Settings.OtherEntity == 303,
+              "restoring snapshot restores joint target");
+    }
+
     void TestSceneMigration(const std::filesystem::path& root)
     {
         for (const int version : {2, 3})
@@ -527,6 +545,7 @@ int main()
     TestLightPickingAndInspector();
     TestCameraGizmoPicking();
     TestSceneMigration(root);
+    TestDeleteJointTargetSubtree();
     TestInspectorTransformEditing();
     TestModelRendererInspector(root);
     std::filesystem::remove(root);

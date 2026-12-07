@@ -325,12 +325,13 @@ namespace XJ
         if (details.Script.Valid)
             DrawScriptComponent(details);
 
-        if ((details.RigidBody.Valid || details.Collider.Valid || details.HasCharacterController) &&
+        if ((details.RigidBody.Valid || details.Collider.Valid || details.HasCharacterController || details.Joint.has_value()) &&
             ImGui::CollapsingHeader("Physics", ImGuiTreeNodeFlags_DefaultOpen))
         {
             if (details.RigidBody.Valid) DrawRigidBodyComponent(details);
             if (details.Collider.Valid) DrawColliderComponent(details);
             if (details.HasCharacterController) DrawCharacterController(details);
+            if (details.Joint) DrawJointComponent(details);
         }
         
         DrawAddComponentButton(details);
@@ -630,6 +631,12 @@ namespace XJ
                 hasAnyAvailable = true;
                 if (ImGui::MenuItem("Collider"))
                     RequestAddComponent(details, XJEditorComponentType::Collider);
+            }
+
+            if (!details.Joint && !mState.WorkspaceReadOnly && !mState.RuntimeInspection) 
+            {
+                hasAnyAvailable = true;
+                if (ImGui::MenuItem("Physics Joint")) RequestAddComponent(details, XJEditorComponentType::PhysicsJoint);
             }
 
             if (!hasAnyAvailable)
@@ -1882,4 +1889,115 @@ namespace XJ
         }
         ImGui::TreePop();
     }
+
+    void XJInspectorPanel::DrawJointComponent(const XJEditorEntityDetailsView& details) 
+    {
+        const bool readOnly = mState.WorkspaceReadOnly || mState.RuntimeInspection;
+        ImGui::BeginDisabled(readOnly); // 连组件菜单的 Delete 都禁用
+
+        if (!DrawComponentFrame("Physics Joint", XJEditorComponentType::PhysicsJoint, details)) 
+        {
+            ImGui::EndDisabled(); return;
+        }
+
+        auto request = *details.Joint;
+        auto& s = request.Settings;
+        // 64 位 UUID 不要截成 int 做 ID。切换实体或删掉重加都应换 ID。
+        std::string componentKey = std::to_string(request.EntityId) + ":" +
+                                   std::to_string(static_cast<uint64_t>(request.ComponentId));
+        ImGui::PushID(componentKey.c_str());
+        bool commit = ImGui::Checkbox("Enabled", &s.Enabled);
+        int kind = static_cast<int>(s.Type);
+        const char* kinds[] = {"Fixed", "Hinge", "Point", "Distance"};
+
+        if (ImGui::Combo("Type", &kind, kinds, 4)) 
+        {
+            s.Type = static_cast<XJPhysicsJointType>(kind); commit = true;
+        }
+
+        std::string preview = s.OtherEntity == 0 ? "Not connected" :
+            "Missing: " + std::to_string(static_cast<uint64_t>(s.OtherEntity));
+        const auto visit = [&](auto&& self, const XJEditorEntityView& e, bool draw) -> void 
+        {
+            if (e.Id != request.EntityId) {
+                std::string name = e.Name + " [" + std::to_string(e.Id) + "]";
+                if (!draw && e.Id == s.OtherEntity) preview = name;
+                if (draw && ImGui::Selectable(name.c_str(), e.Id == s.OtherEntity) && e.Id != s.OtherEntity) 
+                {
+                    s.OtherEntity = XJUUID{e.Id}; commit = true;
+                }
+            }
+            for (const auto& child : e.Children) self(self, child, draw);
+        };
+
+        for (const auto& root : mState.SceneView.RootEntities) 
+        {
+            visit(visit, root, false);
+        }   
+
+        if (ImGui::BeginCombo("Other entity (B)", preview.c_str())) 
+        {
+            if (ImGui::Selectable("Not connected", s.OtherEntity == 0) && s.OtherEntity != 0) 
+            {
+                s.OtherEntity = XJUUID{0}; commit = true;
+            }
+
+            for (const auto& root : mState.SceneView.RootEntities) 
+            {
+                visit(visit, root, true);
+            }
+            ImGui::EndCombo();
+        }
+
+        const auto scalar = [&](const char* label, float& value, float speed) 
+        {
+            const auto id = ImGui::GetID(label);
+            const int frame = ImGui::GetFrameCount();
+            float draft = mJointDragId == id && mJointDragFrame == frame - 1 ? mJointDragValue : value;
+            ImGui::DragFloat(label, &draft, speed, 0.f, 0.f, "%.3f");
+
+            if (ImGui::IsItemActive()) 
+            {
+                mJointDragId = id; mJointDragFrame = frame; mJointDragValue = draft;
+            }
+            if (ImGui::IsItemDeactivatedAfterEdit() && draft != value) 
+            {
+                value = draft; return true;
+            }
+            return false;
+        };
+        
+        const auto vec3 = [&](const char* label, glm::vec3& v) 
+        {
+            ImGui::PushID(label);
+            ImGui::TextUnformatted(label);
+            commit |= scalar("X", v.x, .01f);
+            commit |= scalar("Y", v.y, .01f);
+            commit |= scalar("Z", v.z, .01f);
+            ImGui::PopID();
+        };
+
+        vec3("Local anchor A", s.LocalAnchorA);
+        vec3("Local anchor B", s.LocalAnchorB);
+        if (s.Type == XJPhysicsJointType::Hinge) 
+        {
+            vec3("Hinge axis (A)", s.LocalAxisA);
+            vec3("Reference direction (A)", s.LocalNormalA);
+            float minDeg = glm::degrees(s.LimitMinRadians), maxDeg = glm::degrees(s.LimitMaxRadians);
+            if (scalar("Min angle (deg)", minDeg, .25f)) { s.LimitMinRadians = glm::radians(minDeg); commit = true; }
+            if (scalar("Max angle (deg)", maxDeg, .25f)) { s.LimitMaxRadians = glm::radians(maxDeg); commit = true; }
+        }
+        else if (s.Type == XJPhysicsJointType::Distance) 
+        {
+            commit |= scalar("Min distance (-1 = auto)", s.MinDistance, .01f);
+            commit |= scalar("Max distance (-1 = auto)", s.MaxDistance, .01f);
+        }
+        if (commit && !readOnly) 
+            mState.SceneRequests.UpdateJoint = request;
+            
+        ImGui::PopID();
+        ImGui::TreePop(); // 对应 DrawComponentFrame 中打开的 TreeNodeEx
+        ImGui::EndDisabled();
+    }
+
 }

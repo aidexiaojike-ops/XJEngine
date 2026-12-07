@@ -212,6 +212,7 @@ namespace XJ
         bool HasCharacterController = false;
         XJCharacterSettings CharacterController;
         XJEditorColliderView Collider;     
+        std::optional<XJEditorUpdateJointRequest> Joint;
     };
 
 }

@@ -49,7 +49,7 @@ XJEngine 是一个基于 Vulkan 和 EnTT 的实验性 C++20 游戏引擎与编�
 | **Scene 辅助显示** | 自适应世界网格、灯光与相机线框、选中 Mesh 轮廓、AABB + 三角形及相机线框拾取、以命中表面点为轨道旋转中心 |
 | **视口显示** | Scene/Game Preview 独立选择 FinalScreen 或网格 Wireframe；碰撞线框、性能统计与帧时间曲线分别控制 |
 | **Play 模式** | 运行时场景克隆、Play/Pause/Resume/Stop、运行时检查与脚本槽修改，不直接编辑源场景 |
-| **物理** | Play 中的 Jolt 模拟；场景持久化刚体、复合碰撞体和角色控制器；支持形状编辑、渲染网格碰撞、32 层碰撞矩阵、查询、接触事件与碰撞线框 |
+| **物理** | Play 中的 Jolt 模拟；场景持久化刚体、复合碰撞体、角色控制器和关节；Inspector 支持配置固定、铰链、点和距离关节；支持形状编辑、渲染网格碰撞、32 层碰撞矩阵、查询、接触事件与碰撞线框 |
 | **诊断** | 基于 spdlog 的 Console、视口性能快照、帧历史与材质上传统计 |
 
 ## 快速开始
@@ -107,23 +107,25 @@ cmake -S . -B build -DXJ_VULKAN_DOWNLOAD_TIMEOUT=3600
 | 路径 | 用途 |
 |------|------|
 | `bin/XJEngine.exe` | 编辑器可执行文件；Debug 与 Release 共用 `bin/` |
+| `Resource/` | 纳入版本管理的项目模板 |
 | `Resource/Shader/*.spv` | Shader 构建产物，与源 GLSL 和 Shader 资产同目录 |
-| `Resource/` | 开发阶段编辑器与运行时直接读取的源资产 |
-| `Resource/Config/AssetRegistry.json` | 项目资产注册表 |
-| `Resource/Scenes/Default.xjscene` | 默认场景 |
-| `Resource/Config/EditorUI.json` | 编辑器 UI 初始配置模板 |
+| `bin/Resource/` | 默认启动时编辑器读写的项目资产 |
+| `bin/Resource/Config/AssetRegistry.json` | 默认项目的资产注册表 |
+| `bin/Resource/Scenes/Default.xjscene` | 默认项目的启动场景 |
+| `bin/Resource/.xj-project-initialized` | 同步项目模板时使用的源文件哈希记录 |
+| `Resource/Config/EditorUI.json` | 编辑器 UI 初始配置的源模板 |
 | `bin/Saved/Config/EditorUI.json` | 用户编辑器 UI 状态 |
 | `bin/Saved/Config/imgui.ini` | 用户 ImGui 布局 |
 
-资产**不会复制到 `bin/Resource`**。仅复制可执行文件不能得到独立游戏发行包，Export/Package 尚未实现。
+构建目标 `PrepareDefaultProject` 在 Shader 编译后运行，以 `Resource/` 为模板初始化 `bin/Resource/`。它会复制模板中的新文件；模板更新时，只替换仍与上一版模板一致的副本。首次同步保留目标目录里已有的文件，后续构建也不会覆盖本地修改或镜像删除。请备份在 `bin/Resource/` 中创作的内容，这些修改不会写回仓库模板。
 
-编辑器项目根目录的优先级为：`--project` > `XJ_PROJECT_ROOT` 环境变量 > CMake 记录的源码根目录。参数应指向**包含 `Resource/` 的目录**，而非 `Resource/` 本身：
+编辑器项目根目录的优先级为：`--project` > `XJ_PROJECT_ROOT` 环境变量 > 可执行文件所在目录。参数应指向**包含 `Resource/` 的目录**，而非 `Resource/` 本身：
 
 ```powershell
 .\bin\XJEngine.exe --project "E:\Projects\MyXJProject"
 ```
 
-Windows 下用户 UI 状态跟随可执行文件目录，不依赖启动工作目录。移动源项目后，应重新构建或显式指定新的项目根目录。
+Windows 下用户 UI 状态跟随可执行文件目录，不依赖启动工作目录。
 
 ## 编辑器工作流
 
@@ -208,9 +210,16 @@ Windows 下用户 UI 状态跟随可执行文件目录，不依赖启动工作�
 - 在 Edit 模式下，通过 Inspector 添加 **Collider**（默认是盒形）。用 **Add Shape** 添加盒、球或胶囊，组成复合碰撞体；每个形状可单独设置偏移和旋转，同一碰撞体共享传感器标记。选择 **Render Mesh** 可用实体的渲染网格生成碰撞形状：静态或运动学刚体使用三角网格，动态刚体使用凸包近似。只有 Collider 时创建静态刚体；添加 **Rigid Body** 后可配置运动类型、质量、阻尼、重力、摩擦、恢复系数、休眠、CCD 和轴向锁。
 - 在 Collider 的 **Collision Layer** 中选层，也可保留 **Automatic**。在 **Game Preview → Collision Layers → Project collision matrix** 中设置 32 个层之间是否互相碰撞。对称矩阵保存到 [`Resource/Config/PhysicsLayers.json`](Resource/Config/PhysicsLayers.json)，下一次 Play 生效。
 - 添加 **Character Controller** 后，可在脚本中调用 `Character.Move` 驱动胶囊角色。角色控制器使用自己的碰撞形状，不能与 Rigid Body 挂在同一个实体上。打开 [`PlayerMove.xjscene`](Resource/Scenes/PlayerMove.xjscene)，进入 Play 并聚焦 **Game Preview**，用 WASD 或方向键移动并推挤动态刚体，参见 [`PlayerPush.xjs`](Resource/Script/PlayerPush.xjs)。
-- 刚体、碰撞体和角色控制器均保存到 `.xjscene`。Play 在克隆场景中模拟，默认固定步频为 60 Hz。每步先运行脚本 `OnFixedUpdate`，物理系统再执行排队命令、步进 Jolt、将位姿写回 Transform 并发布接触事件。Stop 时先销毁脚本系统，再释放物理世界。
+- 刚体、碰撞体、角色控制器和关节均保存到 `.xjscene`。Play 在克隆场景中模拟，默认固定步频为 60 Hz。每步先运行脚本 `OnFixedUpdate`，物理系统再执行排队命令、步进 Jolt、将位姿写回 Transform 并发布接触事件。Stop 时先销毁脚本系统，再释放物理世界。
 - 在 Scene 或 Game Preview 的 **Display → Collision wireframe** 中查看碰撞形状。Scene Preview 显示编辑场景的形状；Game Preview 在 Play 时显示实时物理形状。Game Preview 的 **Display → Performance stats** 显示刚体总数、活跃数、角色数及最近一次和峰值固定步耗时。
 - 打开 [`SpawnMeshDemo.xjscene`](Resource/Scenes/SpawnMeshDemo.xjscene)，进入 Play，聚焦 **Game Preview** 后点击鼠标左键。[`SpawnMesh.xjs`](Resource/Script/SpawnMesh.xjs) 复制模板实体上直接挂载的 Mesh Renderer 槽，不复制 Model 实例层级，再为生成实体添加动态刚体和盒形碰撞体。可调整 `count`、`interval`、`mass`、`spawnPosition` 与 `halfExtent`。Stop 后丢弃生成的实体。
+
+#### 物理关节
+
+1. 在 Edit 模式选择实体 A，打开 **Inspector → Add Component → Physics Joint**。保持 **Enabled** 勾选，从 **Fixed**（固定）、**Hinge**（铰链）、**Point**（点）或 **Distance**（距离）中选择类型，再通过 **Other entity (B)** 指定另一端。两端都必须处于启用状态，并能在 Play 中创建物理体。只有 Collider、没有 Rigid Body 的实体可以作为静态端点。**Not connected** 表示不创建约束，不是固定到世界。
+2. 用 **Local anchor A** 和 **Local anchor B** 设置各自实体局部空间内的锚点。运行时使用两端各自的完整世界变换（含缩放）计算锚点的世界坐标。
+3. **Hinge** 使用 A 局部空间的 **Hinge axis (A)** 和 **Reference direction (A)**，两者都不能为零，也不能平行。Inspector 的限位以度为单位，要求 `-180° ≤ min ≤ 0° ≤ max ≤ 180°`，且 `min < max`。**Distance** 的两端限位各自接受非负值，或用 `-1` 取约束创建时的锚点间距；两端都填非负值时，最小值不能大于最大值。
+4. 保存场景后进入 Play 验证约束。要体验内置示例，打开 [`PlayerMove.xjscene`](Resource/Scenes/PlayerMove.xjscene)，进入 Play 并聚焦 **Game Preview**，按住 **A/D** 或**左右方向键**。[`Door.xjs`](Resource/Script/Door.xjs) 沿世界 Z 轴施力，动态 `Door` 相对静态 `DoorFrame` 绕局部 Y 轴转动，限位为 ±60°。同一组按键也会移动场景里的角色。Stop 会丢弃模拟产生的位姿，回到编辑场景。
 
 ## 引擎架构
 
@@ -238,7 +247,8 @@ File -> Scanner / Importer -> Asset (CPU) -> Factory -> Render Resource (GPU)
 
 - `XJPhysicsSystem` 将 ECS 接入 Jolt。运行时从 C++ 直接修改 `XJRigidBodyComponent` 或 `XJColliderComponent` 后，调用 `MarkPhysicsDirty` 在下一固定步重建刚体。
 - `XJPhysicsQueryService` 提供带层掩码的射线检测、球形扫掠和球形重叠查询。扫掠与射线命中包含实体 UUID、命中点、法线和距离；重叠查询返回去重且排序的 UUID。
-- Core 还提供 C++ 凸包、三角网格和高度场形状，以及通过 `XJPhysicsJointComponent` 接入的固定、铰链、点和距离关节。关节仅在运行时可用。
+- Core 还提供 C++ 凸包、三角网格和高度场形状。`.xjscene` v5 在 `components.physicsJoint` 下保存 `XJPhysicsJointComponent` 的组件 UUID、目标实体 UUID、启用状态、类型、局部锚点、铰链方向和限位。铰链限位以弧度保存。场景校验拒绝非法配置、自引用和丢失的目标，但允许关节未连接。
+- 在 Edit 模式删除目标实体或其父节点时，仍然存在且指向该子树的关节会断开，Undo 可以恢复连接。Play 克隆若跳过停用的目标，只会断开运行时副本。Play 中，`XJPhysicsSystem` 在两端物理体就绪后创建 Jolt 约束。端点物理体失效、目标引用变化或关节组件被替换时，系统会清理或重新绑定约束。
 - 固定步后按实体对报告 `Enter`、`Stay` 或 `Exit`，并标记是否为传感器接触。复合碰撞体的多个子形状按实体对合并，不分别报告。
 
 ### 渲染与材质
@@ -301,7 +311,7 @@ XJEngine/
 │   └── Private/             # Controller、Service、UI 与编辑器渲染系统
 ├── Platform/                # Vulkan、GLFW、事件与平台封装
 ├── Src/                     # main.cpp 与 XJEditorApplication
-├── Resource/                # 开发阶段直接读取的源资产
+├── Resource/                # 默认项目的初始资产模板
 │   ├── Shader/              # GLSL、生成的 SPIR-V、.schema 与 .xjshader
 │   ├── Mesh/                # 模型资产
 │   ├── Texture/             # 纹理资产
@@ -402,6 +412,7 @@ ctest --test-dir build -C Release --output-on-failure
 - `XJPhysicsSystemTests` 覆盖 ECS 桥接：只有 Collider 的实体自动成为静态刚体；Collider + Dynamic 刚体落到其上并稳定；`Enabled=false` 时不创建刚体，重新标记后创建；只有刚体没有 Collider 会被忽略；混合传感器标志与六轴全锁被拒绝；传送在下一个固定步生效；销毁实体同时移除刚体；反复创建/销毁不残留刚体。
 - `XJPhysicsSerializationTests` 检查物理组件的保存/加载和不含物理组件的旧场景；`XJSystemSchedulerPhaseTests` 检查阶段顺序与生命周期回滚；`XJPhysicsQueryTests` 覆盖层过滤、扫掠与射线检测、重叠查询和复合碰撞体命中去重；`XJPhysicsContactTests` 覆盖实体对接触状态、传感器和脚本收件箱；`XJScriptSystemTests` 还验证 `SpawnMesh.xjs` 可编译。
 - 物理回归还覆盖禁用层对、休眠与唤醒计数、线框采集与清理、角色编辑态线框和角色控制器序列化。Gizmo 回归覆盖不写入编辑器历史的运行时编辑，以及 Undo/Redo 时保留 Scene 相机视角。
+- 关节回归包括 `XJPhysicsSerializationTests` 的 v5 场景保存和加载、`XJPhysicsSystemTests` 的运行时重绑和带初始旋转的门铰链，以及 `XJTransformIntegrationTests` 的目标子树删除和撤销。
 
 这些测试不能替代手动 Vulkan 验证或视口视觉检查。预览事务已有 Controller/Service 级覆盖；视口输入占用、取消触发条件和生命周期路径仍需手动集成检查。
 
@@ -419,12 +430,12 @@ ctest --test-dir build -C Release --output-on-failure
 ## 当前限制
 
 - Gizmo 编辑每次拖动仅限一个手柄和一个实体。平面/自由移动、多轴手柄、吸附、拖动中数值输入、Move/Rotate/Scale 操作切换和多选编辑尚未实现。旋转需要旋转环有足够可见度，移动/缩放轴接近正对视线时需要调整视角。缩放倍率始终为正，拖拽缩放不能穿过零或翻转本地反射符号。
-- 编辑器仅在 Play 中运行物理模拟。Inspector 不支持直接编辑凸包、三角网格或高度场的原始几何数据。关节尚无 Inspector 控件，不随场景保存。静态平面由底层 C++ 物理世界提供，不是 ECS 碰撞体类型；球形扫掠暂无脚本接口。
+- 编辑器仅在 Play 中运行物理模拟。关节在 Edit 模式配置，两端都需要实体对应的物理体。Inspector 不支持直接编辑凸包、三角网格或高度场的原始几何数据。静态平面由底层 C++ 物理世界提供，不是 ECS 碰撞体类型；球形扫掠暂无脚本接口。
 - Scene/Game Preview 支持 FinalScreen 和网格 Wireframe。网格线框不会用填充面遮挡背面边缘，也不绘制非三角形图元；BaseColor、LinearDepth、WorldNormal 和 Lighting 视口模式尚未实现。
 - Windows SDK/DLL 构建流程仍需针对 Linux/macOS 适配。
 - Lit 为基础前向光照；完整 PBR、阴影、后处理和骨骼动画尚未实现。
 - Model 导入支持二进制 `.glb` 的静态三角形几何，不计算蒙皮、形态目标或动画，不把 GLB 内嵌材质导入为可编辑的引擎材质，也不支持为生成节点逐个覆盖材质。剪切等无法表示为本地 TRS 的矩阵会被拒绝。物理 **Render Mesh** 和脚本 `MeshRenderer.CopyFrom` 使用实体自身的几何，不合并 Model 根的生成子节点。
-- Export/Package 尚未实现，开发运行依赖项目源 `Resource/` 目录。
+- Export/Package 尚未实现，编辑器运行需要所选项目的 `Resource/` 目录。
 - 资源所有权与较大场景行为仍需持续验证，不承诺固定实体数量、加载并发能力或帧率。
 
 ## 路线图
@@ -440,7 +451,7 @@ ctest --test-dir build -C Release --output-on-failure
 - [x] Inspector 逐项编辑 Collider 形状、项目碰撞矩阵、角色控制器和碰撞诊断
 - [x] Scene/Game Preview 独立的网格 Wireframe 模式
 - [x] 保留层级的 GLB 模型实例、v5 场景引用和资产删除依赖检查
-- [ ] 编辑器关节配置与场景保存
+- [x] Inspector 关节配置、v5 场景保存与可交互的门铰链示例
 - [ ] Gizmo 平面/自由移动、吸附、操作切换与多选编辑
 - [ ] BaseColor、LinearDepth、WorldNormal 和 Lighting 视口模式
 - [ ] PBR、阴影与后处理

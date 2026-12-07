@@ -75,6 +75,12 @@ namespace XJ
             XJAssetHandle mCachedAssetHandle = 0;
             uint64_t mCachedAssetEpoch = 0;
             XJEditorAssetDetailsView mCachedAssetDetails;
+
+            void DrawJointComponent(const XJEditorEntityDetailsView& details);
+            // 一个面板同时只会有一个活跃的标量控件，不需要按实体无限缓存草稿。
+            unsigned mJointDragId = 0;
+            int mJointDragFrame = -2;
+            float mJointDragValue = 0.f;
     };
 }
 #endif

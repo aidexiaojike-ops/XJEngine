@@ -15,6 +15,7 @@
 #include "ECS/Component/XJColliderComponent.h"
 #include "ECS/Component/XJRigidBodyComponent.h"
 #include "ECS/Component/XJCharacterControllerComponent.h"
+#include "ECS/Component/XJPhysicsJointComponent.h"
 
 #include "Asset/Loader/XJMeshAssetLoader.h"
 #include "Asset/XJAssetRegistry.h"
@@ -987,14 +988,26 @@ namespace XJ
     {
         std::unordered_set<XJEditorEntityId> uniqueIds(entityIds.begin(), entityIds.end());
 
-        for (XJEditorEntityId id : uniqueIds)
+        std::unordered_set<XJEditorEntityId> removed;
+        const auto collect = [&](auto&& self, XJEntity* e) -> void 
         {
-            XJEntity* entity = FindEntityById(scene, id);
-            if (!entity || !entity->IsValid())
-                continue;
+            if (!e || !removed.insert(e->XJGetUUID()).second) 
+                return;
 
-            scene.DestroyEntity(entity);
+            for (auto* child : e->XJGetChildren()) 
+                self(self, dynamic_cast<XJEntity*>(child));
+        };
+        for (auto id : uniqueIds) 
+            collect(collect, FindEntityById(scene, id));
+        for (const auto& [id, e] : scene.GetEntities()) 
+        {
+            if (!e || !e->HasComponent<XJPhysicsJointComponent>()) continue;
+            auto& target = e->GetComponent<XJPhysicsJointComponent>().Settings.OtherEntity;
+            if (removed.contains(target)) target = XJUUID{0};
         }
+        for (auto id : uniqueIds)
+            if (auto* entity = FindEntityById(scene, id))
+                scene.DestroyEntity(entity);
     }
 
     XJEditorSceneViewModel XJEditorSceneService::BuildSceneViewModel(XJScene& scene, const ShouldExposeEntityCallback& shouldExposeEntity)
@@ -1116,6 +1129,11 @@ namespace XJ
         details.Id = entityId;
         details.Name = entity->XJGetName().empty() ? "XJUnnamed" : entity->XJGetName();
         details.Transform = BuildTransformView(scene, entityId);
+        if (entity->HasComponent<XJPhysicsJointComponent>()) 
+        {
+            const auto& c = entity->GetComponent<XJPhysicsJointComponent>();
+            details.Joint = XJEditorUpdateJointRequest{entityId, c.XJGetUUID(), c.Settings};
+        }
 
         if (entity->HasComponent<XJCameraComponent>())
         {
@@ -1665,6 +1683,14 @@ namespace XJ
                 return true;
             }
 
+            case XJEditorComponentType::PhysicsJoint:
+            {
+                if (entity->HasComponent<XJPhysicsJointComponent>()) return false;
+                    EnsureTransformComponent(*entity);
+
+                entity->AddComponent<XJPhysicsJointComponent>(); // OtherEntity 初始为 0
+                return true;
+            }
             default:
                 return false;
         }
@@ -1776,6 +1802,12 @@ namespace XJ
                 return true;
             }
 
+            case XJEditorComponentType::PhysicsJoint:
+            {
+                if (!entity->HasComponent<XJPhysicsJointComponent>()) return false;
+                entity->RemoveComponent<XJPhysicsJointComponent>();
+                return true;
+            }
 
             default:
                 return false;
@@ -2263,5 +2295,39 @@ namespace XJ
         }
 
         return {Outcome::Applied, {}};
+    }
+
+    bool XJEditorSceneService::UpdateJoint(XJScene& scene, const XJEditorUpdateJointRequest& r) 
+    {
+        auto* a = FindEntityById(scene, r.EntityId);
+
+        if (!a || !a->HasComponent<XJPhysicsJointComponent>()) 
+        {
+            return false;
+        }
+
+        auto& joint = a->GetComponent<XJPhysicsJointComponent>();
+
+        if (joint.XJGetUUID() != r.ComponentId) 
+            return false;
+
+        const auto& s = r.Settings;
+        const char* why = s.Error();
+
+        if (s.OtherEntity != 0) 
+        {
+            auto* b = FindEntityById(scene, static_cast<uint64_t>(s.OtherEntity));
+            if (!b || b == a || b->HasComponent<XJGeneratedModelNodeComponent>())
+                why = "target missing, generated, or identical to owner";
+        }
+
+        if (why) 
+        {
+            spdlog::warn("Joint edit rejected: A={} B={}: {}", r.EntityId,
+                         static_cast<uint64_t>(s.OtherEntity), why);
+            return false;
+        }
+        joint.Settings = s; // 保留组件本身，也保留它的 UUID
+        return true;
     }
 }

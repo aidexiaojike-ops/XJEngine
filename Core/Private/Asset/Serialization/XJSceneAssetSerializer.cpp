@@ -15,6 +15,7 @@
 #include "ECS/Component/XJColliderComponent.h"
 #include "ECS/Component/XJRigidBodyComponent.h"
 #include "ECS/Component/XJCharacterControllerComponent.h"
+#include "ECS/Component/XJPhysicsJointComponent.h"
 
 
 #include <spdlog/spdlog.h>
@@ -62,6 +63,69 @@ namespace XJ
     static nlohmann::json SerializeVec3(const glm::vec3& v)
     {
         return {v.x, v.y, v.z};
+    }
+
+    static nlohmann::json SerializeJoint(const XJSceneJointData& d) 
+    {
+        const auto& s = d.Settings;
+        return {{"uuid", UUIDToString(d.UUID)}, {"type", "PhysicsJointComponent"},
+                {"kind", static_cast<int>(s.Type)}, {"otherEntity", UUIDToString(s.OtherEntity)},
+                {"enabled", s.Enabled}, {"localAnchorA", SerializeVec3(s.LocalAnchorA)},
+                {"localAnchorB", SerializeVec3(s.LocalAnchorB)}, {"localAxisA", SerializeVec3(s.LocalAxisA)},
+                {"localNormalA", SerializeVec3(s.LocalNormalA)}, {"limitMinRadians", s.LimitMinRadians},
+                {"limitMaxRadians", s.LimitMaxRadians}, {"minDistance", s.MinDistance}, {"maxDistance", s.MaxDistance}};
+    }
+
+    static XJSceneJointData DeserializeJoint(const nlohmann::json& j) 
+    {
+        const auto uuid = [&](const char* key) -> XJUUID 
+        {
+            const auto text = j.at(key).get<std::string>();
+            uint64_t value = 0;
+            const char* end = text.data() + text.size();
+            const auto parsed = std::from_chars(text.data(), end, value);
+
+            if (parsed.ec != std::errc{} || parsed.ptr != end)
+                throw std::invalid_argument(std::string("Invalid Joint UUID: ") + key);
+
+            return XJUUID{value};
+        };
+        
+        const auto vec = [&](const char* key) -> glm::vec3 
+        {
+            const auto& a = j.at(key);
+        
+            if (!a.is_array() || a.size() != 3)
+                throw std::invalid_argument(std::string("Invalid Joint vec3: ") + key);
+        
+             return {a.at(0).get<float>(), a.at(1).get<float>(), a.at(2).get<float>()};
+        };
+
+        XJSceneJointData d;
+        d.UUID = uuid("uuid");
+        auto& s = d.Settings;
+        s.OtherEntity = uuid("otherEntity");
+        const auto& kind = j.at("kind");
+
+        if (!kind.is_number_integer() || kind < 0 || kind > 3)
+            throw std::invalid_argument("Invalid Joint kind");
+
+        s.Type = static_cast<XJPhysicsJointType>(kind.get<int>());
+        s.Enabled = j.at("enabled").get<bool>();
+        s.LocalAnchorA = vec("localAnchorA"); s.LocalAnchorB = vec("localAnchorB");
+        s.LocalAxisA = vec("localAxisA"); s.LocalNormalA = vec("localNormalA");
+        s.LimitMinRadians = j.at("limitMinRadians").get<float>();
+        s.LimitMaxRadians = j.at("limitMaxRadians").get<float>();
+        s.MinDistance = j.at("minDistance").get<float>();
+        s.MaxDistance = j.at("maxDistance").get<float>();
+
+        if (d.UUID == 0)
+             throw std::invalid_argument("Joint component UUID is zero");
+
+        if (const char* why = s.Error()) 
+            throw std::invalid_argument(why);
+
+        return d;
     }
 
     static glm::vec3 DeserializeVec3(const nlohmann::json& j, const glm::vec3& fallback)
@@ -319,6 +383,9 @@ namespace XJ
         if (e.HasRigidBody)
             j["components"]["rigidBody"] = SerializeRigidBody(e.RigidBody);
 
+        if (e.Joint) 
+            j["components"]["physicsJoint"] = SerializeJoint(*e.Joint);
+
         if (e.HasCollider)
             j["components"]["collider"] = SerializeCollider(e.Collider);
 
@@ -550,6 +617,9 @@ namespace XJ
 
         const auto& components = j["components"];
 
+        if (auto it = components.find("physicsJoint"); it != components.end())
+            e.Joint = DeserializeJoint(*it);
+
         if (components.contains("transform"))
         {
             e.HasTransform = true;
@@ -691,6 +761,9 @@ namespace XJ
 
     bool XJSceneAssetSerializer::SaveToFile(const XJSceneAsset& sceneAsset, const std::filesystem::path& path)
     {
+        if (!sceneAsset.ValidateJoints())
+            return false;
+
         for (const auto& entity : sceneAsset.Entities)
         {
             if (entity.ModelInstance && (!entity.HasTransform || !IsPersistentModelRef(entity.ModelInstance->Model)))
@@ -759,20 +832,26 @@ namespace XJ
                     continue;
             
                 auto entity = DeserializeEntity(objectJson);
+
                 if (entity.ModelInstance && !entity.HasTransform)
                     throw std::invalid_argument("model instance has no Transform");
+
                 asset->Entities.push_back(std::move(entity));
             }
         }
         catch (const std::exception& e)
         {
             spdlog::error("Scene load failed '{}': {}", path.string(), e.what());
+            
             return nullptr;
         }
 
         if (version < 4 && !MigrateLegacyCameras(*asset))
             return nullptr;
-    
+
+        if (!asset->ValidateJoints())
+            return nullptr;
+
         return asset;
     }
 
@@ -808,6 +887,12 @@ namespace XJ
             XJSceneEntityData data = BuildEntityData(entity);
             if (activeOnly)
             {
+                if (data.Joint && data.Joint->Settings.OtherEntity != 0)
+                {
+                    const auto* target = scene.FindEntityByUUID(data.Joint->Settings.OtherEntity);
+                    if (target && !target->IsActiveInHierarchy())
+                        data.Joint->Settings.OtherEntity = XJUUID{0};
+                }
                 data.Children.clear();
                 for (const auto* child : entity.XJGetChildren())
                 {
@@ -974,6 +1059,12 @@ namespace XJ
 
                 data.Collider.Shapes.push_back(shapeData);
             }
+        }
+
+        if (entity.HasComponent<XJPhysicsJointComponent>()) 
+        {
+            const auto& c = entity.GetComponent<XJPhysicsJointComponent>();
+            data.Joint = XJSceneJointData{c.XJGetUUID(), c.Settings};
         }
 
 

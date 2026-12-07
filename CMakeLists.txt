@@ -18,9 +18,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 # 【★ 核心】统一运行期输出目录（引擎级约定）
 # 所有配置（Debug / Release）都输出到 bin/
 #
-# 开发阶段：源 Resource 是唯一资产真相，编辑器与运行时都直接读取
-# ${CMAKE_SOURCE_DIR}/Resource，不再维护 bin/Resource 副本。
-# 最终 Export/Package 阶段才把资产整理进游戏目录（后续实现）。
+# Seed the editable project beside the executable from the source template.
 # ------------------------------------------------------------
 set(XJ_RUNTIME_DIR        ${CMAKE_SOURCE_DIR}/bin)
 set(XJ_SHADER_OUTPUT_DIR  ${CMAKE_SOURCE_DIR}/Resource/Shader)
@@ -112,18 +110,6 @@ endif()
 add_executable(XJEngine ${ENGINE_SRC})#会打开cmd
 #add_executable(XJEngine WIN32 ${ENGINE_SRC})
 
-# 编辑器开发版本的默认项目根目录。
-# 后续命令行 --project 会覆盖这个值。
-file(TO_CMAKE_PATH
-    "${CMAKE_SOURCE_DIR}"
-    XJ_DEFAULT_PROJECT_ROOT_PATH
-)
-
-target_compile_definitions(XJEngine
-    PRIVATE
-        XJ_DEFAULT_PROJECT_ROOT="${XJ_DEFAULT_PROJECT_ROOT_PATH}"
-)
-
 target_link_libraries(XJEngine
     PRIVATE Platform
     PRIVATE Core # 如果 Core 模块存在，则链接它
@@ -142,7 +128,15 @@ spirv_compile(
 
 # Shader 必须先于 exe
 add_dependencies(CompileShaders PrepareRuntimeDirs)
-add_dependencies(XJEngine CompileShaders)
+add_custom_target(PrepareDefaultProject
+    COMMAND ${CMAKE_COMMAND}
+        "-Dtemplate_dir=${CMAKE_SOURCE_DIR}/Resource"
+        "-Dproject_dir=${XJ_RUNTIME_DIR}/Resource"
+        -P "${CMAKE_SOURCE_DIR}/cmake/SeedDefaultProject.cmake"
+    VERBATIM
+)
+add_dependencies(PrepareDefaultProject CompileShaders)
+add_dependencies(XJEngine PrepareDefaultProject)
 
 # ------------------------------------------------------------
 # 【★ Vulkan Runtime DLL】
@@ -154,8 +148,7 @@ copy_vulkan_runtime_dlls(
 )
 
 # ------------------------------------------------------------
-# 开发阶段不复制源资产到 bin：编辑器与运行时都直读源 Resource。
-# 最终 Export/Package 步骤（后续实现）才把资产整理进游戏目录。
+# The default project is editable; rebuilding must not reset its assets.
 # ------------------------------------------------------------
 message(STATUS "XJEngine runtime dir  : ${XJ_RUNTIME_DIR}")
 message(STATUS "XJEngine shader output: ${XJ_SHADER_OUTPUT_DIR}")

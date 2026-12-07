@@ -76,6 +76,13 @@
     "source": "builtin://mesh/TJCube",
     "type": 1
   },
+  "563153346914666301": {
+    "handle": 563153346914666301,
+    "imported": "",
+    "name": "Door",
+    "source": "Script/Door.xjs",
+    "type": 6
+  },
   "6009562244236087423": {
     "handle": 6009562244236087423,
     "imported": "",
