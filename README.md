@@ -49,7 +49,7 @@ XJEngine is an experimental C++20 game engine and editor built on Vulkan and EnT
 | **Scene helpers** | Adaptive world grid, light and camera wireframes, selected-mesh outline, AABB + triangle and camera-wireframe picking, picked-surface orbit pivot |
 | **Viewport display** | Independent FinalScreen and mesh Wireframe modes for Scene/Game Preview; separate collision wireframe, performance stats and frame-time graph controls |
 | **Play mode** | Runtime scene cloning, Play/Pause/Resume/Stop, runtime inspection and script-slot mutations without editing the source scene |
-| **Physics** | Jolt simulation in Play; scene-persisted rigid bodies, compound colliders and character controllers; editable shapes, render-mesh collision, 32-layer collision matrix, queries, contact events and collision wireframes |
+| **Physics** | Jolt simulation in Play; scene-persisted rigid bodies, compound colliders, character controllers and joints; Inspector authoring for Fixed, Hinge, Point and Distance joints; editable shapes, render-mesh collision, 32-layer collision matrix, queries, contact events and collision wireframes |
 | **Diagnostics** | spdlog-backed Console, viewport performance snapshots, frame history and material upload statistics |
 
 ## Quick Start
@@ -107,23 +107,25 @@ cmake -S . -B build -DXJ_VULKAN_DOWNLOAD_TIMEOUT=3600
 | Path | Purpose |
 |------|---------|
 | `bin/XJEngine.exe` | Editor executable; Debug and Release share `bin/` |
+| `Resource/` | Version-controlled project template |
 | `Resource/Shader/*.spv` | Shader build output alongside source GLSL and shader assets |
-| `Resource/` | Source assets read directly by the editor and runtime during development |
-| `Resource/Config/AssetRegistry.json` | Project asset registry |
-| `Resource/Scenes/Default.xjscene` | Default scene |
-| `Resource/Config/EditorUI.json` | Initial editor UI configuration template |
+| `bin/Resource/` | Editable assets for the default project |
+| `bin/Resource/Config/AssetRegistry.json` | Default project's asset registry |
+| `bin/Resource/Scenes/Default.xjscene` | Default project's starting scene |
+| `bin/Resource/.xj-project-initialized` | Source hashes used for template synchronization |
+| `Resource/Config/EditorUI.json` | Source template for initial editor UI settings |
 | `bin/Saved/Config/EditorUI.json` | Per-user editor UI state |
 | `bin/Saved/Config/imgui.ini` | Per-user ImGui layout |
 
-Assets are **not copied to `bin/Resource`**. Copying only the executable is not a standalone game distribution; Export/Package is not implemented yet.
+The `PrepareDefaultProject` build target runs after shader compilation and seeds `bin/Resource/` from `Resource/`. It copies new template files and updates an existing copy only if it still matches the previous template version. The first sync preserves any files already present. Later builds preserve modified copies and do not mirror deletions. Back up content authored in `bin/Resource/`; edits there do not update the repository template.
 
-The editor resolves its project root in this order: `--project` > `XJ_PROJECT_ROOT` environment variable > source root recorded by CMake. Pass the directory **containing `Resource/`**, not `Resource/` itself:
+The editor resolves its project root in this order: `--project` > `XJ_PROJECT_ROOT` environment variable > executable directory. Pass the directory **containing `Resource/`**, not `Resource/` itself:
 
 ```powershell
 .\bin\XJEngine.exe --project "E:\Projects\MyXJProject"
 ```
 
-On Windows, user UI state follows the executable directory rather than the launch working directory. Moving the source project requires rebuilding or specifying the new project root.
+On Windows, user UI state follows the executable directory rather than the launch working directory.
 
 ## Editor Workflow
 
@@ -208,9 +210,16 @@ Scene grid, selection outlines, light/camera helpers and Transform Gizmos remain
 - In Edit mode, add **Collider** in Inspector (a box by default). Use **Add Shape** to build a compound collider from boxes, spheres or capsules, with per-shape offsets and rotations and a shared sensor flag. **Render Mesh** uses the entity's mesh as triangles for static/kinematic bodies or a convex hull for dynamic bodies. A collider alone creates a static body; add **Rigid Body** to configure motion, mass, damping, gravity, friction, restitution, sleep, CCD and axis locks.
 - Use **Collision Layer** on a collider to select a layer or leave it on **Automatic**. In **Game Preview → Collision Layers → Project collision matrix**, edit which of the 32 layers interact. The symmetric matrix is saved to [`Resource/Config/PhysicsLayers.json`](Resource/Config/PhysicsLayers.json) and applied on the next Play.
 - Add **Character Controller** for a capsule driven by `Character.Move` from script. It supplies its own collision shape and cannot be combined with a Rigid Body on the same entity. Open [`PlayerMove.xjscene`](Resource/Scenes/PlayerMove.xjscene), enter Play, focus **Game Preview**, and use WASD or the arrow keys to move and push dynamic bodies with [`PlayerPush.xjs`](Resource/Script/PlayerPush.xjs).
-- Save rigid bodies, colliders and character controllers in `.xjscene`. Play simulates a clone at 60 Hz by default: scripts run `OnFixedUpdate`, physics applies queued commands, steps Jolt, writes poses back to Transform and publishes contacts. On Stop, script teardown runs before the physics world is released.
+- Save rigid bodies, colliders, character controllers and joints in `.xjscene`. Play simulates a clone at 60 Hz by default: scripts run `OnFixedUpdate`, physics applies queued commands, steps Jolt, writes poses back to Transform and publishes contacts. On Stop, script teardown runs before the physics world is released.
 - Use **Display → Collision wireframe** in Scene or Game Preview to inspect collision shapes. Scene Preview displays the authored shapes; Game Preview displays live physics during Play. **Display → Performance stats** in Game Preview shows total and active bodies, character count, and last/peak fixed-step time.
 - Open [`SpawnMeshDemo.xjscene`](Resource/Scenes/SpawnMeshDemo.xjscene), enter Play, focus **Game Preview**, then left-click. [`SpawnMesh.xjs`](Resource/Script/SpawnMesh.xjs) copies a direct Mesh Renderer's slots, not a Model instance hierarchy, and adds a dynamic rigid body with a box collider. Edit the script slot's `count`, `interval`, `mass`, `spawnPosition` and `halfExtent` fields to vary the result. Stop discards the spawned entities.
+
+#### Physics joints
+
+1. In Edit mode, select entity A and choose **Inspector → Add Component → Physics Joint**. Leave **Enabled** checked, choose **Fixed**, **Hinge**, **Point** or **Distance**, and select the second entity in **Other entity (B)**. Both entities must be active and produce physics bodies in Play. A Collider without a Rigid Body can serve as a static endpoint. **Not connected** creates no constraint; it does not attach the joint to the world.
+2. Set **Local anchor A** and **Local anchor B** relative to their respective entities. The anchors are transformed into world space using each entity's full world transform, including scale.
+3. For **Hinge**, set **Hinge axis (A)** and **Reference direction (A)** in A's local space. Neither vector can be zero, and they cannot be parallel. The Inspector uses degrees: `-180° ≤ min ≤ 0° ≤ max ≤ 180°`, with `min < max`. For **Distance**, each bound accepts a nonnegative distance or `-1` to use the anchor separation at creation. When both bounds are explicit, the minimum must not exceed the maximum.
+4. Save the scene and enter Play to test the constraint. To try the included example, open [`PlayerMove.xjscene`](Resource/Scenes/PlayerMove.xjscene), enter Play, focus **Game Preview**, and hold **A/D** or the **Left/Right Arrow** keys. [`Door.xjs`](Resource/Script/Door.xjs) applies force along world Z while the dynamic `Door` swings about the local Y axis against the static `DoorFrame`, with limits of ±60°. These keys also move the player in this scene. Stop discards the simulated poses and returns to the authored scene.
 
 ## Architecture
 
@@ -238,7 +247,8 @@ File -> Scanner / Importer -> Asset (CPU) -> Factory -> Render Resource (GPU)
 
 - `XJPhysicsSystem` bridges ECS and Jolt. After direct C++ runtime edits to `XJRigidBodyComponent` or `XJColliderComponent`, call `MarkPhysicsDirty` to rebuild the body on the next fixed step.
 - `XJPhysicsQueryService` exposes layer-filtered ray casts, sphere sweeps and sphere overlaps. Cast hits include entity UUID, point, normal and distance; overlaps return deduplicated UUIDs in sorted order.
-- Core also supports convex hulls, triangle meshes and heightfields through C++, and fixed, hinge, point and distance joints through `XJPhysicsJointComponent`. Joints are runtime-only.
+- Core also supports convex hulls, triangle meshes and heightfields through C++. `.xjscene` v5 stores `XJPhysicsJointComponent` under `components.physicsJoint`, including component and target entity UUIDs, enabled state, type, local anchors, hinge frame and limits. Hinge limits are stored in radians. Invalid settings, self-references and missing targets are rejected; an unconnected joint is valid.
+- In Edit mode, deleting a target entity or its parent disconnects surviving joints that reference the deleted subtree; Undo restores those links. If Play cloning skips an inactive target, only the runtime copy is disconnected. During Play, `XJPhysicsSystem` creates Jolt constraints when both bodies are available. It removes or rebinds constraints when an endpoint body is no longer available, the target reference changes, or the joint component is replaced.
 - Contacts are reported after a fixed step as `Enter`, `Stay` or `Exit` for entity pairs, with a sensor flag. Compound collider shapes are grouped by entity pair rather than reported separately.
 
 ### Rendering and materials
@@ -301,7 +311,7 @@ XJEngine/
 │   └── Private/             # Controllers, services, UI and editor render systems
 ├── Platform/                # Vulkan, GLFW, events and platform wrappers
 ├── Src/                     # main.cpp and XJEditorApplication
-├── Resource/                # Source assets, read directly during development
+├── Resource/                # Initial assets for the default project
 │   ├── Shader/              # GLSL, generated SPIR-V, .schema and .xjshader
 │   ├── Mesh/                # Model assets
 │   ├── Texture/             # Texture assets
@@ -402,6 +412,7 @@ Coverage includes:
 - `XJPhysicsSystemTests` covers the ECS bridge: a collider-only entity becomes a static body, a collider + dynamic rigid body falls and settles on it, `Enabled=false` creates no body until re-marked dirty, a rigid body without a collider is ignored, mixed sensor flags and six-axis locks are rejected, teleports apply on the next fixed step, destroying an entity removes its body, and repeated create/destroy rounds leave no bodies behind.
 - `XJPhysicsSerializationTests` checks physics component round trips and legacy scenes without physics. `XJSystemSchedulerPhaseTests` checks phase order and lifecycle rollback. `XJPhysicsQueryTests` covers layer filtering, casts, overlaps and compound-hit deduplication. `XJPhysicsContactTests` covers entity-pair contact transitions, sensors and the script inbox. `XJScriptSystemTests` also compiles `SpawnMesh.xjs`.
 - Physics regressions also cover disabled layer pairs, sleep/wake counts, wireframe collection and cleanup, edit-time character wireframes, and character controller serialization. Gizmo regressions cover runtime edits without editor history and preserving the Scene camera across Undo/Redo.
+- Joint regressions cover v5 save/load in `XJPhysicsSerializationTests`, runtime rebinding and a rotated door hinge in `XJPhysicsSystemTests`, and deleting and undoing a target subtree in `XJTransformIntegrationTests`.
 
 These tests do not replace manual Vulkan validation or visual viewport checks. Preview transactions are covered at controller/service level; viewport input capture, cancellation triggers and lifecycle paths still need manual integration checks.
 
@@ -419,12 +430,12 @@ These tests do not replace manual Vulkan validation or visual viewport checks. P
 ## Current Limitations
 
 - Gizmo editing is limited to one handle and one entity per drag. Plane/free movement, multi-axis handles, snapping, numeric entry during a drag, a Move/Rotate/Scale operation switch and multi-selection editing are not implemented. Rotation requires a sufficiently visible ring, and nearly view-aligned move/scale axes require a different viewing angle. Scale factors stay positive, so drag-scaling cannot cross zero or flip local reflection signs.
-- The editor simulates physics only during Play. Inspector does not author raw geometry for convex hulls, triangle meshes or heightfields. Joints have no Inspector controls or scene persistence. Static planes are available through the C++ world API, not as ECS collider shapes; sphere sweeps are C++-only.
+- The editor simulates physics only during Play. Physics joints are configured in Edit mode and require two entity-backed bodies. Inspector does not author raw geometry for convex hulls, triangle meshes or heightfields. Static planes are available through the C++ world API, not as ECS collider shapes; sphere sweeps are C++-only.
 - FinalScreen and mesh Wireframe are available in Scene/Game Preview. Wireframe does not perform solid-surface occlusion or render non-triangle primitives; BaseColor, LinearDepth, WorldNormal and Lighting are not implemented as viewport modes.
 - The Windows SDK/DLL build setup still needs platform-specific adaptation for Linux/macOS.
 - Lit is basic forward lighting; full PBR, shadows, post-processing and skeletal animation are not implemented.
 - Model import supports binary `.glb` and static triangle geometry. It does not evaluate skins, morph targets or animation, import embedded glTF materials as editable engine materials, or support per-generated-node material overrides. Matrices that cannot be represented as local TRS, such as shear, are rejected. Physics `Render Mesh` and script `MeshRenderer.CopyFrom` use geometry on the entity itself; they do not merge a Model root's generated descendants.
-- Export/Package is not implemented; development runs depend on the project's source `Resource/` directory.
+- Export/Package is not implemented; the editor needs the selected project's `Resource/` directory.
 - Resource ownership and larger-scene behavior still need continued validation. No fixed entity-count, loading-concurrency or frame-rate guarantees are made.
 
 ## Roadmap
@@ -440,7 +451,7 @@ Status, not a release schedule:
 - [x] Per-shape Collider editing, project collision matrix, character controller and collision diagnostics
 - [x] Independent mesh Wireframe mode in Scene and Game Preview
 - [x] Hierarchical GLB Model instances, v5 scene references and asset deletion checks
-- [ ] Joint authoring and scene persistence
+- [x] Inspector joint authoring, v5 scene persistence and a playable door hinge demo
 - [ ] Gizmo plane/free movement, snapping, operation switching and multi-selection editing
 - [ ] BaseColor, LinearDepth, WorldNormal and Lighting viewport modes
 - [ ] PBR, shadows and post-processing

@@ -93,7 +93,8 @@ namespace XJ
 
             static XJEditorTransformGizmoViewModel BuildTransformGizmoView(XJScene& scene, XJEditorEntityId entityId, XJEditorTransformSpace space);//构建变换控件视图模型
             static XJEditorTransformEditResult ApplyGizmoPreview(XJScene& scene, XJEditorEntityId entityId, const XJGizmoPreviewValue& value);//引用变化控件
-
+            
+            static bool UpdateJoint(XJScene& scene, const XJEditorUpdateJointRequest& request);//更新关节组件参数请求
 
 
             static bool SetMaterialParameter(//设置材质参数

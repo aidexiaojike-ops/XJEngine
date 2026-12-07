@@ -35,8 +35,7 @@ namespace XJ
 
         std::filesystem::path ResolveProjectRoot(const XJApplication* app)
         {
-            // 优先级：命令行 --project > 环境变量 XJ_PROJECT_ROOT > 编译期默认源根。
-            // 源项目是唯一真相，与启动方式（VS Code / 双击 bin exe）无关。
+            // Explicit project > environment > project beside the executable.
             if (app)
             {
                 const std::filesystem::path projectPath = app->XJGetProjectPath();
@@ -56,13 +55,7 @@ namespace XJ
                 }
             }
 
-#ifdef XJ_DEFAULT_PROJECT_ROOT
-            return std::filesystem::path(
-                XJ_DEFAULT_PROJECT_ROOT);
-#else
-            // 没有 CMake 默认值时，不猜测路径。
-            return {};
-#endif
+            return ResolveExecutableDirectory();
         }
 
         std::filesystem::path ResolveRuntimeRoot()

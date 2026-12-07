@@ -794,6 +794,16 @@ namespace XJ
             return;
         }
 
+        auto& requests = uiState.SceneRequests;
+        if (uiState.WorkspaceReadOnly || uiState.RuntimeInspection) 
+        {
+            requests.UpdateJoint.reset();
+            if (requests.RequestAddComponent && requests.AddComponent.ComponentType == XJEditorComponentType::PhysicsJoint)
+                requests.RequestAddComponent = false;
+            if (requests.RequestDeleteComponent && requests.DeleteComponent.ComponentType == XJEditorComponentType::PhysicsJoint)
+                requests.RequestDeleteComponent = false;
+        }
+
         const bool hasMutationRequest =
             uiState.SceneRequests.RequestCreateEntity ||
             uiState.SceneRequests.RequestAddComponent ||
@@ -809,6 +819,7 @@ namespace XJ
             uiState.SceneRequests.RequestUpdateCamera ||
             uiState.SceneRequests.RequestUpdateLight ||
             uiState.SceneRequests.RequestUpdateRigidBody ||
+            uiState.SceneRequests.UpdateJoint.has_value() ||
             uiState.SceneRequests.RequestUpdateCharacter ||
             uiState.SceneRequests.RequestUpdateCollider ||
             uiState.SceneRequests.RequestAddScriptSlot ||
@@ -1179,6 +1190,12 @@ namespace XJ
             XJEditorSceneService::UpdateRigidBody(*mScene, request);
             NotifyAfterMutation();
         }
+        if (requests.UpdateJoint) 
+        {
+            const auto r = *requests.UpdateJoint;
+            requests.UpdateJoint.reset();
+            if (XJEditorSceneService::UpdateJoint(*mScene, r)) NotifyAfterMutation();
+        }
 
         if (uiState.SceneRequests.RequestUpdateCollider)
         {
@@ -1314,6 +1331,8 @@ namespace XJ
         uiState.SceneRequests.RemoveScriptSlot = {};
         uiState.SceneRequests.RequestSetScriptSlotEnabled = false;
         uiState.SceneRequests.SetScriptSlotEnabled = {};
+
+        uiState.SceneRequests.UpdateJoint.reset();
     }
 
     void XJEditorSceneController::ResetSelectionForScene(XJEditorUIState& uiState, XJAssetHandle sceneHandle)

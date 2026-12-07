@@ -285,8 +285,6 @@ namespace XJ
                 ContactSink = std::move(sink);
             }
 
-            std::unordered_map<entt::entity, XJPhysicsWorld::XJJointId> EntityToJoint;
-
              // 子形状对 -> 当前活动接触。Key 用四元组打包。
             struct SubShapePairKey
             {
@@ -440,85 +438,115 @@ namespace XJ
                 }
             }
     
-            void SyncJoints()
+            struct JointBinding 
             {
-                if (!HasValidScene() || !WorldReady)
+                XJPhysicsWorld::XJJointId Id;
+                entt::entity Other;
+                XJUUID ComponentId;
+            };
+
+            std::unordered_map<entt::entity, JointBinding> EntityToJoint;
+            std::unordered_set<entt::entity> WarnedJoint;           
+
+            void SyncJoints() 
+            {
+                if (!HasValidScene() || !WorldReady) 
                     return;
 
-                const entt::registry& registry = Scene.XJGetEcsRegistry();
-                auto view = registry.view<XJPhysicsJointComponent>();
-
+                const auto joints = Scene.XJGetEcsRegistry().view<XJPhysicsJointComponent>();
                 std::unordered_set<entt::entity> alive;
 
-                for (entt::entity ecsEntity : view)
+                for (auto id : joints) 
                 {
-                    if (Scene.IsPendingDestroy(ecsEntity))
+                    auto* a = Scene.GetEntity(id);
+                    if (!a || Scene.IsPendingDestroy(id) || !a->IsActiveInHierarchy()) 
                         continue;
 
-                    XJEntity* entity = Scene.GetEntity(ecsEntity);
-                    if (!entity || !entity->IsValid())
+                    const auto& joint = a->GetComponent<XJPhysicsJointComponent>();
+                    const auto& s = joint.Settings;
+                    if (!s.Enabled || s.OtherEntity == 0) 
+                        continue;
+                    
+                    const auto warn = [&](const char* reason) 
+                    {
+                        if (WarnedJoint.insert(id).second)
+                            spdlog::warn("Joint A={} B={}: {}", static_cast<uint64_t>(a->XJGetUUID()),
+                                         static_cast<uint64_t>(s.OtherEntity), reason);
+                    };
+
+                    auto* b = Scene.FindEntityByUUID(s.OtherEntity);
+
+                    if (!b || b == a) 
+                    { 
+                        warn("missing or self-referencing target"); continue; 
+                    }
+                    if (Scene.IsPendingDestroy(b->GetEcsEntity()) || !b->IsActiveInHierarchy()) 
                         continue;
 
-                    const auto& joint =
-                        entity->GetComponent<XJPhysicsJointComponent>();
+                    auto bodyA = EntityToBody.find(id), bodyB = EntityToBody.find(b->GetEcsEntity());
 
-                    if (!joint.Enabled || joint.OtherEntity == XJUUID(0))
+                    if (bodyA == EntityToBody.end() || bodyB == EntityToBody.end()) 
                         continue;
 
-                    alive.insert(ecsEntity);
+                    if (auto binding = EntityToJoint.find(id); binding != EntityToJoint.end())
+                    {
+                        if (binding->second.Other == b->GetEcsEntity() && binding->second.ComponentId == joint.XJGetUUID())
+                        {
+                            alive.insert(id);
+                            continue;
+                        }
+                        World.DestroyJoint(binding->second.Id);
+                        EntityToJoint.erase(binding);
+                    }
 
-                    // 已存在 -> 只同步 Enabled 状态。
-                    if (EntityToJoint.contains(ecsEntity))
-                        continue;
+                    if (const char* why = s.Error()) 
+                    { 
+                        warn(why); continue; 
+                    }
 
-                    // 双方都必须已经有 Body。
-                    const auto bodyA = EntityToBody.find(ecsEntity);
-                    if (bodyA == EntityToBody.end())
-                        continue;
+                    if (!a->HasComponent<XJTransformComponent>() || !b->HasComponent<XJTransformComponent>()) 
+                    {
+                        warn("both bodies need Transform"); continue;
+                    }
+                    XJTransformWorldState wa, wb;
 
-                    XJEntity* other = Scene.FindEntityByUUID(joint.OtherEntity);
-                    if (!other || !other->IsValid())
-                        continue;
+                    if (a->GetComponent<XJTransformComponent>().EvaluateWorld(wa) != XJTransformStatus::Success ||
+                        b->GetComponent<XJTransformComponent>().EvaluateWorld(wb) != XJTransformStatus::Success) 
+                    {
+                        warn("cannot evaluate joint frames"); continue;
+                    }
+                    // 注意是两个不同矩阵；w=1 表示位置。
+                    glm::dvec3 pA{wa.Matrix * glm::dvec4(s.LocalAnchorA, 1.0)};
+                    glm::dvec3 pB{wb.Matrix * glm::dvec4(s.LocalAnchorB, 1.0)};
+                    glm::dvec3 axis{0,1,0}, normal{1,0,0};
 
-                    const auto bodyB = EntityToBody.find(other->GetEcsEntity());
-                    if (bodyB == EntityToBody.end())
-                        continue;
-
+                    if (s.Type == XJPhysicsJointType::Hinge) 
+                    {
+                        axis = glm::normalize(wa.Rotation * glm::dvec3{s.LocalAxisA});
+                        glm::dvec3 ref = wa.Rotation * glm::dvec3{s.LocalNormalA};
+                        // 参考方向投影到垂直于轴的平面。只标准化临时值，不回写用户配置。
+                        normal = glm::normalize(ref - axis * glm::dot(axis, ref));
+                    }
                     XJPhysicsWorld::XJJointId jointId = 0;
-                    if (World.CreateJoint(
-                            joint.Type,
-                            bodyA->second.GetIndexAndSequenceNumber(),
-                            bodyB->second.GetIndexAndSequenceNumber(),
-                            glm::dvec3(joint.WorldAnchor),
-                            glm::dvec3(joint.OtherWorldAnchor),
-                            glm::dvec3(joint.HingeAxis),
-                            glm::dvec3(joint.HingeNormal),
-                            double(joint.LimitMinRadians),
-                            double(joint.LimitMaxRadians),
-                            double(joint.MinDistance),
-                            double(joint.MaxDistance),
-                            jointId) == XJPhysicsResult::Success)
+                    if (World.CreateJoint(s.Type, bodyA->second.GetIndexAndSequenceNumber(),
+                            bodyB->second.GetIndexAndSequenceNumber(), pA, pB, axis, normal,
+                            s.LimitMinRadians, s.LimitMaxRadians, s.MinDistance, s.MaxDistance,
+                            jointId) == XJPhysicsResult::Success) 
                     {
-                        EntityToJoint.emplace(ecsEntity, jointId);
+                        EntityToJoint.emplace(id, JointBinding{jointId, b->GetEcsEntity(), joint.XJGetUUID()});
+                        alive.insert(id);
+                        WarnedJoint.erase(id);
                     }
                 }
-
-                // 清理失效关节。
-                std::vector<entt::entity> orphans;
-                for (const auto& pair : EntityToJoint)
+                for (auto it = EntityToJoint.begin(); it != EntityToJoint.end();) 
                 {
-                    if (!alive.contains(pair.first))
-                        orphans.push_back(pair.first);
-                }
-
-                for (entt::entity ecsEntity : orphans)
-                {
-                    const auto it = EntityToJoint.find(ecsEntity);
-                    if (it != EntityToJoint.end())
-                    {
-                        World.DestroyJoint(it->second);
-                        EntityToJoint.erase(it);
+                    if (alive.contains(it->first)) 
+                    { 
+                        ++it; continue; 
                     }
+
+                    World.DestroyJoint(it->second.Id);
+                    it = EntityToJoint.erase(it);
                 }
             }
 
@@ -907,6 +935,19 @@ namespace XJ
 
     void XJPhysicsSystem::Impl::DestroyBodyOf(entt::entity ecsEntity)
     {
+        for (auto joint = EntityToJoint.begin(); joint != EntityToJoint.end();)
+        {
+            if (joint->first == ecsEntity || joint->second.Other == ecsEntity)
+            {
+                World.DestroyJoint(joint->second.Id);
+                joint = EntityToJoint.erase(joint);
+            }
+            else
+            {
+                ++joint;
+            }
+        }
+
         const auto it = EntityToBody.find(ecsEntity);
         if (it != EntityToBody.end())
         {
@@ -922,6 +963,7 @@ namespace XJ
         WarnedWriteBackFailure.erase(ecsEntity);
         WarnedScaleChange.erase(ecsEntity);
         WarnedMissingCollider.erase(ecsEntity);
+        WarnedJoint.erase(ecsEntity);
     }
 
     void XJPhysicsSystem::Impl::DestroyAllBodies()
@@ -932,6 +974,10 @@ namespace XJ
         for (const auto& pair : EntityToBody)
             entities.push_back(pair.first);
 
+        for (const auto& joint : EntityToJoint)
+            World.DestroyJoint(joint.second.Id);
+        EntityToJoint.clear();
+
         for (entt::entity ecsEntity : entities)
             DestroyBodyOf(ecsEntity);
 
@@ -939,6 +985,7 @@ namespace XJ
         BodyToEntity.clear();
         EntityCreatedScale.clear();
     }
+    
     void XJPhysicsSystem::Impl::FixedUpdate(float fixedDeltaTime)
     {
         const auto start = std::chrono::steady_clock::now();

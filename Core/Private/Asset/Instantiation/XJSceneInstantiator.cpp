@@ -16,6 +16,7 @@
 #include "ECS/Component/XJColliderComponent.h"
 #include "ECS/Component/XJRigidBodyComponent.h"
 #include "ECS/Component/XJCharacterControllerComponent.h"
+#include "ECS/Component/XJPhysicsJointComponent.h"
 #include "ECS/XJEntity.h"
 #include "ECS/XJScene.h"
 #include "Render/Resource/XJMaterialFactory.h"
@@ -472,6 +473,9 @@ namespace XJ
             return false;
         }
 
+        if (!asset.ValidateJoints())
+            return false;
+
         XJMeshAssetLoadContext meshLoadContext;
         meshLoadContext.Registry = ctx.Registry;
         meshLoadContext.MeshCache = &ctx.MeshCache;
@@ -737,6 +741,13 @@ namespace XJ
             }
             if(data.HasRigidBody)
                 ApplyRigidBody(data, *entity);
+
+            if (data.Joint) 
+            {
+                auto& c = entity->AddComponent<XJPhysicsJointComponent>();
+                c.XJSetUUID(data.Joint->UUID);
+                c.Settings = data.Joint->Settings;
+            }
             
             if(data.HasCollider)
                 ApplyCollider(data, *entity);

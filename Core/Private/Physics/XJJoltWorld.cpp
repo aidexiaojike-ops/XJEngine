@@ -32,6 +32,7 @@
 #include <Jolt/Physics/Constraints/HingeConstraint.h>
 #include <Jolt/Physics/Constraints/PointConstraint.h>
 #include <Jolt/Physics/Constraints/DistanceConstraint.h>
+#include <Jolt/Physics/Body/BodyLockMulti.h>
 
 #include <spdlog/spdlog.h>
 
@@ -1272,21 +1273,19 @@ namespace XJ
         if (bodyA.IsInvalid() || bodyB.IsInvalid())
             return XJPhysicsResult::InvalidArgument;
 
-        JPH::BodyLockWrite lockA(mImpl->System->GetBodyLockInterface(), bodyA);
-        if (!lockA.Succeeded())
-        {
-            spdlog::error("CreateJoint: body A is not in the world.");
-            return XJPhysicsResult::BodyCreationFailed;
-        }
-
-        JPH::BodyLockWrite lockB(mImpl->System->GetBodyLockInterface(), bodyB);
-        if (!lockB.Succeeded())
-        {
-            spdlog::error("CreateJoint: body B is not in the world.");
-            return XJPhysicsResult::BodyCreationFailed;
-        }
-
         JPH::Ref<JPH::TwoBodyConstraint> constraint;
+
+        if (bodyA == bodyB)
+            return XJPhysicsResult::InvalidArgument;
+
+        const JPH::BodyID ids[] = {bodyA, bodyB};
+
+        JPH::BodyLockMultiWrite locks(mImpl->System->GetBodyLockInterface(), ids, 2);
+        auto* a = locks.GetBody(0);
+        auto* b = locks.GetBody(1);
+
+        if (!a || !b) 
+            return XJPhysicsResult::BodyCreationFailed;
 
         switch (type)
         {
@@ -1294,9 +1293,10 @@ namespace XJ
             {
                 JPH::FixedConstraintSettings settings;
                 settings.mSpace = JPH::EConstraintSpace::WorldSpace;
-                settings.mAutoDetectPoint = true;
-                constraint = settings.Create(
-                    lockA.GetBody(), lockB.GetBody());
+                settings.mAutoDetectPoint = false;
+                settings.mPoint1 = ToJoltRVec3(worldAnchorA);
+                settings.mPoint2 = ToJoltRVec3(worldAnchorB);
+                constraint = settings.Create(*a, *b);
                 break;
             }
 
@@ -1310,10 +1310,9 @@ namespace XJ
                 settings.mHingeAxis2 = settings.mHingeAxis1;
                 settings.mNormalAxis1 = ToJoltVec3(glm::normalize(hingeNormal));
                 settings.mNormalAxis2 = settings.mNormalAxis1;
-                settings.mLimitsMin = float(limitMinRadians);
-                settings.mLimitsMax = float(limitMaxRadians);
-                constraint = settings.Create(
-                    lockA.GetBody(), lockB.GetBody());
+                settings.mLimitsMin = static_cast<float>(-limitMaxRadians);
+                settings.mLimitsMax = static_cast<float>(-limitMinRadians);
+                constraint = settings.Create(*a, *b);
                 break;
             }
 
@@ -1323,8 +1322,7 @@ namespace XJ
                 settings.mSpace = JPH::EConstraintSpace::WorldSpace;
                 settings.mPoint1 = ToJoltRVec3(worldAnchorA);
                 settings.mPoint2 = ToJoltRVec3(worldAnchorB);
-                constraint = settings.Create(
-                    lockA.GetBody(), lockB.GetBody());
+                constraint = settings.Create(*a, *b);
                 break;
             }
 
@@ -1336,8 +1334,7 @@ namespace XJ
                 settings.mPoint2 = ToJoltRVec3(worldAnchorB);
                 settings.mMinDistance = float(minDistance);
                 settings.mMaxDistance = float(maxDistance);
-                constraint = settings.Create(
-                    lockA.GetBody(), lockB.GetBody());
+                constraint = settings.Create(*a, *b);
                 break;
             }
 
@@ -1346,6 +1343,7 @@ namespace XJ
                 return XJPhysicsResult::InvalidArgument;
         }
 
+        locks.ReleaseLocks();
         if (!constraint)
         {
             spdlog::error("CreateJoint: Jolt returned a null constraint.");

@@ -9,6 +9,10 @@
 #include "ECS/XJEntity.h"
 #include "ECS/XJScene.h"
 
+#include "ECS/Component/XJPhysicsJointComponent.h"
+#include <algorithm> 
+#include <glm/trigonometric.hpp>
+
 #include <spdlog/spdlog.h>
 
 #include <glm/glm.hpp>
@@ -277,11 +281,71 @@ namespace
             std::filesystem::remove(path, removeError);
         }
     }
+    void TestJointRoundTrip() 
+    {
+        using namespace XJ;
+        XJScene edit;
+        auto* door = edit.CreateEntityWithUUIDAndTransform(101, "Door");
+        auto* frame = edit.CreateEntityWithUUIDAndTransform(202, "Frame");
+        auto& joint = door->AddComponent<XJPhysicsJointComponent>();
+        const auto componentId = joint.XJGetUUID();
+        auto& s = joint.Settings;
+        s.Enabled = false; // 禁用也要持久化并验证 UUID
+        s.Type = XJPhysicsJointType::Hinge;
+        s.OtherEntity = frame->XJGetUUID();
+        s.LocalAnchorA = {-1, .2f, 0}; s.LocalAnchorB = {0, .4f, .1f};
+        s.LocalAxisA = {0,0,1}; s.LocalNormalA = {0,1,0};
+        s.LimitMinRadians = 0; s.LimitMaxRadians = glm::radians(60.f);
+        s.MinDistance = .2f; s.MaxDistance = 3.f;   
+
+        frame->SetActiveSelf(false);
+        auto play = XJSceneAssetSerializer::BuildFromScene(edit, true);
+        XJScene runtime;
+        Check(play && XJSceneInstantiator::Instantiate(*play, runtime), "play with inactive target");
+        Check(!runtime.FindEntityByUUID(202) && runtime.FindEntityByUUID(101)->GetComponent<XJPhysicsJointComponent>().Settings.OtherEntity == 0,
+              "inactive target omitted and disconnected only in play");
+        Check(s.OtherEntity == 202, "editor joint unchanged by play snapshot");
+        auto snapshot = XJSceneAssetSerializer::BuildFromScene(edit);
+        Check(snapshot && snapshot->Entities.size() == 2, "joint snapshot created");
+        // GetEntities 本身无序；显式把 B 放到后面，以免测试碰巧通过。
+        std::sort(snapshot->Entities.begin(), snapshot->Entities.end(),
+            [](const auto& a, const auto& b) { return uint64_t(a.UUID) < uint64_t(b.UUID); });
+        const auto path = TempScenePath("xj_joint_roundtrip.xjscene");
+        Check(XJSceneAssetSerializer::SaveToFile(*snapshot, path), "joint saved");
+        auto loaded = XJSceneAssetSerializer::LoadFromFile(path);
+        Check(loaded != nullptr, "joint read from disk");
+        XJScene restored;
+        Check(XJSceneInstantiator::Instantiate(*loaded, restored), "forward joint instantiated");
+        auto* a = restored.FindEntityByUUID(101);
+        Check(a && a->HasComponent<XJPhysicsJointComponent>(), "door owns joint");
+        const auto& c = a->GetComponent<XJPhysicsJointComponent>();
+        const auto& r = c.Settings;
+        Check(c.XJGetUUID() == componentId && r.OtherEntity == 202 && restored.FindEntityByUUID(r.OtherEntity),
+              "component ID and frame ID survive");
+        Check(r.Type == s.Type && !r.Enabled && r.LocalAnchorA == s.LocalAnchorA &&
+              r.LocalAnchorB == s.LocalAnchorB && r.LocalAxisA == s.LocalAxisA &&
+              r.LocalNormalA == s.LocalNormalA && r.LimitMinRadians == 0 &&
+              std::abs(r.LimitMaxRadians - glm::radians(60.f)) < 1e-6f &&
+              r.MinDistance == s.MinDistance && r.MaxDistance == s.MaxDistance, "all joint fields survive");    
+
+        auto& target = loaded->FindEntity(101)->Joint->Settings.OtherEntity;
+        target = XJUUID{999};
+        Check(!XJSceneInstantiator::Instantiate(*loaded, restored) && restored.FindEntityByUUID(101) == a,
+              "broken B rejected before replacing old scene");
+        target = XJUUID{0};
+        Check(XJSceneAssetSerializer::SaveToFile(*loaded, path), "unconnected joint saves");
+        auto emptyEnd = XJSceneAssetSerializer::LoadFromFile(path);
+        Check(emptyEnd && XJSceneInstantiator::Instantiate(*emptyEnd, restored), "unconnected joint reopens");
+        Check(restored.FindEntityByUUID(101)->GetComponent<XJPhysicsJointComponent>().Settings.OtherEntity == 0,
+              "unconnected remains unconnected");
+        std::filesystem::remove(path);
+    }
 }
 
 int main()
 {
     TestRoundTrip();
+    TestJointRoundTrip();
     TestLegacySceneWithoutPhysics();
     TestRepeatedRoundTrip();
 

@@ -3,6 +3,8 @@
 
 #include "Asset/XJAsset.h"
 #include "Physics/XJCharacterSettings.h"
+#include "Physics/XJJointSettings.h"
+#include "ECS/XJUUID.h"
 #include <glm/vec3.hpp>
 #include "UI/XJEditorComponentTypes.h"
 #include "UI/XJEditorMaterialTypes.h"
@@ -205,6 +207,15 @@ namespace XJ
         XJEditorTransformFields Fields = XJEditorTransformFields::All;
     };
 
+    struct XJEditorUpdateJointRequest //更新关节组件参数请求
+    {
+        XJEditorEntityId EntityId = 0;
+        XJUUID ComponentId{0};  // 防止旧请求写进删掉又新加的组件
+        XJJointSettings Settings;
+    };
+
+
+
     struct XJEditorSceneRequestState//编辑器场景请求状态  这些请求由 UI 层设置，由控制器在合适的时机统一处理
     {
         bool RequestUndo = false;//撤销最近一次场景修改
@@ -273,6 +284,8 @@ namespace XJ
 
         bool RequestUpdateCollider = false;
         XJEditorUpdateColliderRequest UpdateCollider;
+
+        std::optional<XJEditorUpdateJointRequest> UpdateJoint;
     };
 
 

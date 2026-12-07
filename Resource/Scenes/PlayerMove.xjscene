@@ -14,6 +14,198 @@
           "shapes": [
             {
               "halfHeight": 0.5,
+              "isSensor": true,
+              "localEuler": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "localPos": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "maxHullPoints": 256,
+              "radius": 0.5,
+              "shapeId": 1,
+              "size": [
+                0.05000000074505806,
+                0.05000000074505806,
+                0.05000000074505806
+              ],
+              "type": 0,
+              "useRenderMesh": false
+            }
+          ],
+          "type": "ColliderComponent",
+          "uuid": "810761423510601104"
+        },
+        "transform": {
+          "pos": [
+            -11.565322875976563,
+            4.058544158935547,
+            0.0
+          ],
+          "rot": [
+            -0.0,
+            0.0,
+            -0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "type": "TransformComponent",
+          "uuid": "810761423510601103"
+        }
+      },
+      "name": "DoorFrame",
+      "parent": null,
+      "type": "Entity",
+      "uuid": "810761423510601102"
+    },
+    {
+      "active": true,
+      "children": [],
+      "components": {
+        "collider": {
+          "layerId": 32,
+          "shapes": [
+            {
+              "halfHeight": 0.5,
+              "isSensor": false,
+              "localEuler": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "localPos": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "maxHullPoints": 256,
+              "radius": 0.5,
+              "shapeId": 1,
+              "size": [
+                0.5,
+                0.5,
+                0.5
+              ],
+              "type": 0,
+              "useRenderMesh": false
+            }
+          ],
+          "type": "ColliderComponent",
+          "uuid": "17513007627369481535"
+        },
+        "meshRenderer": {
+          "materials": [
+            ""
+          ],
+          "mesh": "asset://1/536870914",
+          "type": "MeshRendererComponent",
+          "uuid": "16595851710262878094"
+        },
+        "physicsJoint": {
+          "enabled": true,
+          "kind": 1,
+          "limitMaxRadians": 1.0471975803375244,
+          "limitMinRadians": -1.0471975803375244,
+          "localAnchorA": [
+            -0.5,
+            0.0,
+            0.0
+          ],
+          "localAnchorB": [
+            0.25,
+            0.0,
+            0.0
+          ],
+          "localAxisA": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "localNormalA": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "maxDistance": -1.0,
+          "minDistance": -1.0,
+          "otherEntity": "810761423510601102",
+          "type": "PhysicsJointComponent",
+          "uuid": "810761423510601101"
+        },
+        "rigidBody": {
+          "allowSleep": true,
+          "angularDamping": 0.05000000074505806,
+          "continuousCollision": false,
+          "enabled": true,
+          "friction": 0.20000000298023224,
+          "gravityFactor": 1.0,
+          "linearDamping": 0.05000000074505806,
+          "lockAngularX": false,
+          "lockAngularY": false,
+          "lockAngularZ": false,
+          "lockLinearX": false,
+          "lockLinearY": false,
+          "lockLinearZ": false,
+          "mass": 1.0,
+          "motionType": 2,
+          "restitution": 0.0,
+          "type": "RigidBodyComponent",
+          "uuid": "16955876616219736231"
+        },
+        "script": {
+          "schemaVersion": 2,
+          "slots": [
+            {
+              "enabled": true,
+              "overrides": [],
+              "script": "asset://6/563153346914666301",
+              "slotId": "14951815197397054984"
+            }
+          ],
+          "type": "ScriptComponent",
+          "uuid": "3752176036841134505"
+        },
+        "transform": {
+          "pos": [
+            -9.316360473632813,
+            4.058544158935547,
+            0.0
+          ],
+          "rot": [
+            -0.0,
+            0.0,
+            -0.0
+          ],
+          "scale": [
+            3.997925043106079,
+            4.5346760749816895,
+            1.0
+          ],
+          "type": "TransformComponent",
+          "uuid": "6121297206774817712"
+        }
+      },
+      "name": "Door",
+      "parent": null,
+      "type": "Entity",
+      "uuid": "14785487883079251893"
+    },
+    {
+      "active": true,
+      "children": [],
+      "components": {
+        "collider": {
+          "layerId": 32,
+          "shapes": [
+            {
+              "halfHeight": 0.5,
               "isSensor": false,
               "localEuler": [
                 0.0,
