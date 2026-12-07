@@ -127,6 +127,14 @@ The editor resolves its project root in this order: `--project` > `XJ_PROJECT_RO
 
 On Windows, user UI state follows the executable directory rather than the launch working directory.
 
+#### Share assets created in the default project
+
+`bin/` is ignored by Git. Scripts, scenes and materials saved with the default launch stay in `bin/Resource/`. Rebuilding does not copy them back into the repository.
+
+1. Save your work in the editor. Copy only the assets you intend to share, along with any assets they depend on, from `bin/Resource/` to the corresponding paths under the repository's `Resource/`. Keep each asset beside its `.xjmeta` file so references can retain their handles.
+2. Launch the editor with `--project` pointing to the repository root. Use **Content Browser → Refresh** to rescan that project's assets and save its registry. Open the copied scene in this project and verify that its scripts, materials and models still resolve.
+3. Commit the selected source assets, their `.xjmeta` files and any related changes to `Resource/Config/AssetRegistry.json`. Do not copy the registry wholesale from `bin/Resource/`: it can contain entries for assets that are only on your machine.
+
 ## Editor Workflow
 
 ### Scene and asset editing

@@ -127,6 +127,14 @@ cmake -S . -B build -DXJ_VULKAN_DOWNLOAD_TIMEOUT=3600
 
 Windows 下用户 UI 状态跟随可执行文件目录，不依赖启动工作目录。
 
+#### 将默认项目中制作的资产纳入版本管理
+
+Git 会忽略 `bin/`。默认启动时保存的脚本、场景和材质都留在 `bin/Resource/`，重新构建不会把它们写回仓库。
+
+1. 在编辑器里保存修改，只把准备共享的资产及其依赖从 `bin/Resource/` 复制到仓库 `Resource/` 下的对应路径。将每个资产与同目录的 `.xjmeta` 一起复制，以保留引用使用的资产句柄。
+2. 用 `--project` 指向仓库根目录启动编辑器。在 **Content Browser** 中点击 **Refresh**，重新扫描该项目并保存注册表。打开复制后的场景，确认脚本、材质和模型引用都能正常解析。
+3. 提交选定的源资产、对应的 `.xjmeta`，以及 `Resource/Config/AssetRegistry.json` 中的相关变更。不要从 `bin/Resource/` 整份覆盖注册表，因为其中可能包含仅在本机存在的资产。
+
 ## 编辑器工作流
 
 ### 场景与资产编辑
