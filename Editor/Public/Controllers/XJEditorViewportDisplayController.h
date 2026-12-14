@@ -16,6 +16,7 @@ namespace XJ
     {
         XJCompletedFrameStatistics Frame;
         XJScriptStatistics Scripts;
+        XJGPUResourceLifetimeStats GPU{};
         std::array<XJRenderStatistics, XJ_EDITOR_VIEWPORT_COUNT> Views{};
     };
 

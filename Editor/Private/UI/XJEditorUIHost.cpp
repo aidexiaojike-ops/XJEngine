@@ -167,8 +167,20 @@ namespace XJ
                 ? mRenderContext->XJGetDevice()
                 : nullptr;
                 
-        if (device)
-            device->WaitIdle();
+        if (device && device->IsValid())
+        {
+            auto& lifetime = device->XJGetLifetimeManager();
+            VkResult result = lifetime.WaitIdleAndFlush();
+
+            if (result != VK_SUCCESS && result != VK_ERROR_DEVICE_LOST)
+            {
+                spdlog::critical(
+                    "Cannot shutdown ImGui before GPU resources are released: {}",
+                    vk_result_string(result));
+
+                std::terminate();
+            }
+        }
         // Vulkan backend 必须在 ImGui context 前关闭。
         if (mRenderer)
         {

@@ -12,6 +12,7 @@ namespace XJ
         { VK_KHR_SWAPCHAIN_EXTENSION_NAME, true }
         //{ "VK_KHR_portability_subset", true}
     }; 
+
     XJVulkanDevice::XJVulkanDevice(XJVulkanPhysicalDevices* physicalDevices, uint32_t graphicsQueueCount, uint32_t presentQueueCount, const VkSettings &settings) 
     :settings(settings), mPhysicalDevices(physicalDevices)
     {
@@ -104,7 +105,7 @@ namespace XJ
                     "VulkanDevice::DeviceInit 参数错误，graphicsQueueCount 超出范围，requested={}, available={}",
                     requestedGraphicsQueueCount,
                     graphicsQueueFamilyInfo.queueCount);
-                return;
+                throw std::runtime_error("Graphics queue count exceeds device capacity.");
             }
         
             if (requestedPresentQueueCount > presentQueueFamilyInfo.queueCount)
@@ -183,11 +184,41 @@ namespace XJ
             spdlog::error("缺少必需的实例扩展，无法继续");
             throw std::runtime_error("XJVulkanDevice failed: missing required device extensions");
         }
+        // 检查物理设备 Vulkan 版本。
+        VkPhysicalDeviceProperties deviceProperties{};
+        vkGetPhysicalDeviceProperties(physicalDevice, &deviceProperties);
+        if (deviceProperties.apiVersion < VK_API_VERSION_1_2)
+        {
+            spdlog::error("Physical device does not support Vulkan 1.2.");
+            throw std::runtime_error("Physical device Vulkan version is too low.");
+        }
+        // 查询 Timeline Semaphore 支持情况。
+        VkPhysicalDeviceTimelineSemaphoreFeatures supportedTimelineFeatures{};
+        supportedTimelineFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES;
+
+        VkPhysicalDeviceFeatures2 supportedFeatures{};
+        supportedFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+        supportedFeatures.pNext = &supportedTimelineFeatures;
+
+        vkGetPhysicalDeviceFeatures2(physicalDevice, &supportedFeatures);
+
+        if (supportedTimelineFeatures.timelineSemaphore != VK_TRUE)
+        {
+            spdlog::error( "Physical device does not support Timeline Semaphore.");
+            throw std::runtime_error( "Timeline Semaphore is unsupported.");
+        }
+
+        // 启用 Timeline Semaphore。
+        VkPhysicalDeviceTimelineSemaphoreFeatures enabledTimelineFeatures{};
+        enabledTimelineFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES;
+        enabledTimelineFeatures.timelineSemaphore = VK_TRUE;
+        enabledTimelineFeatures.pNext = nullptr;
+
         enableExtensions.resize(enableExtensionCount);
 
         VkDeviceCreateInfo deviceCreateInfo{};
         deviceCreateInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO; 
-        deviceCreateInfo.pNext = nullptr;//保留参数，必须为nullptr
+        deviceCreateInfo.pNext = &enabledTimelineFeatures;
         deviceCreateInfo.flags = 0;//预留参数，当前必须为0
         deviceCreateInfo.queueCreateInfoCount = queueCreateInfoCount;//如果是同一个队列就是1 不是同一个队列就2
         deviceCreateInfo.pQueueCreateInfos = queueCreateInfos;//创建队列
@@ -203,90 +234,120 @@ namespace XJ
         {
             throw std::runtime_error("XJVulkanDevice failed: vkCreateDevice failed");
         }
-        spdlog::trace("逻辑设备:{0}", (void*) mDevice);
-        
-
-        for(uint32_t i = 0; i < createdGraphicsQueueCount; i++)//渲染队列
+        try
         {
-            VkQueue queue = VK_NULL_HANDLE;
-            vkGetDeviceQueue(
-                mDevice,
-                static_cast<uint32_t>(graphicsQueueFamilyInfo.queueFamilyIndex),
-                i,
-                &queue);
-            if (queue == VK_NULL_HANDLE)
+            spdlog::trace("逻辑设备:{0}", (void*) mDevice);
+
+
+            for(uint32_t i = 0; i < createdGraphicsQueueCount; i++)//渲染队列
             {
-                spdlog::error(
-                    "vkGetDeviceQueue returned null graphics queue, family={}, index={}",
-                    graphicsQueueFamilyInfo.queueFamilyIndex,
-                    i);
-                continue;
+                VkQueue queue = VK_NULL_HANDLE;
+                vkGetDeviceQueue(
+                    mDevice,
+                    static_cast<uint32_t>(graphicsQueueFamilyInfo.queueFamilyIndex),
+                    i,
+                    &queue);
+                if (queue == VK_NULL_HANDLE)
+                {
+                    spdlog::error(
+                        "vkGetDeviceQueue returned null graphics queue, family={}, index={}",
+                        graphicsQueueFamilyInfo.queueFamilyIndex,
+                        i);
+                    throw std::runtime_error("Vulkan queue creation failed.");
+                }
+
+                mGraphicQueue.push_back(std::make_shared<XJVulkanQueue>(
+                    static_cast<uint32_t>(graphicsQueueFamilyInfo.queueFamilyIndex),
+                    i,
+                    queue,
+                    false));
             }
-            
-            mGraphicQueue.push_back(std::make_shared<XJVulkanQueue>(
-                static_cast<uint32_t>(graphicsQueueFamilyInfo.queueFamilyIndex),
-                i,
-                queue,
-                false));
+
+            for(uint32_t i = 0; i < createdPresentQueueCount; i++)//显示队列
+            {
+                uint32_t queueIndex = isSameQueueFamily ? presentQueueStartIndex + i : i;
+
+                VkQueue queue = VK_NULL_HANDLE;
+                vkGetDeviceQueue(
+                    mDevice,
+                    static_cast<uint32_t>(presentQueueFamilyInfo.queueFamilyIndex),
+                    queueIndex,
+                    &queue);
+                if (queue == VK_NULL_HANDLE)
+                {
+                    spdlog::error(
+                        "vkGetDeviceQueue returned null present queue, family={}, index={}",
+                        presentQueueFamilyInfo.queueFamilyIndex,
+                        queueIndex);
+                    throw std::runtime_error("Vulkan queue creation failed.");
+                }
+
+                mPresentQueue.push_back(std::make_shared<XJVulkanQueue>(
+                    static_cast<uint32_t>(presentQueueFamilyInfo.queueFamilyIndex),
+                    queueIndex,
+                    queue,
+                    true));
+            }
+
+            InitializeGraphicsResources();
+        }
+        catch (...)
+        {
+            DestroyDevice();
+            throw;
         }
 
-        for(uint32_t i = 0; i < createdPresentQueueCount; i++)//显示队列
+    }
+
+    void XJVulkanDevice::InitializeGraphicsResources()
+    {
+        auto* queue = XJGetFirstGraphicQueue();
+        if (!queue || !queue->XJGetQueue() || !XJGetFirstPresentQueue())
         {
-            uint32_t queueIndex = isSameQueueFamily ? presentQueueStartIndex + i : i;
-        
-            VkQueue queue = VK_NULL_HANDLE;
-            vkGetDeviceQueue(
-                mDevice,
-                static_cast<uint32_t>(presentQueueFamilyInfo.queueFamilyIndex),
-                queueIndex,
-                &queue);
-            if (queue == VK_NULL_HANDLE)
-            {
-                spdlog::error(
-                    "vkGetDeviceQueue returned null present queue, family={}, index={}",
-                    presentQueueFamilyInfo.queueFamilyIndex,
-                    queueIndex);
-                continue;
-            }
-            
-            mPresentQueue.push_back(std::make_shared<XJVulkanQueue>(
-                static_cast<uint32_t>(presentQueueFamilyInfo.queueFamilyIndex),
-                queueIndex,
-                queue,
-                true));
+            spdlog::error("Vulkan device initialization requires graphics and presentation queues.");
+            throw std::runtime_error("Vulkan queue initialization failed");
         }
-        //创建管线缓存
+
+        const auto result = mLifetimeManager.Init(mDevice, queue->XJGetQueue());
+        if (result != VK_SUCCESS)
+        {
+            spdlog::error("GPU lifetime initialization failed: {}", vk_result_string(result));
+            throw std::runtime_error("GPU lifetime initialization failed");
+        }
         CreatePipelineCache();
-        //创建默认命令池
         CreateDefaultCommandPool();
     }
+
     XJVulkanDevice::~XJVulkanDevice()
+    {
+        DestroyDevice();
+    }
+
+    void XJVulkanDevice::DestroyDevice() noexcept
     {
         if (mDevice == VK_NULL_HANDLE)
             return;
 
-        spdlog::trace("~XJVulkanDevice begin: {}", static_cast<void*>(mDevice));
+        // 此时上层必须已经停止渲染和资源创建。
+        // 上传回调会归还命令缓冲区，必须在默认命令池销毁前执行完毕。
+        mLifetimeManager.Shutdown();
+        // 释放默认命令池。
+        mDefaultCmdPool.reset();
 
-        spdlog::trace("~XJVulkanDevice wait idle begin");
-        WaitIdle();
-        spdlog::trace("~XJVulkanDevice wait idle end");
-
-        spdlog::trace("~XJVulkanDevice command pool reset begin");
-        mDefaultCmdPool = nullptr;
-        spdlog::trace("~XJVulkanDevice command pool reset end");
-
+        // 释放管线缓存。
         if (mPipelineCache != VK_NULL_HANDLE)
         {
-            spdlog::trace("~XJVulkanDevice pipeline cache destroy begin: {}", static_cast<void*>(mPipelineCache));
-            vkDestroyPipelineCache(mDevice, mPipelineCache, nullptr);
+            vkDestroyPipelineCache(
+                mDevice,
+                mPipelineCache,
+                nullptr);
+
             mPipelineCache = VK_NULL_HANDLE;
-            spdlog::trace("~XJVulkanDevice pipeline cache destroy end");
         }
 
-        spdlog::trace("~XJVulkanDevice destroy device begin");
-        vkDestroyDevice(mDevice, nullptr);
-        spdlog::trace("~XJVulkanDevice destroy device end");
-
+        mGraphicQueue.clear();
+        mPresentQueue.clear();
+        vkDestroyDevice(mDevice,nullptr);
         mDevice = VK_NULL_HANDLE;
     }
     
@@ -306,12 +367,14 @@ namespace XJ
         pipelineCacheCreateInfo.initialDataSize = 0;
         pipelineCacheCreateInfo.pInitialData = nullptr;
 
-        VkResult result = vkCreatePipelineCache(mDevice, &pipelineCacheCreateInfo, nullptr, &mPipelineCache);
+        VkPipelineCache cache = VK_NULL_HANDLE;
+        VkResult result = vkCreatePipelineCache(mDevice, &pipelineCacheCreateInfo, nullptr, &cache);
         XJDebug_Log(result);
         if (result != VK_SUCCESS)
         {
             throw std::runtime_error("XJVulkanDevice failed: vkCreatePipelineCache failed");
         }
+        mPipelineCache = cache;
     }
     void XJVulkanDevice::CreateDefaultCommandPool()//创建默认命令池
     {
@@ -355,37 +418,47 @@ namespace XJ
             return VK_NULL_HANDLE;
         }
     
-        XJVulkanCommandPool::BeginCommandBuffer(commandBuffer);
+        try
+        {
+            XJVulkanCommandPool::BeginCommandBuffer(commandBuffer);
+        }
+        catch (...)
+        {
+            DiscardDefaultCommandBuffer(commandBuffer);
+            throw;
+        }
         return commandBuffer;
     }       
-    void XJVulkanDevice::SubmitAndEndOneDefaultCommandBuffer(VkCommandBuffer& commandBuffer)//结束单个命令缓冲区
+    void XJVulkanDevice::DiscardDefaultCommandBuffer(VkCommandBuffer& commandBuffer) noexcept
     {
-        if (commandBuffer == VK_NULL_HANDLE)
-        {
-            spdlog::error("{}: commandBuffer is null", __FUNCTION__);
-            return;
-        }
-
-        if (!mDefaultCmdPool)
-        {
-            spdlog::error("{}: default command pool is null", __FUNCTION__);
-            return;
-        }
-
-        mDefaultCmdPool->EndCommandBuffer(commandBuffer);
-
-        XJVulkanQueue* queue = XJGetFirstGraphicQueue();
-        if (queue == nullptr || queue->XJGetQueue() == VK_NULL_HANDLE)
-        {
-            spdlog::error("{}: graphics queue is null", __FUNCTION__);
+        if (mDefaultCmdPool && commandBuffer)
             mDefaultCmdPool->FreeCommandBuffer(commandBuffer);
-            return;
+    }
+
+    void XJVulkanDevice::SubmitAndEndOneDefaultCommandBuffer(VkCommandBuffer& commandBuffer)
+    {
+        if (!commandBuffer || !mDefaultCmdPool)
+        {
+            spdlog::error("Upload requires a valid command buffer and default command pool.");
+            throw std::runtime_error("Invalid upload command");
         }
-
-        queue->Submit({commandBuffer});
-        queue->WaitIdle();
-
-        mDefaultCmdPool->FreeCommandBuffer(commandBuffer);
+        try
+        {
+            XJVulkanCommandPool::EndCommandBuffer(commandBuffer);
+            const auto result = mLifetimeManager.SubmitUpload(
+                mDefaultCmdPool->XJGetCommandPool(), commandBuffer);
+            if (result != VK_SUCCESS)
+            {
+                spdlog::error("Upload submission failed: {}", vk_result_string(result));
+                throw std::runtime_error("Upload submission failed");
+            }
+        }
+        catch (...)
+        {
+            // 仅提交成功后所有权才会移交给 Timeline。
+            DiscardDefaultCommandBuffer(commandBuffer);
+            throw;
+        }
     }
 
 }

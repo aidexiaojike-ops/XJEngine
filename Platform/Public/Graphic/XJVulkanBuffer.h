@@ -16,6 +16,7 @@ namespace XJ
             
             VkBuffer mBuffer = VK_NULL_HANDLE;
             VkDeviceMemory mBufferMemory = VK_NULL_HANDLE;
+            VkDeviceSize mAllocationSize = 0;
 
             void CreateBuffer(VkBufferUsageFlags usage, const void* data);
             bool bHostVisible;
@@ -26,7 +27,7 @@ namespace XJ
             XJVulkanBuffer(const XJVulkanBuffer&) = delete;
             XJVulkanBuffer& operator=(const XJVulkanBuffer&) = delete;
             
-            static void CreateBufferInternal(XJVulkanDevice* device, VkMemoryPropertyFlags memoryPropertyFlags, VkBufferUsageFlags usage, size_t size, VkBuffer* outBuffer, VkDeviceMemory* outBufferMemory);
+            static void CreateBufferInternal(XJVulkanDevice* device, VkMemoryPropertyFlags memoryPropertyFlags, VkBufferUsageFlags usage, size_t size, VkBuffer* outBuffer, VkDeviceMemory* outBufferMemory, VkDeviceSize* allocationSize = nullptr);
             static void CopyToBuffer(XJVulkanDevice* device, VkBuffer srcBuffer, VkBuffer dstBuffer, size_t size);
             
             VkResult WriteData(const void* data);//写入数据到缓冲区

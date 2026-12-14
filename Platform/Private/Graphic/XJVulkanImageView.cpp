@@ -25,7 +25,12 @@ namespace XJ
         imageViewInfo.subresourceRange.baseArrayLayer = 0;//指定视图的第一个数组层
         imageViewInfo.subresourceRange.layerCount = 1;//指定视图中的数组层数
 
-        XJDebug_Log(vkCreateImageView(mDevice->XJGetDevice(), &imageViewInfo, nullptr, &mImageView));
+        const VkResult result = vkCreateImageView(mDevice->XJGetDevice(), &imageViewInfo, nullptr, &mImageView);
+        if (result != VK_SUCCESS)
+        {
+            mImageView = VK_NULL_HANDLE;
+            spdlog::error("Create image view failed: {}", vk_result_string(result));
+        }
 
     }
 
@@ -36,12 +41,7 @@ namespace XJ
             return;
         }
 
-        mDevice->WaitIdle();
-
-        if (mImageView != VK_NULL_HANDLE)
-        {
-            vkDestroyImageView(mDevice->XJGetDevice(), mImageView, nullptr);
-            mImageView = VK_NULL_HANDLE;
-        }
+        auto& lifetime = mDevice->XJGetLifetimeManager();
+        lifetime.Retire<vkDestroyImageView>(XJGPUReleasePhase::ImageView, mImageView);
     }
 }

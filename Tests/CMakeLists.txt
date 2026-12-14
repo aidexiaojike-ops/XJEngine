@@ -286,6 +286,11 @@ target_link_libraries(XJMaterialStateTests PRIVATE Core)
 target_compile_features(XJMaterialStateTests PRIVATE cxx_std_20)
 add_test(NAME XJMaterialStateTests COMMAND $<TARGET_FILE:XJMaterialStateTests>)
 
+add_executable(XJGPUResourceLifetimeTests Render/XJGPUResourceLifetimeTests.cpp)
+target_link_libraries(XJGPUResourceLifetimeTests PRIVATE Platform)
+add_test(NAME XJGPUResourceLifetimeTests COMMAND $<TARGET_FILE:XJGPUResourceLifetimeTests>)
+set_tests_properties(XJGPUResourceLifetimeTests PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)
+
 add_executable(XJViewportDisplayTests
     ${CMAKE_CURRENT_SOURCE_DIR}/Render/XJViewportDisplayTests.cpp
 )

@@ -144,26 +144,25 @@ namespace XJ
         SetDepthClearValue({1.0f, 0});//默认深度清除值为1.0，模板清除值为0
         
     }
-    void XJRenderTarget::UpdateIfNeeded()
+    bool XJRenderTarget::UpdateIfNeeded()
     {
-        if (bShouldUpdate)
-        {
-            ReCreate();
-            bShouldUpdate = false;
-        }
+        if (bShouldUpdate && !ReCreate())
+            return false;
+        bShouldUpdate = false;
+        return true;
     }
-    void XJRenderTarget::ReCreate()
+    bool XJRenderTarget::ReCreate()
     {
         if (mExtent.width == 0 || mExtent.height == 0 || mBufferCount == 0)
         {
             spdlog::error("Invalid render target extent or buffer count. ReCreate aborted.");
-            return;
+            return false;
         }
         
         // 检查渲染通道是否有效
         if (!mRenderPass) {
             spdlog::error("Render pass is null in ReCreate");
-            return;
+            return false;
         }
  
 
@@ -172,13 +171,19 @@ namespace XJ
         if (!kRenderContext || !kRenderContext->XJGetDevice())
         {
             spdlog::error("Render context or device is null in ReCreate");
-            return;
+            return false;
         }
 
-        VkResult idleRet = vkDeviceWaitIdle(kRenderContext->XJGetDevice()->XJGetDevice());
-        if (idleRet != VK_SUCCESS)
+        // Swapchain 生命周期暂时保留独立同步。
+        // 离屏 RenderTarget 通过 Timeline 延迟回收。
+        if (bSwapchainTarget)
         {
-            spdlog::critical("STEP3-FAIL: ReCreate vkDeviceWaitIdle returned {}", vk_result_string(idleRet));
+            VkResult idleResult = vkDeviceWaitIdle(kRenderContext->XJGetDevice()->XJGetDevice());
+            if (idleResult != VK_SUCCESS)
+            {
+                spdlog::error("Swapchain render target wait idle failed: {}", vk_result_string(idleResult));
+                return false;
+            }
         }
 
 
@@ -199,7 +204,7 @@ namespace XJ
             spdlog::error("Render pass has no attachments. ReCreate aborted.");
             mFrameBuffers = std::move(oldFrameBuffers);
             mDepthImages = std::move(oldDepthImages);
-            return;
+            return false;
         }
         // 改为：分析所有附件
         std::vector<int> colorAttachmentIndices;
@@ -271,7 +276,7 @@ namespace XJ
             spdlog::error("没有找到颜色附件");
             mFrameBuffers = std::move(oldFrameBuffers);
             mDepthImages = std::move(oldDepthImages);
-            return;
+            return false;
         }
 
         std::vector<VkImage> kSwapchainImages = kSwapchain->XJGetSwapchainImages();
@@ -336,7 +341,7 @@ namespace XJ
                     spdlog::error("颜色附件创建失败: 索引{}", colorIdx);
                     mFrameBuffers = std::move(oldFrameBuffers);
                     mDepthImages = std::move(oldDepthImages);
-                    return;
+                    return false;
                 }
                 frameColorImages.push_back(colorImg);
             }
@@ -352,7 +357,7 @@ namespace XJ
                     spdlog::error("获取物理设备失败");
                     mFrameBuffers = std::move(oldFrameBuffers);
                     mDepthImages = std::move(oldDepthImages);
-                    return;
+                    return false;
                 }
                 
                 depthImage = std::make_shared<XJVulkanDepthImage>(
@@ -367,7 +372,7 @@ namespace XJ
                                  vk_format_string(depthAttach.format), static_cast<int>(depthAttach.samples));
                     mFrameBuffers = std::move(oldFrameBuffers);
                     mDepthImages = std::move(oldDepthImages);
-                    return;
+                    return false;
                 }
                 spdlog::debug("深度附件创建成功，采样数: {}, 函数:{}", static_cast<int>(depthAttach.samples), __FILE__);
                 mDepthImages.push_back(depthImage);
@@ -388,7 +393,7 @@ namespace XJ
                         spdlog::error("Swapchain image count is smaller than render target buffer count.");
                         mFrameBuffers = std::move(oldFrameBuffers);
                         mDepthImages = std::move(oldDepthImages);
-                        return;
+                        return false;
                     }
                 
                     resolveImage = std::make_shared<XJVulkanImage>(
@@ -416,7 +421,7 @@ namespace XJ
                     spdlog::error("Resolve attachment image creation failed: index={}", resolveIdx);
                     mFrameBuffers = std::move(oldFrameBuffers);
                     mDepthImages = std::move(oldDepthImages);
-                    return;
+                    return false;
                 }
             }
         
@@ -450,9 +455,9 @@ namespace XJ
             } else {
                 spdlog::error("帧缓冲创建失败且无旧缓冲区可恢复");
             }
+            return false;
         }
-
-
+        return true;
     }
     bool XJRenderTarget::BeginRenderTarget(VkCommandBuffer commandBuffer)
     {
@@ -682,6 +687,72 @@ namespace XJ
         {
             if (system)
                 system->SetScene(scene);
+        }
+    }
+    bool XJRenderTarget::TryResizeOffscreen(VkExtent2D extent)
+    {
+        if (bSwapchainTarget)
+        {
+            spdlog::error( "TryResizeOffscreen cannot resize a swapchain target.");
+            return false;
+        }
+
+        if (bBeginRenderTarget)
+        {
+            spdlog::error("Cannot resize an active render target.");
+            return false;
+        }
+
+        if (!mRenderPass ||
+            mBufferCount == 0 ||
+            extent.width == 0 ||
+            extent.height == 0)
+        {
+            return false;
+        }
+
+        if (extent.width == mExtent.width &&
+            extent.height == mExtent.height &&
+            !bShouldUpdate)
+        {
+            return true;
+        }
+
+
+        try
+        {
+            // 使用现有构造函数创建完整的新附件。
+            // 临时对象不挂载材质系统，也不绑定 Scene。
+            XJRenderTarget candidate(
+                mRenderPass,
+                mBufferCount,
+                extent);
+
+
+            if (!candidate.IsValid() || candidate.mFrameBuffers.size() != mBufferCount)
+            {
+                spdlog::error( "Create offscreen target attachments failed.");
+                return false;
+            }
+
+
+            // 新附件创建成功后才切换。
+            mFrameBuffers.swap( candidate.mFrameBuffers);
+            mDepthImages.swap( candidate.mDepthImages);
+            mExtent = extent;
+            mCurrentBufferIndex = 0;
+            bShouldUpdate = false;
+            // candidate 析构时释放旧附件的 CPU 所有权。
+            // 底层 Vulkan 资源进入 LifetimeManager。
+            return true;
+        }
+        catch (const std::exception& e)
+        {
+            spdlog::error(
+                "Resize offscreen render target failed: {}",
+                e.what());
+
+            return false;
         }
     }
 }

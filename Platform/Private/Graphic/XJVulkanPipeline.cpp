@@ -4,6 +4,7 @@
 #include "Edit/FileUtil.h"
 #include <stdexcept>
 #include <algorithm>
+#include <utility>
 
 namespace XJ
 {
@@ -90,28 +91,10 @@ namespace XJ
             return;
         }
 
-        mDevice->WaitIdle();
-
-        if (mPipelineLayoutLayout != VK_NULL_HANDLE)
-        {
-            vkDestroyPipelineLayout(mDevice->XJGetDevice(), mPipelineLayoutLayout, nullptr);
-            spdlog::trace("{} : 销毁管线布局 : {}", __FUNCTION__, (void*)mPipelineLayoutLayout);
-            mPipelineLayoutLayout = VK_NULL_HANDLE;
-        }
-        if (mVertexShaderModule != VK_NULL_HANDLE)
-        {
-            vkDestroyShaderModule(mDevice->XJGetDevice(), mVertexShaderModule, nullptr);
-            spdlog::trace("{} : 销毁顶点着色器模块 : {}", __FUNCTION__, (void*)mVertexShaderModule);
-            mVertexShaderModule = VK_NULL_HANDLE;
-        }
-        if (mFragmentShaderModule != VK_NULL_HANDLE)
-        {
-            vkDestroyShaderModule(mDevice->XJGetDevice(), mFragmentShaderModule, nullptr);
-            spdlog::trace("{} : 销毁片元着色器模块 : {}", __FUNCTION__, (void*)mFragmentShaderModule);
-            mFragmentShaderModule = VK_NULL_HANDLE;
-        }
-
-        spdlog::trace("{0} : 销毁 管线布局 实例 : {1}", __FUNCTION__, (void*)mPipelineLayoutLayout);
+        auto& lifetime = mDevice->XJGetLifetimeManager();
+        lifetime.Retire<vkDestroyPipelineLayout>(XJGPUReleasePhase::PipelineLayout,  mPipelineLayoutLayout);
+        lifetime.Retire<vkDestroyShaderModule>(XJGPUReleasePhase::ShaderModule, mVertexShaderModule);
+        lifetime.Retire<vkDestroyShaderModule>(XJGPUReleasePhase::ShaderModule, mFragmentShaderModule);
     }
     VkResult XJVulkanPipelineLayout::CreateShaderModule(const std::string &filePath, VkShaderModule* outShaderModule)
     {
@@ -146,46 +129,19 @@ namespace XJ
             return;
         }
 
-        mDevice->WaitIdle();
-
-        if (mPipeline != VK_NULL_HANDLE)
-        {
-            vkDestroyPipeline(mDevice->XJGetDevice(), mPipeline, nullptr);
-            mPipeline = VK_NULL_HANDLE;
-        }
-        spdlog::trace("{0} : 销毁 管线 实例 : {1}", __FUNCTION__, (void*)mPipeline);
+        auto& lifetime = mDevice->XJGetLifetimeManager();
+        lifetime.Retire<vkDestroyPipeline>(XJGPUReleasePhase::Pipeline, mPipeline);
     }
-    void XJVulkanPipeline::Create()
+    bool XJVulkanPipeline::Create()
     {   
         spdlog::trace("{} : 开始创建图形管线", __FUNCTION__);
         
         // 验证必要的对象
-        if (!mDevice)
+        if (!mDevice || !mDevice->IsValid() || !mRenderPass ||
+            !mRenderPass->XJGetRenderPass() || !mPipelineLayout)
         {
-            spdlog::error("[VulkanPipeline] Create failed: device is null"); 
-            return;
-        }
-        if (!mRenderPass)
-        {
-            spdlog::error("[VulkanPipeline] Create failed: render pass is null");
-            return;
-        }
-        if (!mPipelineLayout)
-        {
-            spdlog::error("[VulkanPipeline] Create failed: pipeline layout is null");
-            return;
-        }
-
-        if (mDevice->XJGetDevice() == VK_NULL_HANDLE)
-        {
-            spdlog::error("[VulkanPipeline] Create failed: VkDevice is null");
-            return;
-        }
-
-        if (mRenderPass->XJGetRenderPass() == VK_NULL_HANDLE)
-        {
-            spdlog::error("[VulkanPipeline] Create failed: VkRenderPass is null");
-            return;
+            spdlog::error("Pipeline creation requires a valid device, render pass and layout.");
+            return false;
         }
 
         if (mPipelineLayout->XJGetPipelineLayout() == VK_NULL_HANDLE ||
@@ -197,14 +153,7 @@ namespace XJ
                 (void*)mPipelineLayout->XJGetPipelineLayout(),
                 (void*)mPipelineLayout->XJGetVertexShaderModule(),
                 (void*)mPipelineLayout->XJGetFragmentShaderModule());
-            return;
-        }
-
-        if (mPipeline != VK_NULL_HANDLE)
-        {
-            mDevice->WaitIdle();
-            vkDestroyPipeline(mDevice->XJGetDevice(), mPipeline, nullptr);
-            mPipeline = VK_NULL_HANDLE;
+            return false;
         }
 
         spdlog::debug("子通道索引: {}", mSubpassIndex);
@@ -304,7 +253,7 @@ namespace XJ
                 "XJVulkanPipeline::Create failed: viewport and scissor must be dynamic. viewport={}, scissor={}",
                 hasDynamicViewport,
                 hasDynamicScissor);
-            return;
+            return false;
         }
 
         //视口状态
@@ -431,15 +380,20 @@ namespace XJ
         //             pipelineInfo.subpass);
 
         spdlog::trace("调用 vkCreateGraphicsPipelines...");
-        VkResult result = vkCreateGraphicsPipelines(mDevice->XJGetDevice(), mDevice->XJGetPipelineCache(), 1, &pipelineInfo, nullptr, &mPipeline);
+        VkPipeline newPipeline = VK_NULL_HANDLE;
+        VkResult result = vkCreateGraphicsPipelines(mDevice->XJGetDevice(), mDevice->XJGetPipelineCache(), 1, &pipelineInfo, nullptr, &newPipeline);
         XJDebug_Log(result);
-        if (result != VK_SUCCESS)
+        if (result != VK_SUCCESS || !newPipeline)
         {
-            spdlog::error("{} : 图形管线创建失败 : {}", __FUNCTION__, vk_result_string(result));
-            return;
+            if (newPipeline)
+                vkDestroyPipeline(mDevice->XJGetDevice(), newPipeline, nullptr);
+            spdlog::error("Pipeline creation failed, keeping previous pipeline: {}", vk_result_string(result));
+            return false;
         }
 
-        spdlog::trace("{} : 图形管线创建成功 : {}", __FUNCTION__, (void*)mPipeline);     
+        auto previous = std::exchange(mPipeline, newPipeline);
+        mDevice->XJGetLifetimeManager().Retire<vkDestroyPipeline>(XJGPUReleasePhase::Pipeline, previous);
+        return true;
     }
 
     XJVulkanPipeline *XJVulkanPipeline::SetVertexInputState(const std::vector<VkVertexInputBindingDescription> &vertexBindings,

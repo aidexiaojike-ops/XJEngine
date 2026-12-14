@@ -137,7 +137,7 @@ namespace XJ
             XJVulkanPipeline(const XJVulkanPipeline&) = delete;
             XJVulkanPipeline& operator=(const XJVulkanPipeline&) = delete;
             
-            void Create();
+            [[nodiscard]] bool Create(); // 创建失败时保留正在使用的管线
 
             void BindPipeline(VkCommandBuffer commandBuffer) const;    
 

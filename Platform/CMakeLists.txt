@@ -13,6 +13,7 @@ set(PLATFORM_SRC
     ${CMAKE_CURRENT_SOURCE_DIR}/Private/Graphic/XJVulkanSurface.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Private/Graphic/XJVulkanPhysicalDevices.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Private/Graphic/XJVulkanDevice.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Private/Graphic/XJGPUResourceLifetimeManager.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Private/Graphic/XJVulkanQueue.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Private/Graphic/XJVulkanSwapchain.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Private/Graphic/XJVulkanRenderPass.cpp

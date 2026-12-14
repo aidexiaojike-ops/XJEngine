@@ -25,7 +25,14 @@ namespace XJ
             return;
         }
 
-        mDevice->WaitIdle();
+        const auto result = mDevice->XJGetLifetimeManager().WaitIdleAndFlush();
+        if (result != VK_SUCCESS && result != VK_ERROR_DEVICE_LOST)
+        {
+            spdlog::critical("Cannot safely release swapchain attachments: {}", vk_result_string(result));
+            std::terminate();
+        }
+        for (auto old : mReplacedSwapchains)
+            vkDestroySwapchainKHR(mDevice->XJGetDevice(), old, nullptr);
 
         if (mSwapchain != VK_NULL_HANDLE)
         {
@@ -33,6 +40,23 @@ namespace XJ
             mSwapchain = VK_NULL_HANDLE;
         }
     }
+    void XJVulkanSwapchain::FlushReplacedSwapchains()
+    {
+        if (mReplacedSwapchains.empty())
+            return;
+
+        // Presentation can use a separate queue. Only a completed window frame may flush pending callbacks.
+        const auto result = mDevice->XJGetLifetimeManager().WaitIdleAndFlush();
+        if (result != VK_SUCCESS)
+        {
+            spdlog::error("Failed to drain swapchain attachments: {}", vk_result_string(result));
+            throw std::runtime_error("Swapchain retirement failed");
+        }
+        for (auto old : mReplacedSwapchains)
+            vkDestroySwapchainKHR(mDevice->XJGetDevice(), old, nullptr);
+        mReplacedSwapchains.clear();
+    }
+
     bool XJVulkanSwapchain::ReCreate()
     {
         SetupSurfaceCapabilities();
@@ -92,7 +116,13 @@ namespace XJ
         VkDevice device = mDevice->XJGetDevice();
         if (mSwapchain != VK_NULL_HANDLE)
         {
-            XJDebug_Log(vkDeviceWaitIdle(device));
+            const auto result = vkDeviceWaitIdle(device);
+            if (result != VK_SUCCESS)
+            {
+                spdlog::error("Cannot rebuild swapchain: {}", vk_result_string(result));
+                throw std::runtime_error("Swapchain wait failed");
+            }
+            mReplacedSwapchains.reserve(mReplacedSwapchains.size() + 1);
         }
         //mDevice->WaitIdle();
         VkSwapchainKHR oldSwapchain = mSwapchain;//存储原来的交换链
@@ -125,10 +155,10 @@ namespace XJ
         if(ret != VK_SUCCESS)
         {
             spdlog::error("{0},{1}",__FUNCTION__, vk_result_string(ret));
-            return false;
+            throw std::runtime_error("Swapchain creation failed");
         }
 
-        // 在销毁旧 swapchain 前完整取得新 images；任何失败都可以安全回滚。
+        // 提交 oldSwapchain 后旧交换链已退役，失败时不能再次 Acquire。
         uint32_t swapchainImageCount = 0;
 
         ret = vkGetSwapchainImagesKHR(device, newSwapchain, &swapchainImageCount, nullptr);
@@ -139,14 +169,14 @@ namespace XJ
                 __FUNCTION__,
                 vk_result_string(ret));
             vkDestroySwapchainKHR(device, newSwapchain, nullptr);
-            return false;
+            throw std::runtime_error("Cannot enumerate replacement swapchain images");
         }
 
         if (swapchainImageCount == 0)
         {
             spdlog::error("{}: 交换链图片数量为 0", __FUNCTION__);
             vkDestroySwapchainKHR(device, newSwapchain, nullptr);
-            return false;
+            throw std::runtime_error("Cannot enumerate replacement swapchain images");
         }
 
         std::vector<VkImage> newImages(swapchainImageCount);
@@ -159,7 +189,7 @@ namespace XJ
                 __FUNCTION__,
                 vk_result_string(ret));
             vkDestroySwapchainKHR(device, newSwapchain, nullptr);
-            return false;
+            throw std::runtime_error("Cannot enumerate replacement swapchain images");
         }
 
         newImages.resize(swapchainImageCount);
@@ -170,7 +200,7 @@ namespace XJ
         mCurrentImageIndex = -1;
 
         if (oldSwapchain != VK_NULL_HANDLE)
-            vkDestroySwapchainKHR(device, oldSwapchain, nullptr);
+            mReplacedSwapchains.push_back(oldSwapchain);
 
         spdlog::trace("交换链 {0}:old:{1},new:{2},image count:{3}, format:{4}, present mode:{5}",
             __FUNCTION__,(void*)oldSwapchain,(void*)mSwapchain,mImages.size(),

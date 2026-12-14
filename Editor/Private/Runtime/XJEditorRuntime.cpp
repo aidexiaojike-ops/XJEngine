@@ -14,6 +14,7 @@
 #include "Render/Resource/XJMaterialFactory.h"
 
 #include "Edit/XJGlfwWindow.h"
+#include "Graphic/XJVulkanDevice.h"
 #include "Render/XJRenderContext.h"
 #include "ECS/XJEntity.h"
 #include "ECS/Component/XJScriptComponent.h"
@@ -472,34 +473,26 @@ namespace XJ
         mImpl->Resources->GetDefaultTexture(),
         mImpl->Resources->GetDefaultSampler());
 
-        // EditorUI 运行状态放在 Saved；首次运行（或 Saved 被清理后）从源模板
-        // 复制初始配置，避免用户丢失初始布局。Saved 属于运行时状态，不入库。
+        // Migrate the default project's old layout before falling back to templates.
         {
-            const std::filesystem::path& uiConfigPath =
-                mImpl->Config.Paths.UIConfigPath;
-            const std::filesystem::path& initialUiConfigPath =
-                mImpl->Config.Paths.InitialUIConfigPath;
-
-            std::error_code existsError;
-            if (!std::filesystem::exists(uiConfigPath, existsError) && !existsError)
+            const auto& paths = mImpl->Config.Paths;
+            for (const auto& destination : {paths.UIConfigPath, paths.ImGuiIniPath})
             {
                 std::error_code ec;
-                std::filesystem::create_directories(uiConfigPath.parent_path(), ec);
-                if (!ec && std::filesystem::exists(initialUiConfigPath, ec))
+                if (std::filesystem::exists(destination, ec)) continue;
+                auto source = paths.InitialUIConfigPath.parent_path() / destination.filename();
+                const auto legacy = paths.RuntimeRoot / "Saved/Config" / destination.filename();
+                if (!ec && paths.ProjectRoot == paths.RuntimeRoot && std::filesystem::exists(legacy, ec))
+                    source = legacy;
+                if (!ec) std::filesystem::create_directories(destination.parent_path(), ec);
+                if (!ec && std::filesystem::exists(source, ec))
                 {
-                    std::filesystem::copy_file(
-                        initialUiConfigPath,
-                        uiConfigPath,
-                        std::filesystem::copy_options::none,
-                        ec);
+                    std::filesystem::copy_file(source, destination, std::filesystem::copy_options::none, ec);
                 }
                 if (ec)
                 {
-                    spdlog::warn(
-                        "Failed to seed initial editor UI config '{}' from '{}': {}",
-                        uiConfigPath.string(),
-                        initialUiConfigPath.string(),
-                        ec.message());
+                    spdlog::warn("Failed to initialize editor settings '{}' from '{}': {}",
+                                 destination.string(), source.string(), ec.message());
                 }
             }
         }
@@ -882,6 +875,8 @@ namespace XJ
         {
             XJEditorPerformanceSample sample;
             sample.Frame.FrameId = mImpl->StatisticsFrameId;
+            if (const auto* device = mImpl->RenderContext->XJGetDevice())
+                sample.GPU = device->XJGetLifetimeManager().GetStatistics();
             sample.Scripts = mImpl->PlayController->GetScriptStatistics();
             for (size_t index = 0; index < sample.Views.size(); ++index)
                 sample.Views[index] = mImpl->DisplayService->ReadStatistics(

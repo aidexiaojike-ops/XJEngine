@@ -210,6 +210,11 @@ namespace XJ
         spdlog::trace("所有必需的实例扩展均已找到。");
         //创建Vulkan实例
         mApiVersion = SelectInstanceApiVersion();
+        if (mApiVersion < VK_API_VERSION_1_2)
+        {
+            spdlog::error("XJEngine requires Vulkan 1.2 or higher.");
+            throw std::runtime_error( "Vulkan 1.2 is required.");
+        }
 
         VkApplicationInfo appInfo{};
         appInfo.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;

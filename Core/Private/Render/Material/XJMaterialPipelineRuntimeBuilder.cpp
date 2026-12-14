@@ -309,9 +309,7 @@ namespace XJ
         runtime.Pipeline->SetInputAssemblyState(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);//设置输入装配状态 三角形列表
         runtime.Pipeline->SetDynamicState({ VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR });
         runtime.Pipeline->SetMultisampleState(context.SampleCount, VK_FALSE, 0.2f);//多重采样
-        runtime.Pipeline->Create();
-
-        if (!runtime.IsValid())
+        if (!runtime.Pipeline->Create() || !runtime.IsValid())
         {
             spdlog::error(
                 "Material pipeline runtime build failed: created runtime is invalid, shader='{}'.",

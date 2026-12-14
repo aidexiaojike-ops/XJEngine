@@ -32,6 +32,7 @@ namespace XJ
         private:
             VkImage mImage = VK_NULL_HANDLE;
             VkDeviceMemory mDeviceMemory = VK_NULL_HANDLE;
+            VkDeviceSize mAllocationSize = 0;
 
             bool bCreateImage = true;//是否创建了image
 

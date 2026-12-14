@@ -1,5 +1,18 @@
 #include "Graphic/XJVulkanCommandBuffer.h"
 #include "Graphic/XJVulkanDevice.h"
+#include <stdexcept>
+
+namespace
+{
+    void RequireRecordingSuccess(VkResult result, const char* operation)
+    {
+        if (result != VK_SUCCESS)
+        {
+            spdlog::error("{} failed: {}", operation, vk_result_string(result));
+            throw std::runtime_error(operation);
+        }
+    }
+}
 
 namespace XJ
 {
@@ -11,7 +24,12 @@ namespace XJ
         commandPoolCreateInfo.queueFamilyIndex = queueFamilyIndex;//命令池关联的队列族索引
         commandPoolCreateInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;//允许单个命令缓冲区重置
 
-        XJDebug_Log(vkCreateCommandPool(mDevice->XJGetDevice(), &commandPoolCreateInfo, nullptr, &mCommandPool));
+        const VkResult result = vkCreateCommandPool(mDevice->XJGetDevice(), &commandPoolCreateInfo, nullptr, &mCommandPool);
+        if (result != VK_SUCCESS)
+        {
+            spdlog::error("Create command pool failed: {}", vk_result_string(result));
+            throw std::runtime_error("vkCreateCommandPool failed");
+        }
         spdlog::trace("命令池创建成功: {}", (void*)mCommandPool);
         
     }
@@ -69,7 +87,7 @@ namespace XJ
 
     void XJVulkanCommandPool::BeginCommandBuffer(VkCommandBuffer commandBuffer)//开始记录命令
     {
-        XJDebug_Log(vkResetCommandBuffer(commandBuffer, 0));
+        RequireRecordingSuccess(vkResetCommandBuffer(commandBuffer, 0), "vkResetCommandBuffer");
 
         VkCommandBufferBeginInfo commandBufferBeginInfo{};
         commandBufferBeginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
@@ -77,12 +95,12 @@ namespace XJ
         commandBufferBeginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         commandBufferBeginInfo.pInheritanceInfo = nullptr;
 
-        XJDebug_Log(vkBeginCommandBuffer(commandBuffer, &commandBufferBeginInfo));
+        RequireRecordingSuccess(vkBeginCommandBuffer(commandBuffer, &commandBufferBeginInfo), "vkBeginCommandBuffer");
 
     }
     void XJVulkanCommandPool::EndCommandBuffer(VkCommandBuffer commandBuffer)//结束命令记录
     {
-        XJDebug_Log(vkEndCommandBuffer(commandBuffer));
+        RequireRecordingSuccess(vkEndCommandBuffer(commandBuffer), "vkEndCommandBuffer");
     }
     
     void XJVulkanCommandPool::FreeCommandBuffer(VkCommandBuffer& commandBuffer) const//释放命令缓冲区

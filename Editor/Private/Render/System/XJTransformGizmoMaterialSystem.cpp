@@ -133,7 +133,8 @@ namespace XJ
 
         mPipeline->SetDepthStencilState(depth);
 
-        mPipeline->Create();
+        if (!mPipeline->Create() && !mPipeline->IsValid())
+            mPipeline.reset();
     }
 
     void XJTransformGizmoMaterialSystem::OnRender(

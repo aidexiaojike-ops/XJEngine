@@ -48,18 +48,11 @@ namespace XJ
             }
 
         private:
-            struct PendingDescriptorRelease
-            {
-                VkDescriptorSet DescriptorSet = VK_NULL_HANDLE;
-                uint32_t FramesLeft = 0;
-            };
+
 
             void CreateRenderPass(XJVulkanPhysicalDevices* physicalDevices);
             void RecreateDescriptor();
             void ReleaseDescriptor();
-            void QueueDescriptorRelease(VkDescriptorSet descriptorSet);
-            void ProcessPendingDescriptorReleases();
-            void FlushPendingDescriptorReleases();
 
             XJRenderContext* mRenderContext = nullptr;
             XJVulkanDevice* mDevice = nullptr;
@@ -67,7 +60,6 @@ namespace XJ
             std::shared_ptr<XJVulkanRenderPass> mRenderPass;
             std::shared_ptr<XJRenderTarget> mRenderTarget;
 
-            std::vector<PendingDescriptorRelease> mPendingDescriptorReleases;
 
             VkDescriptorSet mDescriptorSet = VK_NULL_HANDLE;
 
@@ -79,6 +71,7 @@ namespace XJ
             uint32_t mHeight = 64;
             uint32_t mPendingWidth = 0;
             uint32_t mPendingHeight = 0;
+            bool mRenderedThisFrame = false;
     };
 }
 

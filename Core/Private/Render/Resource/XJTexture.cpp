@@ -131,7 +131,7 @@ namespace XJ
             VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL))
         {
             spdlog::error("XJTexture::CreateImage failed: transition to transfer layout failed.");
-            kDevice->SubmitAndEndOneDefaultCommandBuffer(cmdBuffer);
+            kDevice->DiscardDefaultCommandBuffer(cmdBuffer);
             mImageView.reset();
             mImage.reset();
             return;
@@ -147,14 +147,14 @@ namespace XJ
             VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL))
         {
             spdlog::error("XJTexture::CreateImage failed: transition to shader-read layout failed.");
-            kDevice->SubmitAndEndOneDefaultCommandBuffer(cmdBuffer);
+            kDevice->DiscardDefaultCommandBuffer(cmdBuffer);
             mImageView.reset();
             mImage.reset();
             return;
         }
          // 提交命令缓冲区
         kDevice->SubmitAndEndOneDefaultCommandBuffer(cmdBuffer);
-         // 清理缓冲区
+        // CPU 释放引用，暂存缓冲区由 Timeline 在上传完成后回收。
         kStageBuffer.reset();
     }
 }

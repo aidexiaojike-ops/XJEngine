@@ -16,7 +16,6 @@ namespace XJ
         XJ::XJVulkanDevice* kDevice = kRenderContext->XJGetDevice();
          // 创建同步对象
         mImageAvailableSemaphores.resize(RENDERER_NUM_BUFFER);
-        mSubmitedSemaphores.resize(RENDERER_NUM_BUFFER);
         // mAcquireFences.resize(RENDERER_NUM_BUFFER);     // 新增：图像获取围栏
         mSubmitFences.resize(RENDERER_NUM_BUFFER);      // 修改：队列提交围栏
         // 创建信号量
@@ -33,7 +32,6 @@ namespace XJ
         for (size_t i = 0; i < RENDERER_NUM_BUFFER; i++)
         {
             XJDebug_Log(vkCreateSemaphore(kDevice->XJGetDevice(), &semaphoreInfo, nullptr, &mImageAvailableSemaphores[i]));//创建信号量
-            XJDebug_Log(vkCreateSemaphore(kDevice->XJGetDevice(), &semaphoreInfo, nullptr, &mSubmitedSemaphores[i]));//创建信号量
             // XJDebug_Log(vkCreateFence(kDevice->XJGetDevice(), &fenceInfo, nullptr, &mAcquireFences[i]));  // 新增
             XJDebug_Log(vkCreateFence(kDevice->XJGetDevice(), &fenceInfo, nullptr, &mSubmitFences[i]));   // 修改
         }
@@ -46,39 +44,11 @@ namespace XJ
         for(int i = 0; i < RENDERER_NUM_BUFFER; i++)
         {
             vkDestroySemaphore(kDevice->XJGetDevice(), mImageAvailableSemaphores[i], nullptr);
-            vkDestroySemaphore(kDevice->XJGetDevice(), mSubmitedSemaphores[i], nullptr);
             // vkDestroyFence(kDevice->XJGetDevice(), mAcquireFences[i], nullptr);  // 新增
             vkDestroyFence(kDevice->XJGetDevice(), mSubmitFences[i], nullptr);   // 修改
         }
-    }
-
-    bool XJRenderer::RecreateSignaledFence(XJVulkanDevice* device, VkFence& fence)//重建已信号的围栏
-    {
-        if (!device || !device->IsValid())
-            return false;
-
-        VkDevice vkDevice = device->XJGetDevice();
-
-        // submit 失败后，刚 reset 的 fence 不会被 GPU signal。
-        // Vulkan 不能手动 signal fence，所以这里销毁并重建一个已信号的 fence，避免下一帧永久等待。
-        if (fence != VK_NULL_HANDLE)
-        {
-            vkDestroyFence(vkDevice, fence, nullptr);
-            fence = VK_NULL_HANDLE;
-        }
-
-        VkFenceCreateInfo fenceInfo{};
-        fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-        fenceInfo.flags = VK_FENCE_CREATE_SIGNALED_BIT;
-         // 等待图像获取围栏完成（如果存在未完成的获取操作）
-        VkResult ret = vkCreateFence(vkDevice, &fenceInfo, nullptr, &fence);
-        if (ret != VK_SUCCESS)
-        {
-            spdlog::critical("Failed to recreate signaled fence: {}", vk_result_string(ret));
-            return false;
-        }
-
-        return true;
+        for (auto semaphore : mPresentReady)
+            vkDestroySemaphore(kDevice->XJGetDevice(), semaphore, nullptr);
     }
 
     XJFrameAcquireResult XJRenderer::XJRendererBegin(const std::vector<VkCommandBuffer>& commandBuffers)
@@ -117,7 +87,7 @@ namespace XJ
         if(fenceResult == VK_ERROR_DEVICE_LOST)
         {
             spdlog::critical("WaitForFences: 设备丢失，无法继续渲染");
-            return result;
+            throw std::runtime_error("Vulkan device lost");
         }
         if (fenceResult != VK_SUCCESS)
         {
@@ -133,12 +103,11 @@ namespace XJ
         if (acquireResult.result == VK_ERROR_DEVICE_LOST)
         {
             spdlog::critical("AcquireImage 失败：设备丢失");
-            return result;
+            throw std::runtime_error("Vulkan device lost");
         }
 
         if(acquireResult.recreateNeeded && !acquireResult.acquired)//交换链过期 需要重建
         {
-            XJDebug_Log(vkDeviceWaitIdle(kDevice->XJGetDevice()));//device wait idle 等待设备空闲
 
              //重建交换链
             bool recreated  = kSwapchain->ReCreate();
@@ -155,6 +124,11 @@ namespace XJ
            acquireResult = kSwapchain->AcquireImage(
                 mImageAvailableSemaphores[mCurrentBuffer]);
         }
+        if (acquireResult.result == VK_ERROR_DEVICE_LOST)
+        {
+            spdlog::critical("Device lost while reacquiring swapchain image.");
+            throw std::runtime_error("Vulkan device lost");
+        }
         if (!acquireResult.acquired)
         {
             spdlog::error("{}: 获取交换链图片失败，错误码：{}", __FUNCTION__, vk_result_string(acquireResult.result));
@@ -167,10 +141,10 @@ namespace XJ
         }
         uint32_t imageIndex = acquireResult.imageIndex;
         // image index 校验
-        if (imageIndex >= commandBuffers.size())
+        if (!result.resizeNeeded && imageIndex >= commandBuffers.size())
         {
             spdlog::error("无效的图像索引: {}", imageIndex);
-            return result;
+            throw std::runtime_error("Invalid acquired image index");
         }
 
 
@@ -189,57 +163,63 @@ namespace XJ
         XJ::XJVulkanDevice *kDevice = kRenderCxt->XJGetDevice();
         XJ::XJVulkanSwapchain *kSwapchain = kRenderCxt->XJGetSwapchain();
 
-        if (imageIndex < 0)
+        const auto vkDevice = kDevice->XJGetDevice();
+        // The graphics fence does not prove that Present consumed its semaphore.
+        // Reacquiring the same image permits reuse. ReCreate waits for all queues.
+        if (mPresentGeneration != kSwapchain->XJGetGeneration())
         {
-            spdlog::error("Present skipped: invalid image index {}", imageIndex);
-            return result;
+            for (auto semaphore : mPresentReady)
+                vkDestroySemaphore(vkDevice, semaphore, nullptr);
+            mPresentReady.clear();
+            mPresentReady.resize(kSwapchain->XJGetSwapchainImages().size(), VK_NULL_HANDLE);
+            mPresentGeneration = kSwapchain->XJGetGeneration();
+        }
+        if (imageIndex < 0 || static_cast<size_t>(imageIndex) >= mPresentReady.size())
+        {
+            spdlog::error("Invalid presentation image index {}", imageIndex);
+            throw std::runtime_error("Invalid presentation image index");
+        }
+        auto& ready = mPresentReady[imageIndex];
+        if (!ready)
+        {
+            VkSemaphoreCreateInfo info{};
+            info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+            VkSemaphore semaphore{};
+            const auto created = vkCreateSemaphore(vkDevice, &info, nullptr, &semaphore);
+            if (created != VK_SUCCESS)
+            {
+                spdlog::error("Create present semaphore failed: {}", vk_result_string(created));
+                throw std::runtime_error("Present semaphore creation failed");
+            }
+            ready = semaphore;
         }
 
-        VkFence& submitFence = mSubmitFences[mCurrentBuffer];
-
-        VkResult resetRet = vkResetFences(kDevice->XJGetDevice(), 1, &submitFence);
-        if (resetRet != VK_SUCCESS)
+        const VkFence submitFence = mSubmitFences[mCurrentBuffer];
+        auto* graphicsQueue = kDevice->XJGetFirstGraphicQueue();
+        const auto reset = vkResetFences(vkDevice, 1, &submitFence);
+        if (!graphicsQueue || reset != VK_SUCCESS)
         {
-            spdlog::error("Reset submit fence failed: {}", vk_result_string(resetRet));
-            return result;
+            spdlog::error("Cannot prepare graphics submission: {}", vk_result_string(reset));
+            throw std::runtime_error("Graphics submission setup failed");
+        }
+        const auto submit = graphicsQueue->Submit(cmdBuffers,
+            {mImageAvailableSemaphores[mCurrentBuffer]}, {ready}, submitFence);
+        if (submit != VK_SUCCESS)
+        {
+            // The acquired image and signalled acquire semaphore cannot be reused on this path.
+            spdlog::error("Frame submit failed: {}", vk_result_string(submit));
+            throw std::runtime_error("Graphics submission failed");
         }
 
-        XJVulkanQueue* graphicsQueue = kDevice->XJGetFirstGraphicQueue();
-        if (!graphicsQueue)
-        {
-            spdlog::error("Submit skipped: graphics queue is null");
-        
-            // fence 已经 reset，如果直接返回，下一帧会永久等待它。
-            RecreateSignaledFence(kDevice, submitFence);
-            return result;
-        }
-
-        VkResult submitRet = graphicsQueue->Submit(
-            cmdBuffers,
-            { mImageAvailableSemaphores[mCurrentBuffer] },
-            { mSubmitedSemaphores[mCurrentBuffer] },
-            submitFence);
-        
-        if (submitRet != VK_SUCCESS)
-        {
-            spdlog::error("Frame submit failed: {}", vk_result_string(submitRet));
-        
-            // vkQueueSubmit 失败时 fence 不会被 signal；恢复为 signaled，避免下一帧 vkWaitForFences 卡死。
-            RecreateSignaledFence(kDevice, submitFence);
-            return result;
-        }
-        //显示 presen
-        XJSwapchainPresentResult  presentResult  = kSwapchain->Present(static_cast<uint32_t>(imageIndex), { mSubmitedSemaphores[mCurrentBuffer] });
-
+        const auto presentResult = kSwapchain->Present(static_cast<uint32_t>(imageIndex), {ready});
         if (presentResult.result == VK_ERROR_DEVICE_LOST)
         {
             spdlog::critical("Present 失败：设备丢失");
-            return result;
+            throw std::runtime_error("Vulkan device lost");
         }
 
         if(presentResult.recreateNeeded)
         {
-            XJDebug_Log(vkDeviceWaitIdle(kDevice->XJGetDevice()));//device wait idle 等待设备空闲
 
             bool recreated  = kSwapchain->ReCreate();
              //重建交换链
@@ -254,10 +234,8 @@ namespace XJ
         else if(!presentResult.presented)
         {
             spdlog::error("Present 失败：{}", vk_result_string(presentResult.result));
-            return result;
+            throw std::runtime_error("Presentation failed");
         }
-        //latform/Private/Graphic/XJVulkanSwapchain.cpp，第 192-194 行两处 WaitIdle 让每帧变成完全同步（等 GPU 跑完才进入下一帧），严重拖慢性能。
-        // XJDebug_Log(vkDeviceWaitIdle(kDevice->XJGetDevice()));//等待每一帧结束之后
         mCurrentBuffer = (mCurrentBuffer + 1) % RENDERER_NUM_BUFFER;
 
         result.presented = true;

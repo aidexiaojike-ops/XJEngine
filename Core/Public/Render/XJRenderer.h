@@ -32,11 +32,11 @@ namespace XJ
             VkSampleCountFlagBits mSampleCount = VK_SAMPLE_COUNT_1_BIT; // 多重采样数量
 
             std::vector<VkSemaphore> mImageAvailableSemaphores;//图像可用信号量
-            std::vector<VkSemaphore> mSubmitedSemaphores;//提交信号量
+            std::vector<VkSemaphore> mPresentReady;//每张交换链图片一个 Present 等待信号量
             // std::vector<VkFence> mAcquireFences;  // 用于图像获取
             std::vector<VkFence> mSubmitFences;   // 用于队列提交
 
-            bool RecreateSignaledFence(XJVulkanDevice* device, VkFence& fence);
+            uint64_t mPresentGeneration = 0;
         public:
             XJRenderer(/* args */);
             ~XJRenderer();

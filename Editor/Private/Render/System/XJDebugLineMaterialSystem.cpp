@@ -22,7 +22,9 @@ void XJDebugLineMaterialSystem::OnInit(XJVulkanRenderPass* pass) {
     mPipeline->SetMultisampleState(VK_SAMPLE_COUNT_1_BIT,VK_FALSE);
     PipelineDepthStencilState depth;
     depth.depthTestEnable=VK_TRUE; depth.depthWriteEnable=VK_FALSE; depth.depthCompareOp=VK_COMPARE_OP_LESS_OR_EQUAL;
-    mPipeline->SetDepthStencilState(depth); mPipeline->Create();
+    mPipeline->SetDepthStencilState(depth);
+    if (!mPipeline->Create() && !mPipeline->IsValid())
+        mPipeline.reset();
 }
 
 void XJDebugLineMaterialSystem::OnRender(XJVulkanCommandBuffer cmd,XJRenderTarget* target) {
