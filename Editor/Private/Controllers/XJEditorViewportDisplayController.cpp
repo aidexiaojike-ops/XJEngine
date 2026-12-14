@@ -277,6 +277,7 @@ namespace XJ
             state.History[(state.Head + capacity - 1) % capacity];
 
         view.FrameId = latest.Frame.FrameId;
+        view.GPU = latest.GPU;
 
         if (latest.Scripts.FrameId == latest.Frame.FrameId &&
             std::isfinite(latest.Scripts.CpuMilliseconds) &&

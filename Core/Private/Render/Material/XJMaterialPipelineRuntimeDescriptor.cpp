@@ -79,15 +79,7 @@ namespace XJ
             return false;
         }
         const uint32_t newDescriptorSetCount = plan->MaterialCapacity;
-        // 其他 frame slot 可能仍在使用旧 pool/buffer。扩容很少发生，先确保 GPU 已完成访问。
-        if (runtime.MaterialDescriptorPool)
-            device->WaitIdle();
-
-        //销毁老参数
-        runtime.MaterialParamDescSets.clear();
-        runtime.MaterialResourceDescSets.clear();
-        runtime.MaterialDescriptorPool.reset();
-        //重新申请池子
+        // 先构建完整的新版本。失败时原池及各帧的 UBO 保持有效。
         std::vector<VkDescriptorPoolSize> poolSizes;
 
         const uint32_t totalDescriptorSetCount = plan->DescriptorSetsPerLayout;
@@ -107,31 +99,27 @@ namespace XJ
         for (const auto& poolSize : resourcePoolSizes)
             AddDescriptorPoolSize(poolSizes, poolSize.type, poolSize.descriptorCount);
         //申请材质
-        runtime.MaterialDescriptorPool =
-            std::make_shared<XJ::XJVulkanDescriptorPool>(
-                device,
-                plan->MaxSets,
-                poolSizes);
-
-        runtime.MaterialParamDescSets =
-                runtime.MaterialDescriptorPool->AllocateDescriptorSet(
-                runtime.MaterialParamDescSetLayout.get(),
-                totalDescriptorSetCount);
-
-        runtime.MaterialResourceDescSets =
-                runtime.MaterialDescriptorPool->AllocateDescriptorSet(
-                runtime.MaterialResourceDescSetLayout.get(),
-                totalDescriptorSetCount);
-
-        if (runtime.MaterialParamDescSets.size() != totalDescriptorSetCount ||
-            runtime.MaterialResourceDescSets.size() != totalDescriptorSetCount)
+        auto pool = std::make_shared<XJVulkanDescriptorPool>(device, plan->MaxSets, poolSizes);
+        if (!pool->XJGetDescriptorPool())
+            return false;
+        auto parameters = pool->AllocateDescriptorSet(
+            runtime.MaterialParamDescSetLayout.get(), totalDescriptorSetCount);
+        auto resources = pool->AllocateDescriptorSet(
+            runtime.MaterialResourceDescSetLayout.get(), totalDescriptorSetCount);
+        if (parameters.size() != totalDescriptorSetCount ||
+            resources.size() != totalDescriptorSetCount)
         {
             spdlog::error("ReCreateMaterialDescPool failed: descriptor set allocation count mismatch.");
             return false;
         }
-        // 材质 UBO buffer 也按 frame slot 展开，避免当前帧写入覆盖其他 pending 帧读取的数据。
-        runtime.MaterialUboBuffers.resize(plan->MaterialUboBufferCount);
-        runtime.MaterialUboBufferSizes.resize(plan->MaterialUboBufferCount, 0);
+        // 扩容后帧槽步长改变，复用旧下标可能覆盖另一帧正在读取的缓冲区。
+        decltype(runtime.MaterialUboBuffers) buffers(plan->MaterialUboBufferCount);
+        decltype(runtime.MaterialUboBufferSizes) sizes(plan->MaterialUboBufferCount, 0);
+        runtime.MaterialDescriptorPool.swap(pool);
+        runtime.MaterialParamDescSets.swap(parameters);
+        runtime.MaterialResourceDescSets.swap(resources);
+        runtime.MaterialUboBuffers.swap(buffers);
+        runtime.MaterialUboBufferSizes.swap(sizes);
         runtime.LastDescriptorSetCount = newDescriptorSetCount;
 
         return true;

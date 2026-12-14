@@ -19,21 +19,9 @@ namespace XJ
             return;
         }
 
-        mDevice->WaitIdle();
-
-        if (mBuffer != VK_NULL_HANDLE)
-        {
-            vkDestroyBuffer(mDevice->XJGetDevice(), mBuffer, nullptr);
-            mBuffer = VK_NULL_HANDLE;
-        }
-
-        if (mBufferMemory != VK_NULL_HANDLE)
-        {
-            vkFreeMemory(mDevice->XJGetDevice(), mBufferMemory, nullptr);
-            mBufferMemory = VK_NULL_HANDLE;
-        }
+        mDevice->XJGetLifetimeManager().RetireBuffer(mBuffer, mBufferMemory, mAllocationSize);
     }
-    void XJVulkanBuffer::CreateBufferInternal(XJVulkanDevice* device, VkMemoryPropertyFlags memoryPropertyFlags, VkBufferUsageFlags usage, size_t size, VkBuffer* outBuffer, VkDeviceMemory* outBufferMemory)
+    void XJVulkanBuffer::CreateBufferInternal(XJVulkanDevice* device, VkMemoryPropertyFlags memoryPropertyFlags, VkBufferUsageFlags usage, size_t size, VkBuffer* outBuffer, VkDeviceMemory* outBufferMemory, VkDeviceSize* allocationSize)
     {
         VkBufferCreateInfo bufferInfo{};//缓冲区创建信息
         bufferInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
@@ -45,7 +33,13 @@ namespace XJ
         bufferInfo.queueFamilyIndexCount = 0;
         bufferInfo.pQueueFamilyIndices = nullptr;
 
-        XJDebug_Log(vkCreateBuffer(device->XJGetDevice(), &bufferInfo, nullptr, outBuffer));
+        VkResult result = vkCreateBuffer(device->XJGetDevice(), &bufferInfo, nullptr, outBuffer);
+        if (result != VK_SUCCESS)
+        {
+            *outBuffer = VK_NULL_HANDLE;
+            spdlog::error("Create buffer failed: {}", vk_result_string(result));
+            throw std::runtime_error("vkCreateBuffer failed");
+        }
 
         VkMemoryRequirements memRequirements;
         vkGetBufferMemoryRequirements(device->XJGetDevice(), *outBuffer, &memRequirements);
@@ -72,8 +66,25 @@ namespace XJ
         allocInfo.allocationSize = memRequirements.size;
         allocInfo.memoryTypeIndex = static_cast<uint32_t>(memoryTypeIndex);
     
-        XJDebug_Log(vkAllocateMemory(device->XJGetDevice(), &allocInfo, nullptr, outBufferMemory));
-        XJDebug_Log(vkBindBufferMemory(device->XJGetDevice(), *outBuffer, *outBufferMemory, 0));
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+        result = vkAllocateMemory(device->XJGetDevice(), &allocInfo, nullptr, &memory);
+        if (result == VK_SUCCESS)
+        {
+            result = vkBindBufferMemory(device->XJGetDevice(), *outBuffer, memory, 0);
+            if (result != VK_SUCCESS)
+                vkFreeMemory(device->XJGetDevice(), memory, nullptr);
+        }
+        if (result != VK_SUCCESS)
+        {
+            vkDestroyBuffer(device->XJGetDevice(), *outBuffer, nullptr);
+            *outBuffer = VK_NULL_HANDLE;
+            *outBufferMemory = VK_NULL_HANDLE;
+            spdlog::error("Allocate or bind buffer memory failed: {}", vk_result_string(result));
+            throw std::runtime_error("Buffer memory allocation failed");
+        }
+        *outBufferMemory = memory;
+        if (allocationSize)
+            *allocationSize = allocInfo.allocationSize;
     }
 
     void XJVulkanBuffer::CopyToBuffer(XJVulkanDevice* device, VkBuffer srcBuffer, VkBuffer dstBuffer, size_t size)
@@ -99,7 +110,7 @@ namespace XJ
         if (commandBuffer == VK_NULL_HANDLE)
         {
             spdlog::error("CopyToBuffer failed: command buffer is null");
-            return;
+            throw std::runtime_error("Buffer upload requires a command buffer");
         }
 
         VkBufferCopy bufferCopy{};
@@ -108,6 +119,17 @@ namespace XJ
         bufferCopy.size = size;
         
         vkCmdCopyBuffer(commandBuffer, srcBuffer, dstBuffer, 1, &bufferCopy);
+        // 同一图形队列上的后续顶点、索引、着色器或复制命令需要看到传输结果。
+        VkBufferMemoryBarrier barrier{};
+        barrier.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        barrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+        barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.buffer = dstBuffer;
+        barrier.size = size;
+        vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
+            VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 1, &barrier, 0, nullptr);
         device->SubmitAndEndOneDefaultCommandBuffer(commandBuffer);
 
     }
@@ -117,15 +139,14 @@ namespace XJ
         {
              //创建临时缓冲区
             CreateBufferInternal(mDevice, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                                  usage | VK_BUFFER_USAGE_TRANSFER_SRC_BIT, mSize, &mBuffer, &mBufferMemory);
+                                  usage | VK_BUFFER_USAGE_TRANSFER_SRC_BIT, mSize, &mBuffer, &mBufferMemory, &mAllocationSize);
     
-            //将数据复制到临时缓冲区
-            if(data)
+            if (data && WriteData(data) != VK_SUCCESS)
             {
-                void *mapping;
-                XJDebug_Log(vkMapMemory(mDevice->XJGetDevice(), mBufferMemory, 0, mSize, 0, &mapping));
-                memcpy(mapping, data, mSize);
-                vkUnmapMemory(mDevice->XJGetDevice(), mBufferMemory);
+                // A failed constructor has no destructor. This buffer has not been submitted.
+                vkDestroyBuffer(mDevice->XJGetDevice(), mBuffer, nullptr);
+                vkFreeMemory(mDevice->XJGetDevice(), mBufferMemory, nullptr);
+                throw std::runtime_error("Initial buffer mapping failed");
             }
         }
         else
@@ -138,23 +159,29 @@ namespace XJ
                     usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                     mSize,
                     &mBuffer,
-                    &mBufferMemory);
+                    &mBufferMemory, &mAllocationSize);
                 return;
             }
 
             //创建临时缓冲区用于数据传输
             VkBuffer stagingBuffer = VK_NULL_HANDLE;
             VkDeviceMemory stagingBufferMemory = VK_NULL_HANDLE;
+            VkDeviceSize stagingBytes = 0;
              //创建临时缓冲区
             try
             {
                 //创建临时缓冲区用于数据传输
                 CreateBufferInternal(mDevice, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                      VK_BUFFER_USAGE_TRANSFER_SRC_BIT, mSize, &stagingBuffer, &stagingBufferMemory);
+                      VK_BUFFER_USAGE_TRANSFER_SRC_BIT, mSize, &stagingBuffer, &stagingBufferMemory, &stagingBytes);
     
                 //将数据复制到临时缓冲区
                 void *mapping = nullptr;
-                XJDebug_Log(vkMapMemory(mDevice->XJGetDevice(), stagingBufferMemory, 0, mSize, 0, &mapping));
+                const auto mapped = vkMapMemory(mDevice->XJGetDevice(), stagingBufferMemory, 0, mSize, 0, &mapping);
+                if (mapped != VK_SUCCESS)
+                {
+                    spdlog::error("Map staging memory failed: {}", vk_result_string(mapped));
+                    throw std::runtime_error("Staging buffer mapping failed");
+                }
                 memcpy(mapping, data, mSize);
                 vkUnmapMemory(mDevice->XJGetDevice(), stagingBufferMemory);
 
@@ -165,31 +192,20 @@ namespace XJ
                     usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                     mSize,
                     &mBuffer,
-                    &mBufferMemory);
+                    &mBufferMemory, &mAllocationSize);
                 
                 //只有存在初始数据时，才从 staging 拷贝到 device buffer
                 CopyToBuffer(mDevice, stagingBuffer, mBuffer, mSize);
                 
-                vkDestroyBuffer(mDevice->XJGetDevice(), stagingBuffer, nullptr);
-                vkFreeMemory(mDevice->XJGetDevice(), stagingBufferMemory, nullptr);
-
-                stagingBuffer = VK_NULL_HANDLE;
-                stagingBufferMemory = VK_NULL_HANDLE;
+                mDevice->XJGetLifetimeManager().RetireBuffer(
+                    stagingBuffer, stagingBufferMemory, stagingBytes);
             }
             catch (...)
             {
-                if (stagingBuffer != VK_NULL_HANDLE)
-                {
-                    vkDestroyBuffer(mDevice->XJGetDevice(), stagingBuffer, nullptr);
-                    stagingBuffer = VK_NULL_HANDLE;
-                }
-            
-                if (stagingBufferMemory != VK_NULL_HANDLE)
-                {
-                    vkFreeMemory(mDevice->XJGetDevice(), stagingBufferMemory, nullptr);
-                    stagingBufferMemory = VK_NULL_HANDLE;
-                }
-            
+                // 构造失败时对象本身不会运行析构函数。
+                auto& lifetime = mDevice->XJGetLifetimeManager();
+                lifetime.RetireBuffer(stagingBuffer, stagingBufferMemory, stagingBytes);
+                lifetime.RetireBuffer(mBuffer, mBufferMemory, mAllocationSize);
                 throw;
             }
 

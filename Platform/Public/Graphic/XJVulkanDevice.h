@@ -6,6 +6,7 @@
 #include <vector>
 #include "Graphic/VulkanCommon.h"
 #include "Graphic/XJVulkanQueue.h"
+#include "Graphic/XJGPUResourceLifetimeManager.h"
 //逻辑设备
 
 namespace XJ
@@ -52,9 +53,23 @@ namespace XJ
 
             int32_t XJGetMemoryIndex( VkMemoryPropertyFlags memoryPropertyFlags, uint32_t memoryTypeBits) const;
             VkCommandBuffer CreateAndBeginOneDefaultCommandBuffer();//开始单个命令缓冲区
-            void SubmitAndEndOneDefaultCommandBuffer(VkCommandBuffer& commandBuffer);//结束单个命令缓冲区
+            // 异步提交到第一条图形队列，完成后由 Timeline 回收命令缓冲区。
+            void SubmitAndEndOneDefaultCommandBuffer(VkCommandBuffer& commandBuffer);
+            void DiscardDefaultCommandBuffer(VkCommandBuffer& commandBuffer) noexcept;
+
+            XJGPUResourceLifetimeManager& XJGetLifetimeManager() noexcept
+            {
+                return mLifetimeManager;
+            }
+
+            const XJGPUResourceLifetimeManager& XJGetLifetimeManager() const noexcept
+            {
+                return mLifetimeManager;
+            }
 
         private:
+            void InitializeGraphicsResources();
+            void DestroyDevice() noexcept;
             void CreatePipelineCache();//创建管线缓存
             void CreateDefaultCommandPool();//创建默认命令池
 
@@ -68,6 +83,7 @@ namespace XJ
             VkSettings settings;
 
             VkPipelineCache mPipelineCache = VK_NULL_HANDLE;
+            XJGPUResourceLifetimeManager mLifetimeManager;
     }; 
     
 }

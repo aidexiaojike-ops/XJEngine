@@ -207,8 +207,11 @@ namespace XJ
         mPipeline->SetInputAssemblyState(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);//设置输入装配状态 三角形列表
         mPipeline->SetDynamicState({VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR});
         mPipeline->SetMultisampleState(mSampleCount, VK_FALSE, 0.2f);//设置多重采样状态  4倍采样  不启用样本着色
-        mPipeline->Create();
-        spdlog::info("管线创建成功");
+        if (!mPipeline->Create())
+        {
+            spdlog::error("Base material pipeline initialization failed.");
+            throw std::runtime_error("Base material pipeline initialization failed");
+        }
     }
 
     void XJBaseMaterialSystem::OnRender(XJVulkanCommandBuffer cmdBuffer, XJRenderTarget *renderTarget)

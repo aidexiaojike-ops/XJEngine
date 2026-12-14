@@ -50,8 +50,7 @@ namespace XJ
     {
         if (mDevice && mDevice->IsValid() && mSampler != VK_NULL_HANDLE)
         {
-            vkDestroySampler(mDevice->XJGetDevice(), mSampler, nullptr);
-            mSampler = VK_NULL_HANDLE;
+            mDevice->XJGetLifetimeManager().Retire<vkDestroySampler>(XJGPUReleasePhase::Sampler, mSampler);
         }
     }
 

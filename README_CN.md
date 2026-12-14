@@ -38,7 +38,7 @@ XJEngine 是一个基于 Vulkan 和 EnTT 的实验性 C++20 游戏引擎与编�
 
 | 领域 | 已实现能力 |
 |------|------------|
-| **Vulkan 渲染** | Scene/Game 离屏目标、深度缓冲、构建期 GLSL → SPIR-V、结构化 Swapchain acquire/present 与窗口尺寸变化处理 |
+| **Vulkan 渲染** | Scene/Game 离屏目标、深度缓冲、构建期 GLSL → SPIR-V、Swapchain acquire/present 与窗口尺寸变化处理、GPU 资源延迟回收及实时统计 |
 | **ECS 与变换** | EnTT 实体/组件、稳定 UUID 查找、支持父子层级的 Local/World 变换、带校验的四元数/TRS 编辑 |
 | **材质与光照** | JSON Shader Schema、SPIR-V 反射、Unlit/Lit Surface 材质、方向光/点光/聚光灯、材质与管线缓存 |
 | **资产与场景** | Model、Mesh 与 GPU 资源分层；二进制 glTF（`.glb`）节点层级与共享网格；`.xjmeta` 元数据和 `.xjscene` v5 模型引用 |
@@ -56,7 +56,7 @@ XJEngine 是一个基于 Vulkan 和 EnTT 的实验性 C++20 游戏引擎与编�
 
 ### 前置要求
 
-- Windows 10/11 x64，支持 Vulkan 的 GPU 与已安装的显卡驱动。
+- Windows 10/11 x64。Vulkan 加载器和显卡驱动提供的设备 API 均须支持 **Vulkan 1.2 或更高版本**，设备还须支持 `timelineSemaphore`。
 - 支持 C++20 的编译器。以下命令推荐使用安装了**“使用 C++ 的桌面开发”**工作负载的 Visual Studio 2022。
 - **CMake 3.28 或更新版本**。顶层文件仍声明 3.10，但仓库内的 EnTT 依赖实际要求 3.28。
 - Windows Vulkan SDK，或允许 CMake 自动下载 SDK 的网络环境。其他依赖（包括 Jolt Physics 5.7.0）已包含在 `ThirdParty/` 中。
@@ -114,8 +114,8 @@ cmake -S . -B build -DXJ_VULKAN_DOWNLOAD_TIMEOUT=3600
 | `bin/Resource/Scenes/Default.xjscene` | 默认项目的启动场景 |
 | `bin/Resource/.xj-project-initialized` | 同步项目模板时使用的源文件哈希记录 |
 | `Resource/Config/EditorUI.json` | 编辑器 UI 初始配置的源模板 |
-| `bin/Saved/Config/EditorUI.json` | 用户编辑器 UI 状态 |
-| `bin/Saved/Config/imgui.ini` | 用户 ImGui 布局 |
+| `Saved/Config/EditorUI.json` | 用户编辑器面板设置 |
+| `Saved/Config/imgui.ini` | 用户窗口停靠布局 |
 
 构建目标 `PrepareDefaultProject` 在 Shader 编译后运行，以 `Resource/` 为模板初始化 `bin/Resource/`。它会复制模板中的新文件；模板更新时，只替换仍与上一版模板一致的副本。首次同步保留目标目录里已有的文件，后续构建也不会覆盖本地修改或镜像删除。请备份在 `bin/Resource/` 中创作的内容，这些修改不会写回仓库模板。
 
@@ -125,7 +125,7 @@ cmake -S . -B build -DXJ_VULKAN_DOWNLOAD_TIMEOUT=3600
 .\bin\XJEngine.exe --project "E:\Projects\MyXJProject"
 ```
 
-Windows 下用户 UI 状态跟随可执行文件目录，不依赖启动工作目录。
+默认构建把用户 UI 状态放在 `bin/` 同级的 `Saved/Config/`；首次启动优先沿用旧布局，否则读取项目 `Resource/Config/` 中的模板。显式指定的其他项目使用各自的 `Saved/Config/`。
 
 #### 将默认项目中制作的资产纳入版本管理
 
@@ -268,6 +268,16 @@ File -> Scanner / Importer -> Asset (CPU) -> Factory -> Render Resource (GPU)
 - 共享 `XJFrameUbo`、`XJLightUbo` 提供相机/帧数据及 **1 个方向光、最多 8 个点光和 8 个聚光灯**。灯光持久化类型、启用状态、颜色、强度、范围和锥角。
 - 材质实例 ID 与参数/资源修订号控制逐 frame slot 上传同步；描述符池按需扩容，工厂缓存使用弱引用并复用过期材质槽。
 
+#### GPU 资源生命周期
+
+纹理或缓冲区的 C++ 对象析构时，GPU 可能还在执行引用它的绘制命令。设备持有的 [XJGPUResourceLifetimeManager](Platform/Public/Graphic/XJGPUResourceLifetimeManager.h) 会保留 Vulkan 句柄，直到图形队列执行到对应的完成标记。
+
+1. **移交所有权**。工作线程可以将销毁回调加入队列。回调应按值捕获句柄，声明为 `noexcept`，并且不依赖原 C++ 对象。上传命令缓冲区只有在提交成功后才由管理器接管。
+2. **标记回收批次**。[XJEditorFrameRenderer](Editor/Private/Render/XJEditorFrameRenderer.cpp) 更新完 ImGui 平台窗口后调用 `SubmitPendingReleases()`。每个非空批次都向图形队列提交一个新的时间线信号量值。
+3. **回收已完成的批次**。后续帧开始时，`CollectGarbage()` 非阻塞查询时间线。渲染线程依次处理已完成的批次。同一批次内先销毁帧缓冲，再销毁图像视图和图像，图像与缓冲区都先于各自的显存释放。
+
+呈现操作单独同步。[XJRenderer](Core/Private/Render/XJRenderer.cpp) 重新获取同一张交换链图像后才复用它的呈现信号量。仅凭图形提交的 Fence 无法确认呈现队列已消费信号。重建交换链和退出时仍可能等待设备空闲。
+
 #### 网格线框渲染流程
 
 1. Display 菜单提交视口请求；[`XJEditorViewportDisplayController`](Editor/Private/Controllers/XJEditorViewportDisplayController.cpp) 校验目标能力，再通过 `XJRenderViewOptions` 应用模式。Scene 和 Game 各自声明对 Wireframe 的支持。
@@ -330,7 +340,8 @@ XJEngine/
 ├── Tests/                   # 第一方 CTest 目标
 ├── ThirdParty/              # 内置依赖与可选本地 Vulkan SDK 缓存
 ├── cmake/                   # SDK 配置、Shader 编译与依赖配置
-├── bin/                     # 生成的可执行文件、运行时 DLL 与 Saved/ 用户状态
+├── bin/                     # 生成的可执行文件与运行时 DLL
+├── Saved/                   # 默认项目的本地 UI 设置与窗口布局
 └── build/                   # 生成的构建目录
 ```
 
@@ -410,7 +421,8 @@ ctest --test-dir build -C Release --output-on-failure
 - 四元数/TRS 数学、父级继承、失败写入原子性、相机控制/只读查询、世界空间灯光/拾取/包围盒与场景 v2/v3 → v4 迁移。
 - Local/World 验收行为、字段隔离、反射/有损缩放、拒绝反馈与 Undo/Redo 保留。
 - 材质上传状态和视口请求、能力与统计。
-- `XJViewportDisplayTests` 验证 Game 的 Wireframe 请求会写入 Game 的渲染选项，并保持 Scene 模式不变；该测试覆盖控制器的请求路由，不验证画面像素。
+- [XJGPUResourceLifetimeTests](Tests/Render/XJGPUResourceLifetimeTests.cpp) 先阻止 GPU 完成提交，检查资源是否被提前释放，再验证回收顺序、上传命令所有权、多线程入队和退出清理。测试会在可用时启用 Khronos 验证层。缺少合适的 Vulkan 环境时，CTest 将返回码 77 标记为跳过。
+- `XJViewportDisplayTests` 验证两个视口收到相同的设备统计快照，并检查 Game 的 Wireframe 请求不会改变 Scene 模式。
 - `XJGltfImporterTests` 覆盖 accessor 缓冲区边界与溢出、节点层级和网格共享、变换后的包围盒、循环层级拒绝、内置 GLB 元数据及加载，以及生成节点不写入快照。编辑器测试还覆盖模型渲染器的 Inspector 视图和资产删除前的依赖检查。
 - 无需 GPU 的世界网格布局、Transform Gizmo 几何与帧计算：九个唯一手柄、有限且非退化的三角形列表、几何边界、透视尺寸调整与无效视口高度。
 - `XJTransformGizmoGeometryTests` 还验证 X 轴手柄拾取、无效帧拒绝与拖拽数学：沿 X 轴移动、重复计算不累积、正对视线轴拒绝、旋转后的 Local X 跟随其世界方向，以及跨越 ±180° 的连续旋转展开。
@@ -427,6 +439,21 @@ ctest --test-dir build -C Release --output-on-failure
 **线框画面验收：** 在 Edit 和 Play 中分别切换两个视口，再切回 FinalScreen，并独立开关 Collision wireframe。检查多子网格模型、停用实体和视口尺寸变化：网格边只应出现在选了 Wireframe 的视口中，停用实体不应绘制，切回 FinalScreen 应恢复填充，碰撞线框则只受自己的开关控制。
 
 ## 性能与诊断
+
+### 如何读 GPU 回收统计
+
+在 Scene 或 Game 中打开 **Display → Performance stats**。两个视口显示同一份[设备统计快照](Platform/Public/Graphic/XJGPUResourceLifetimeStats.h)，对比时不要重复相加。
+
+| 叠层字段 | 含义 |
+| --- | --- |
+| GPU done/submitted、lag | 已完成和已提交的回收批次序号。两者之差是尚未完成的批次数。连续多帧都可能没有新批次。 |
+| Uploads pending/total | 等待清理的上传命令数和累计成功提交数。 |
+| Pending/in flight、Freed last/total | 等待提交标记、等待 GPU 完成的回调数，以及最近一次和累计执行的回调数。 |
+| Pending/in flight MiB、Peak、batches | 队列中登记的待释放内存、历史峰值和累计时间线提交次数。内存统计不含仍在使用的资产和队列外的分配。 |
+
+**快速检查**。连续调整视口大小，然后停止拖动，让编辑器继续渲染。观察已完成序号能否追上已提交序号、待释放内存是否回落。历史峰值可以保持不变。如果积压持续增长，检查提交序号是否仍在推进，并在 Console 中查找提交失败或设备丢失的报错。
+
+### 帧与渲染诊断
 
 - 视口叠层显示已完成帧耗时/FPS、脚本 CPU 时间与活动实例数、Draw Call 和材质上传，保留 **128 个帧历史采样**；这些快照不是 GPU 计时或性能保证。
 - 已有优化包括 UUID 索引、按修订号刷新 ViewModel/Console、材质/纹理/管线复用、逐 frame slot 上传跟踪与可复用的脚本执行 scratch 存储。

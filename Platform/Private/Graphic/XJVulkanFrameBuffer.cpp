@@ -42,14 +42,8 @@ namespace XJ
             return;
         }
 
-        mDevice->WaitIdle();
-
-        if (mFrameBuffer != VK_NULL_HANDLE)
-        {
-            vkDestroyFramebuffer(mDevice->XJGetDevice(), mFrameBuffer, nullptr);
-            mFrameBuffer = VK_NULL_HANDLE;
-            //spdlog::trace("{0} : 销毁 帧缓冲 实例 : {1}", __FUNCTION__, (void*)mFrameBuffer);
-        }
+        auto& lifetime = mDevice->XJGetLifetimeManager();
+        lifetime.Retire<vkDestroyFramebuffer>(XJGPUReleasePhase::FrameBuffer, mFrameBuffer);
     }
     //  重新创建帧缓冲
     bool XJVulkanFrameBuffer::ReCreate(const std::vector<std::shared_ptr<XJVulkanImage>> &colorImages,
@@ -176,8 +170,7 @@ namespace XJ
 
         if (oldFrameBuffer != VK_NULL_HANDLE)
         {
-            mDevice->WaitIdle();
-            vkDestroyFramebuffer(mDevice->XJGetDevice(), oldFrameBuffer, nullptr);
+           mDevice->XJGetLifetimeManager().Retire<vkDestroyFramebuffer>(XJGPUReleasePhase::FrameBuffer, oldFrameBuffer);
         }
 
         

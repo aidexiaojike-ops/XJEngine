@@ -2,6 +2,7 @@
 #include "Graphic/XJVulkanDevice.h"
 #include "Graphic/XJVulkanFrameBuffer.h"
 #include "Graphic/XJVulkanPhysicalDevices.h"
+#include <algorithm>
 
 
 namespace XJ
@@ -246,8 +247,13 @@ namespace XJ
             subpassDescriptions[i].pPreserveAttachments = nullptr;
 
         }
-        //  子通道依赖关系
-         // 子通道依赖关系 - 修复布局转换问题
+        // ImGui can sample an offscreen attachment from any pixel, including in another window.
+        const bool sampledOutput = std::any_of(mAttachments.begin(), mAttachments.end(),
+            [](const Attachment& attachment)
+            {
+                return (attachment.usage & VK_IMAGE_USAGE_SAMPLED_BIT) &&
+                       attachment.finalLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            });
         std::vector<VkSubpassDependency> dependencies;
         dependencies.reserve(mSubPasses.size() + 1);
         
@@ -255,17 +261,24 @@ namespace XJ
         VkSubpassDependency externalToFirst{};
         externalToFirst.srcSubpass = VK_SUBPASS_EXTERNAL;
         externalToFirst.dstSubpass = 0;
+        // Include the previous depth store even when the next initialLayout is UNDEFINED.
         externalToFirst.srcStageMask =
             VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
-            VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
-        externalToFirst.dstStageMask =
-            VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
-            VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
-        externalToFirst.srcAccessMask = 0;
+            VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
+            VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+        externalToFirst.dstStageMask = externalToFirst.srcStageMask;
+        externalToFirst.srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
         externalToFirst.dstAccessMask =
             VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
+            VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
             VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
         externalToFirst.dependencyFlags = VK_DEPENDENCY_BY_REGION_BIT;
+        if (sampledOutput)
+        {
+            externalToFirst.srcStageMask |= VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+            externalToFirst.srcAccessMask |= VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+            externalToFirst.dependencyFlags = 0;
+        }
         dependencies.push_back(externalToFirst);
         
         // 相邻子通道依赖：0 -> 1, 1 -> 2, ...
@@ -309,6 +322,13 @@ namespace XJ
             VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
         lastToExternal.dstAccessMask = 0;
         lastToExternal.dependencyFlags = VK_DEPENDENCY_BY_REGION_BIT;
+        if (sampledOutput)
+        {
+            // Make the color store and final layout transition visible to later ImGui draws.
+            lastToExternal.dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+            lastToExternal.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+            lastToExternal.dependencyFlags = 0;
+        }
         dependencies.push_back(lastToExternal);
 
         //createinfo 结构体
@@ -375,12 +395,13 @@ namespace XJ
     
     XJVulkanRenderPass::~XJVulkanRenderPass()
     {
-        if (mRenderPass != VK_NULL_HANDLE)
+        if (!mDevice || !mDevice->IsValid())
         {
-            vkDestroyRenderPass(mDevice->XJGetDevice(), mRenderPass, nullptr);
-            spdlog::trace("{0} : 销毁 render pass 实例 : {1}", __FUNCTION__, (void*)mRenderPass);
-            mRenderPass = VK_NULL_HANDLE;
+            return;
         }
+
+        auto& lifetime = mDevice->XJGetLifetimeManager();
+        lifetime.Retire<vkDestroyRenderPass>(XJGPUReleasePhase::RenderPass, mRenderPass);
     }
     //开启渲染
     bool XJVulkanRenderPass::BeginRenderPass(VkCommandBuffer commandBuffer, XJVulkanFrameBuffer* framebuffer, const std::vector<VkClearValue>& clearValues) const

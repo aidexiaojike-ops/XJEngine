@@ -13,6 +13,7 @@ namespace XJ
             XJVulkanPhysicalDevices* mPhysicalDevices;
             VkImage mDepthImage = VK_NULL_HANDLE;
             VkDeviceMemory mDepthImageMemory = VK_NULL_HANDLE;
+            VkDeviceSize mAllocationSize = 0;
             VkImageView mDepthImageView = VK_NULL_HANDLE;
             uint32_t mWidth = 0;
             uint32_t mHeight = 0;

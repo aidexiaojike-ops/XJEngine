@@ -123,7 +123,7 @@ namespace XJ
         const bool showPhysics = viewport == XJEditorViewportId::Game && view.Settings.ShowPerformance;
         const int physicsRows = showPhysics ? (state.WorkspaceReadOnly ? 2 : 1) + int(state.ShowPhysicsWire) : 0;
         const float contentHeight =
-            (view.Settings.ShowPerformance ? (8 + physicsRows) * ImGui::GetTextLineHeightWithSpacing() : 0.0f) +
+            (view.Settings.ShowPerformance ? (14 + physicsRows) * ImGui::GetTextLineHeightWithSpacing() : 0.0f) +
             (view.Settings.ShowFrameGraph ? 80.0f : 0.0f) + 16.0f;
         const float height = std::min(
             contentHeight,
@@ -192,6 +192,22 @@ namespace XJ
                         "Frame: %llu",
                         static_cast<unsigned long long>(
                             performance.FrameId));
+
+                    const auto& gpu = performance.GPU;
+                    constexpr double MiB = 1024.0 * 1024.0;
+                    using Count = unsigned long long;
+                    ImGui::Text("GPU done/submitted: %llu/%llu (lag %llu)",
+                        Count(gpu.CompletedSerial), Count(gpu.SubmittedSerial), Count(gpu.RetirementLag()));
+                    ImGui::Text("Uploads pending/total: %llu/%llu",
+                        Count(gpu.PendingUploadCount), Count(gpu.UploadSubmitCount));
+                    ImGui::Text("Pending/in flight: %llu/%llu (peak %llu)",
+                        Count(gpu.PendingReleaseCount), Count(gpu.InFlightReleaseCount), Count(gpu.PeakQueuedCount));
+                    ImGui::Text("Freed last/total: %llu/%llu",
+                        Count(gpu.LastCollectedCount), Count(gpu.TotalReleasedCount));
+                    ImGui::Text("Pending/in flight MiB: %.2f/%.2f",
+                        gpu.PendingMemoryBytes / MiB, gpu.InFlightMemoryBytes / MiB);
+                    ImGui::Text("Peak: %.2f MiB, batches: %llu",
+                        gpu.PeakMemoryBytes / MiB, Count(gpu.TimelineSubmitCount));
 
                     if (!performance.RenderStatisticsAvailable)
                         ImGui::TextDisabled("View statistics unavailable");

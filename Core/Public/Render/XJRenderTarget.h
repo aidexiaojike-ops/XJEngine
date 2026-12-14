@@ -25,7 +25,7 @@ namespace XJ
     {
         private:
             void Init();
-            void ReCreate();
+            bool ReCreate();
 
             std::vector<std::shared_ptr<XJVulkanFrameBuffer>> mFrameBuffers;
             std::vector<std::shared_ptr<XJMaterialSystem>> mMaterialSystemList;
@@ -66,7 +66,7 @@ namespace XJ
             XJRenderTarget(XJVulkanRenderPass *rederPass,uint32_t bufferCount, VkExtent2D extent);//构造函数重载，允许直接传入帧缓冲数量和尺寸
             ~XJRenderTarget();
            
-            void UpdateIfNeeded();
+            bool UpdateIfNeeded();
             void RequestRecreate() { bShouldUpdate = true; }
 
             bool BeginRenderTarget(VkCommandBuffer commandBuffer);//开始渲染目标
@@ -84,6 +84,7 @@ namespace XJ
             void SetColorClearValue(uint32_t attachmentIndex, VkClearColorValue colorClearValue);
             void SetDepthClearValue(VkClearDepthStencilValue depthClearValue);//设置深度清除值
             void SetDepthClearValue(uint32_t attachmentIndex, VkClearDepthStencilValue depthClearValue);
+            bool TryResizeOffscreen(VkExtent2D extent);
 
             template<typename T, typename... Args>
             void AddMaterialSystem(Args&&... args)

@@ -46,18 +46,21 @@ namespace XJ
 
         if (!mDevice || !mDevice->IsValid())
         {
+            mDepthImage = VK_NULL_HANDLE;
             spdlog::error("创建深度图像失败: device is invalid");
             return false;
         }
 
         if (!mPhysicalDevices || mPhysicalDevices->XJGetPhysicalDevice() == VK_NULL_HANDLE)
         {
+            mDepthImage = VK_NULL_HANDLE;
             spdlog::error("创建深度图像失败: physical device is invalid");
             return false;
         }
 
         if (mWidth == 0 || mHeight == 0)
         {
+            mDepthImage = VK_NULL_HANDLE;
             spdlog::error("创建深度图像失败: invalid extent {}x{}", mWidth, mHeight);
             return false;
         }
@@ -67,13 +70,15 @@ namespace XJ
             mFormat = FindDepthFormat();
             if (mFormat == VK_FORMAT_UNDEFINED)
             {
-                spdlog::error("创建深度图像失败: no supported depth format");
+                mDepthImage = VK_NULL_HANDLE;
+            spdlog::error("创建深度图像失败: no supported depth format");
                 return false;
             }
         }
 
         if (!CreateImage())
         {
+            mDepthImage = VK_NULL_HANDLE;
             spdlog::error("创建深度图像失败");
             Destroy();
             return false;
@@ -81,6 +86,7 @@ namespace XJ
 
         if (!AllocateMemory())
         {
+            mDepthImageMemory = VK_NULL_HANDLE;
             spdlog::error("分配深度图像内存失败");
             Destroy();
             return false;
@@ -88,6 +94,7 @@ namespace XJ
 
         if (!CreateImageView())
         {
+            mDepthImageView = VK_NULL_HANDLE;
             spdlog::error("创建深度图像视图失败");
             Destroy();
             return false;
@@ -99,25 +106,16 @@ namespace XJ
     // 销毁深度图像资源
     void XJVulkanDepthImage::Destroy()
     {
-        if (mDevice && mDevice->IsValid())
+        if (!mDevice || !mDevice->IsValid())
         {
-            mDevice->WaitIdle();
-            
-            if (mDepthImageView != VK_NULL_HANDLE) {
-                vkDestroyImageView(mDevice->XJGetDevice(), mDepthImageView, nullptr);
-                mDepthImageView = VK_NULL_HANDLE;
-            }
-            
-            if (mDepthImage != VK_NULL_HANDLE) {
-                vkDestroyImage(mDevice->XJGetDevice(), mDepthImage, nullptr);
-                mDepthImage = VK_NULL_HANDLE;
-            }
-            
-            if (mDepthImageMemory != VK_NULL_HANDLE) {
-                vkFreeMemory(mDevice->XJGetDevice(), mDepthImageMemory, nullptr);
-                mDepthImageMemory = VK_NULL_HANDLE;
-            }
+            return;
         }
+
+        auto& lifetime = mDevice->XJGetLifetimeManager();
+        lifetime.Retire<vkDestroyImageView>(XJGPUReleasePhase::ImageView,  mDepthImageView);
+        lifetime.Retire<vkDestroyImage>(XJGPUReleasePhase::Image, mDepthImage);
+        lifetime.Retire<vkFreeMemory>(XJGPUReleasePhase::DeviceMemory, mDepthImageMemory, mAllocationSize);
+        mAllocationSize = 0;
     }
     // 查找支持的深度格式
     VkFormat XJVulkanDepthImage::FindDepthFormat() const
@@ -191,6 +189,7 @@ namespace XJ
         
         VkResult result = vkCreateImage(mDevice->XJGetDevice(), &imageInfo, nullptr, &mDepthImage);
         if (result != VK_SUCCESS) {
+            mDepthImage = VK_NULL_HANDLE;
             spdlog::error("创建深度图像失败: {}", vk_result_string(result));
             return false;
         }
@@ -217,6 +216,7 @@ namespace XJ
         
         VkResult result = vkAllocateMemory(mDevice->XJGetDevice(), &allocInfo, nullptr, &mDepthImageMemory);
         if (result != VK_SUCCESS) {
+            mDepthImageMemory = VK_NULL_HANDLE;
             spdlog::error("分配深度图像内存失败: {}", vk_result_string(result));
             return false;
         }
@@ -231,7 +231,7 @@ namespace XJ
         
             return false;
         }
-        
+        mAllocationSize = allocInfo.allocationSize;
         return true;
     }
     // 创建深度图像视图
@@ -252,6 +252,7 @@ namespace XJ
         
         VkResult result = vkCreateImageView(mDevice->XJGetDevice(), &viewInfo, nullptr, &mDepthImageView);
         if (result != VK_SUCCESS) {
+            mDepthImageView = VK_NULL_HANDLE;
             spdlog::error("创建深度图像视图失败: {}", vk_result_string(result));
             return false;
         }

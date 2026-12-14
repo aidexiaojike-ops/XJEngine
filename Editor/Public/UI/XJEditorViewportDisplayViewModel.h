@@ -1,6 +1,7 @@
 #ifndef XJ_EDITOR_VIEWPORT_DISPLAY_VIEW_MODEL_H
 #define XJ_EDITOR_VIEWPORT_DISPLAY_VIEW_MODEL_H
 
+#include "Graphic/XJGPUResourceLifetimeStats.h"
 #include "Viewport/XJEditorViewportTypes.h"
 
 #include <array>
@@ -46,6 +47,7 @@ namespace XJ
         uint64_t DrawCalls = 0;
         uint64_t ParameterUploads = 0;
         uint64_t ResourceUploads = 0;
+        XJGPUResourceLifetimeStats GPU{};
 
         std::array<float, XJ_EDITOR_PERFORMANCE_HISTORY> FrameHistory{};
         size_t HistoryCount = 0;

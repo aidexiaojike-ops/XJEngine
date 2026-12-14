@@ -59,6 +59,11 @@ namespace
     {
         XJ::XJEditorPerformanceSample sample;
         sample.Frame = {frameId, frameMs};
+        sample.GPU.SubmittedSerial = frameId;
+        sample.GPU.CompletedSerial = frameId - 1;
+        sample.GPU.InFlightMemoryBytes = 4096;
+        sample.GPU.UploadSubmitCount = 7;
+        sample.GPU.PendingUploadCount = 2;
         sample.Scripts = {frameId, 2.0, 3};
         for (size_t index = 0; index < sample.Views.size(); ++index)
         {
@@ -141,6 +146,11 @@ namespace
 
         controller.PublishCompletedFrame(MakeSample(firstFrame));
         const auto& first = state.ViewportDisplays[game].Performance;
+        Check(first.GPU.SubmittedSerial == firstFrame && first.GPU.RetirementLag() == 1 &&
+              first.GPU.UploadSubmitCount == 7 && first.GPU.PendingUploadCount == 2 &&
+              first.GPU.InFlightMemoryBytes == 4096 &&
+              state.ViewportDisplays[0].Performance.GPU.SubmittedSerial == firstFrame,
+              "the same device snapshot reaches both viewports without truncation");
         Check(first.Ready && first.FrameId == firstFrame && first.DrawCalls == 11 &&
               first.ParameterUploads == 1 && first.ScriptStatisticsAvailable,
               "64-bit frame identity and per-viewport counters reach the view model");

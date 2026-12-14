@@ -313,7 +313,8 @@ namespace XJ
 
             // SetExtent 只设置 dirty 标记。必须在 command buffer
             // 录制之外重建 framebuffer。
-            mRenderTarget->UpdateIfNeeded();
+            if (!mRenderTarget->UpdateIfNeeded())
+                return false;
         }
 
         if (!ReallocateCommandBuffers())
@@ -344,17 +345,45 @@ namespace XJ
             return false;
         }
 
-        if (input.Window->IsWindowMinimized())
-        {
-            UpdatePlatformWindows();
-            return true;
-        }
-
         XJVulkanDevice* device = mRenderContext->XJGetDevice();
         XJVulkanSwapchain* swapchain = mRenderContext->XJGetSwapchain();
 
         if (!device || !swapchain)
             return false;
+
+        auto& lifetime = device->XJGetLifetimeManager();
+        auto finishWindows = [&]()
+        {
+            UpdatePlatformWindows();
+            const auto result = lifetime.SubmitPendingReleases();
+            if (result == VK_ERROR_DEVICE_LOST)
+            {
+                spdlog::critical("Device lost during GPU retirement.");
+                throw std::runtime_error("Vulkan device lost");
+            }
+            if (result != VK_SUCCESS)
+                return false;
+            if (mSwapchainGeneration == swapchain->XJGetGeneration())
+                swapchain->FlushReplacedSwapchains();
+            return true;
+        };
+
+        // 非阻塞回收上一轮已经完成的资源。
+        VkResult collectResult = lifetime.CollectGarbage();
+
+        if (collectResult != VK_SUCCESS)
+        {
+            spdlog::error("GPU resource collection failed: {}", vk_result_string(collectResult));
+            if (collectResult == VK_ERROR_DEVICE_LOST)
+                throw std::runtime_error("Vulkan device lost");
+            return false;
+        }
+
+        if (input.Window->IsWindowMinimized())
+        {
+            return finishWindows();
+        }
+
 
         if (swapchain->XJGetGeneration() != mSwapchainGeneration)
         {
@@ -368,11 +397,14 @@ namespace XJ
         XJFrameAcquireResult acquire = mRenderer->XJRendererBegin(mCommandBuffers);
 
         if (acquire.resizeNeeded && !ResizeSwapchainResources())
-            return false;
+        {
+            spdlog::error("Cannot prepare attachments for acquired swapchain generation.");
+            throw std::runtime_error("Swapchain attachment rebuild failed");
+        }
 
         if (!acquire.acquired)
         {
-            UpdatePlatformWindows();
+            finishWindows();
             return false;
         }
 
@@ -384,7 +416,7 @@ namespace XJ
                 mCommandBuffers.size())
         {
             spdlog::error("Invalid swapchain image index: {}", acquire.imageIndex);
-            return false;
+            throw std::runtime_error("Invalid acquired image index");
         }
 
         // 离屏 RenderTarget 的 resize 必须在开始录制前处理。
@@ -397,7 +429,10 @@ namespace XJ
         VkCommandBuffer commandBuffer = mCommandBuffers[acquire.imageIndex];
 
         if (commandBuffer == VK_NULL_HANDLE)
-            return false;
+        {
+            spdlog::error("Missing command buffer after swapchain acquire.");
+            throw std::runtime_error("Missing command buffer");
+        }
 
         XJVulkanCommandPool::BeginCommandBuffer(commandBuffer);
 
@@ -407,12 +442,6 @@ namespace XJ
 
         if (input.GamePreview)
             input.GamePreview->Render(commandBuffer);
-
-        if (input.ScenePreview)
-            input.ScenePreview->PostRender();
-
-        if (input.GamePreview)
-            input.GamePreview->PostRender();
 
         const bool mainPassBegan = mRenderTarget->BeginRenderTarget(commandBuffer);
 
@@ -447,19 +476,24 @@ namespace XJ
 
         XJVulkanCommandPool::EndCommandBuffer(commandBuffer);
 
-        XJFramePresentResult present =
-            mRenderer->XJRendererEnd(
-                acquire.imageIndex,
-                {commandBuffer});
+        XJFramePresentResult present = mRenderer->XJRendererEnd(acquire.imageIndex, {commandBuffer});
 
-        // 主 command buffer 已提交，现在才允许渲染平台窗口。
-        UpdatePlatformWindows();
+        // Only publish descriptors for views whose first draw was submitted.
+        if (input.ScenePreview)
+            input.ScenePreview->PostRender();
+
+        if (input.GamePreview)
+            input.GamePreview->PostRender();
+
+        if (!finishWindows())
+            return false;
 
         if (present.resizeNeeded)
         {
             if (!ResizeSwapchainResources())
                 return false;
 
+            swapchain->FlushReplacedSwapchains();
             if (input.UIRenderer)
                 input.UIRenderer->UpdateSwapchainImageCount(mSwapchainImageCount);
         }

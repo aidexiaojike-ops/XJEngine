@@ -59,7 +59,7 @@ namespace XJ
             // count：分配的描述集数量
             std::vector<VkDescriptorSet> AllocateDescriptorSet(XJVulkanDescriptorSetLayout *setLayout, uint32_t count);
         private:
-            VkDescriptorPool mDescriptorPool;
+            VkDescriptorPool mDescriptorPool = VK_NULL_HANDLE;
 
             XJVulkanDevice *mDevice;
     };

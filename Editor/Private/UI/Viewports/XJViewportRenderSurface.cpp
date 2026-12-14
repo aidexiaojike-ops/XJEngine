@@ -48,18 +48,14 @@ namespace XJ
 
     void XJViewportRenderSurface::Shutdown()
     {
-        if (mDevice)
-            vkDeviceWaitIdle(mDevice->XJGetDevice());
-
         ReleaseDescriptor();
-        FlushPendingDescriptorReleases();
-
         mRenderTarget.reset();
         mRenderPass.reset();
         mRenderContext = nullptr;
         mDevice = nullptr;
         mNeedDescriptorUpdate = false;
         mPendingResize = false;
+        mRenderedThisFrame = false;
     }
 
     void XJViewportRenderSurface::Resize(uint32_t width, uint32_t height)
@@ -68,7 +64,10 @@ namespace XJ
             return;
 
         if (width == mWidth && height == mHeight)
+        {
+            mPendingResize = false;
             return;
+        }
 
         mPendingResize = true;
         mPendingWidth = width;
@@ -77,33 +76,43 @@ namespace XJ
 
     void XJViewportRenderSurface::PrepareBeforeRender()
     {
-        ProcessPendingDescriptorReleases();
-
+        mRenderedThisFrame = false;
         if (!mRenderTarget || !mDevice)
+        {
             return;
+        }
 
         if (!mPendingResize)
+        {
             return;
+        }
 
+        const VkExtent2D newExtent
+        {
+            mPendingWidth,
+            mPendingHeight
+        };
+
+        // 先验证新 RenderTarget 附件创建成功。
+        if (!mRenderTarget->TryResizeOffscreen(newExtent))
+        {
+            return;
+        }
+
+        // 旧 Descriptor 和旧附件会在同一个回收完成点处理。
         ReleaseDescriptor();
-
         mWidth = mPendingWidth;
         mHeight = mPendingHeight;
-
-        spdlog::warn("Viewport apply resize safely: {}x{}", mPendingWidth, mPendingHeight);
-
-        VkExtent2D extent{mWidth, mHeight};
-        mRenderTarget->SetExtent(extent);
-        mRenderTarget->UpdateIfNeeded();
-
         mNeedDescriptorUpdate = true;
         mPendingResize = false;
     }
 
     void XJViewportRenderSurface::PostRender()
     {
-        if (mNeedDescriptorUpdate)
+        if (mNeedDescriptorUpdate && mRenderedThisFrame)
+        {
             RecreateDescriptor();
+        }
     }
 
     bool XJViewportRenderSurface::BeginRender(VkCommandBuffer cmd)
@@ -116,8 +125,13 @@ namespace XJ
 
     void XJViewportRenderSurface::EndRender(VkCommandBuffer cmd)
     {
-        if (mRenderTarget)
-            mRenderTarget->EndRenderTarget(cmd);
+        if (!mRenderTarget || !cmd)
+        {
+            return;
+        }
+
+        mRenderTarget->EndRenderTarget(cmd);
+        mRenderedThisFrame = true;
     }
 
     void XJViewportRenderSurface::RenderMaterialSystem(VkCommandBuffer cmd)
@@ -199,68 +213,57 @@ namespace XJ
     void XJViewportRenderSurface::RecreateDescriptor()
     {
         if (!mRenderTarget)
+        {
             return;
+        }
 
         XJVulkanFrameBuffer* frameBuffer = mRenderTarget->XJGetCurrentFrameBuffer();
         if (!frameBuffer)
+        {
             return;
+        }
 
-        VkImageView view = frameBuffer->XJGetColorImageViewHandle(0);
-        if (view == VK_NULL_HANDLE)
+        VkImageView imageView = frameBuffer->XJGetColorImageViewHandle(0);
+        if (imageView == VK_NULL_HANDLE)
+        {
             return;
+        }
+
+        VkDescriptorSet newDescriptor = ImGui_ImplVulkan_AddTexture(imageView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        if (newDescriptor == VK_NULL_HANDLE)
+        {
+            spdlog::error("Create viewport ImGui descriptor failed.");
+            return;
+        }
 
         ReleaseDescriptor();
-        mDescriptorSet = ImGui_ImplVulkan_AddTexture(view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        mDescriptorSet = newDescriptor;
         mNeedDescriptorUpdate = false;
     }
 
     void XJViewportRenderSurface::ReleaseDescriptor()
     {
         if (mDescriptorSet == VK_NULL_HANDLE)
+        {
             return;
+        }
 
-        QueueDescriptorRelease(mDescriptorSet);
+        if (!mDevice || !mDevice->IsValid())
+        {
+            spdlog::critical("Viewport descriptor outlived Vulkan device.");
+            std::terminate();
+        }
+
+        const VkDescriptorSet oldDescriptor = mDescriptorSet;
+        auto& lifetime = mDevice->XJGetLifetimeManager();
+        lifetime.EnqueueRelease(XJGPUReleasePhase::ExternalDescriptor,
+            [oldDescriptor]() noexcept
+            {
+                ImGui_ImplVulkan_RemoveTexture(
+                    oldDescriptor);
+            });
+
         mDescriptorSet = VK_NULL_HANDLE;
     }
 
-    void XJViewportRenderSurface::QueueDescriptorRelease(VkDescriptorSet descriptorSet)
-    {
-        if (descriptorSet == VK_NULL_HANDLE)
-            return;
-
-        // Submitted ImGui draw commands may still reference this descriptor.
-        // Keep it alive until every in-flight frame slot has had a chance to retire.
-        mPendingDescriptorReleases.push_back({descriptorSet, RENDERER_NUM_BUFFER + 1});
-    }
-
-    void XJViewportRenderSurface::ProcessPendingDescriptorReleases()
-    {
-        for (auto it = mPendingDescriptorReleases.begin(); it != mPendingDescriptorReleases.end();)
-        {
-            if (it->FramesLeft > 0)
-                --it->FramesLeft;
-
-            if (it->FramesLeft == 0)
-            {
-                ImGui_ImplVulkan_RemoveTexture(it->DescriptorSet);
-                spdlog::trace("Release delayed viewport descriptor: desc={}", (void*)it->DescriptorSet);
-                it = mPendingDescriptorReleases.erase(it);
-            }
-            else
-            {
-                ++it;
-            }
-        }
-    }
-
-    void XJViewportRenderSurface::FlushPendingDescriptorReleases()
-    {
-        for (const auto& item : mPendingDescriptorReleases)
-        {
-            if (item.DescriptorSet != VK_NULL_HANDLE)
-                ImGui_ImplVulkan_RemoveTexture(item.DescriptorSet);
-        }
-
-        mPendingDescriptorReleases.clear();
-    }
 }

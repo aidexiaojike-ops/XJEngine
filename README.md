@@ -38,7 +38,7 @@ XJEngine is an experimental C++20 game engine and editor built on Vulkan and EnT
 
 | Area | Implemented capabilities |
 |------|--------------------------|
-| **Vulkan rendering** | Off-screen Scene/Game targets, depth buffers, GLSL-to-SPIR-V build steps, structured swapchain acquire/present and resize handling |
+| **Vulkan rendering** | Off-screen Scene/Game targets, depth buffers, GLSL-to-SPIR-V builds, swapchain acquire/present and resize handling, deferred GPU resource release with live counters |
 | **ECS and transforms** | EnTT entities/components, stable UUID lookup, hierarchy-aware local/world transforms, checked quaternion/TRS edits |
 | **Materials and lighting** | JSON shader schemas, SPIR-V reflection, Unlit/Lit surface materials, directional/point/spot lights, material and pipeline caches |
 | **Assets and scenes** | Separate Model, Mesh and GPU resources; binary glTF (`.glb`) node hierarchy and shared mesh data; `.xjmeta` metadata and `.xjscene` v5 model references |
@@ -56,7 +56,7 @@ XJEngine is an experimental C++20 game engine and editor built on Vulkan and EnT
 
 ### Prerequisites
 
-- Windows 10/11 x64 and a Vulkan-capable GPU with an installed graphics driver.
+- Windows 10/11 x64 with a Vulkan **1.2 or newer** loader and a GPU driver exposing Vulkan **1.2 or newer** with `timelineSemaphore` support.
 - A C++20 compiler. Visual Studio 2022 with **Desktop development with C++** is the recommended setup for the commands below.
 - **CMake 3.28 or newer**. The top-level file still declares 3.10, but the bundled EnTT dependency requires 3.28.
 - A Windows Vulkan SDK, or network access for CMake's automatic SDK download. Other dependencies, including Jolt Physics 5.7.0, are included under `ThirdParty/`.
@@ -114,8 +114,8 @@ cmake -S . -B build -DXJ_VULKAN_DOWNLOAD_TIMEOUT=3600
 | `bin/Resource/Scenes/Default.xjscene` | Default project's starting scene |
 | `bin/Resource/.xj-project-initialized` | Source hashes used for template synchronization |
 | `Resource/Config/EditorUI.json` | Source template for initial editor UI settings |
-| `bin/Saved/Config/EditorUI.json` | Per-user editor UI state |
-| `bin/Saved/Config/imgui.ini` | Per-user ImGui layout |
+| `Saved/Config/EditorUI.json` | Per-user editor UI state |
+| `Saved/Config/imgui.ini` | Per-user ImGui layout |
 
 The `PrepareDefaultProject` build target runs after shader compilation and seeds `bin/Resource/` from `Resource/`. It copies new template files and updates an existing copy only if it still matches the previous template version. The first sync preserves any files already present. Later builds preserve modified copies and do not mirror deletions. Back up content authored in `bin/Resource/`; edits there do not update the repository template.
 
@@ -125,7 +125,7 @@ The editor resolves its project root in this order: `--project` > `XJ_PROJECT_RO
 .\bin\XJEngine.exe --project "E:\Projects\MyXJProject"
 ```
 
-On Windows, user UI state follows the executable directory rather than the launch working directory.
+For the default build, UI state lives in `Saved/Config/` beside `bin/`. On first launch the editor uses the previous layout if present, otherwise the project's `Resource/Config/` templates. Other explicitly selected projects use their own `Saved/Config/`.
 
 #### Share assets created in the default project
 
@@ -268,6 +268,16 @@ File -> Scanner / Importer -> Asset (CPU) -> Factory -> Render Resource (GPU)
 - Shared `XJFrameUbo` and `XJLightUbo` carry camera/frame data and **one directional, up to eight point and eight spot lights**. Lights persist type, enabled state, color, intensity, range and cone angles.
 - Material instance IDs and parameter/resource revisions synchronize per-frame-slot uploads. Descriptor pools expand on demand; factory caches use weak references and reuse expired material slots.
 
+#### GPU resource lifetime
+
+The device owns an [XJGPUResourceLifetimeManager](Platform/Public/Graphic/XJGPUResourceLifetimeManager.h). A texture or buffer can go out of scope while submitted draws still use it. The manager keeps the Vulkan handles alive until the graphics queue reaches a completion marker.
+
+1. **Hand off ownership.** Workers can enqueue cleanup callbacks. Capture the handles by value and keep callbacks `noexcept` and independent of the original C++ object. The manager takes ownership of an upload command buffer only after submission succeeds.
+2. **Mark the batch.** After updating ImGui platform windows, [XJEditorFrameRenderer](Editor/Private/Render/XJEditorFrameRenderer.cpp) calls `SubmitPendingReleases()`. Each nonempty batch signals a new timeline semaphore value on the graphics queue.
+3. **Collect completed work.** At the start of a later frame, `CollectGarbage()` polls the timeline without blocking. The render thread releases completed batches in order. Within a batch, framebuffers precede image views, views precede images, and buffers and images precede their memory.
+
+Presentation has a separate lifetime. [XJRenderer](Core/Private/Render/XJRenderer.cpp) reuses a present semaphore when the same swapchain image is acquired again. A graphics fence alone cannot confirm that presentation consumed the signal. Swapchain recreation and shutdown can still wait for the device to become idle.
+
 #### Mesh Wireframe render path
 
 1. The Display menu submits a viewport request. [`XJEditorViewportDisplayController`](Editor/Private/Controllers/XJEditorViewportDisplayController.cpp) checks the target's capabilities and applies the mode through `XJRenderViewOptions`; Scene and Game advertise Wireframe independently.
@@ -330,7 +340,8 @@ XJEngine/
 ├── Tests/                   # First-party CTest targets
 ├── ThirdParty/              # Bundled dependencies; optional local Vulkan SDK cache
 ├── cmake/                   # SDK setup, shader compilation and dependency configuration
-├── bin/                     # Generated executable, runtime DLLs and Saved/ user state
+├── bin/                     # Generated executable and runtime DLLs
+├── Saved/                   # Local UI settings and layout for the default project
 └── build/                   # Generated build tree
 ```
 
@@ -410,7 +421,8 @@ Coverage includes:
 - Quaternion/TRS math, parent inheritance, failed-write atomicity, camera controls/read-only queries, world lighting/picking/bounds and scene v2/v3-to-v4 migration.
 - Local/World acceptance behavior, field isolation, reflected/lossy scale, rejection feedback and Undo/Redo preservation.
 - Material upload state and viewport requests, capabilities and statistics.
-- `XJViewportDisplayTests` checks that a Game Wireframe request reaches the Game render target options without changing the Scene mode. This verifies controller routing, not rendered pixels.
+- [XJGPUResourceLifetimeTests](Tests/Render/XJGPUResourceLifetimeTests.cpp) holds back GPU completion to check for premature release, then verifies release order, upload ownership, concurrent producers and final cleanup. It enables the Khronos validation layer when available. CTest reports exit code 77 as skipped if no suitable Vulkan environment is available.
+- `XJViewportDisplayTests` checks that both viewports receive the same device counters and that a Game Wireframe request leaves the Scene mode unchanged.
 - `XJGltfImporterTests` covers accessor buffer boundaries and overflow, hierarchy and mesh sharing, transformed bounds, cyclic graph rejection, bundled GLB metadata/loading and omission of generated nodes from snapshots. Editor tests also cover the model renderer Inspector view and dependency checks before deleting assets.
 - CPU-only world-grid layout and Transform Gizmo geometry/frame calculations: nine unique handles, finite/non-degenerate triangle lists, geometry bounds, perspective scaling and invalid viewport height.
 - `XJTransformGizmoGeometryTests` also checks X-axis handle picking, invalid-frame rejection and drag math: X-axis motion, non-accumulating repeated calculations, view-aligned axis rejection, rotated Local X following its world direction, and continuous rotation unwrap across ±180°.
@@ -427,6 +439,21 @@ These tests do not replace manual Vulkan validation or visual viewport checks. P
 **Wireframe visual checklist:** Switch each viewport independently in Edit and Play, return to FinalScreen, and toggle Collision wireframe separately. Check a multi-submesh mesh, an inactive entity, and a viewport resize. Expect mesh edges only for the active mesh in the chosen Wireframe viewport, Fill restored on FinalScreen, and no change to collider visibility unless the collision toggle changes.
 
 ## Performance and Diagnostics
+
+### Reading the GPU counters
+
+Open **Display → Performance stats** in Scene or Game. Both show the same [device snapshot](Platform/Public/Graphic/XJGPUResourceLifetimeStats.h). Count it once when comparing the two views.
+
+| Overlay | How to read it |
+| --- | --- |
+| GPU done/submitted, lag | Completed and submitted release batch serials. Their difference counts outstanding batches. Several frames can pass without a new batch. |
+| Uploads pending/total | Upload commands awaiting cleanup and cumulative successful submissions. |
+| Pending/in flight, Freed last/total | Cleanup actions awaiting a marker, actions waiting for GPU completion, and actions executed in the latest collection and overall. |
+| Pending/in flight MiB, Peak, batches | Tracked bytes awaiting release, their high-water mark and cumulative timeline submissions. Live assets and allocations outside the release queue are excluded. |
+
+**Quick check.** Resize a viewport repeatedly, then stop and let frames continue. Watch whether completed serials catch up and queued MiB fall. Peak values can stay high. If the backlog keeps growing, check whether submitted serials advance and look for submission or device errors in the Console.
+
+### Frame and rendering diagnostics
 
 - Viewport overlays show completed-frame time/FPS, script CPU time and active instances, draw calls and material uploads, with a **128-sample frame history**. These snapshots are not GPU timing measurements or a performance guarantee.
 - Existing optimizations include UUID indexing, revision-based ViewModel/Console refresh, material/texture/pipeline reuse, per-frame-slot upload tracking and reusable script execution scratch storage.

@@ -39,6 +39,7 @@ namespace XJ
             void  SetupSurfaceCapabilities();//设置交换链
             /* data */
             VkSwapchainKHR  mSwapchain = VK_NULL_HANDLE;
+            std::vector<VkSwapchainKHR> mReplacedSwapchains;
             std::vector<VkImage> mImages;//存储交换链里面的图片  
 
             XJVulkanPhysicalDevices* mPhysicalDevice;
@@ -59,6 +60,8 @@ namespace XJ
             XJVulkanSwapchain& operator=(const XJVulkanSwapchain&) = delete;
 
             bool ReCreate();
+            // Call only after old attachments are detached and all window draws have been submitted.
+            void FlushReplacedSwapchains();
 
             XJSwapchainAcquireResult AcquireImage( //获取图片
                 VkSemaphore semaphore,

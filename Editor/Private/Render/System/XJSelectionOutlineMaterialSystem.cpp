@@ -158,8 +158,7 @@ namespace XJ
 
             pipeline->SetDepthStencilState(depth);
 
-            pipeline->Create();
-            return pipeline;
+            return pipeline->Create() ? pipeline : std::shared_ptr<XJVulkanPipeline>{};
         };
 
         mPipelineCullFront = createPipeline(VK_CULL_MODE_FRONT_BIT); // 剔除正面

@@ -61,7 +61,8 @@ namespace XJ
         depthState.depthWriteEnable = VK_FALSE;
         depthState.depthCompareOp = VK_COMPARE_OP_LESS;
         mPipeline->SetDepthStencilState(depthState);
-        mPipeline->Create();
+        if (!mPipeline->Create() && !mPipeline->IsValid())
+            mPipeline.reset();
     }
 
     bool XJEditorLineMaterialSystem::BeginLines(XJVulkanCommandBuffer cmdBuffer, XJRenderTarget* renderTarget, glm::mat4& viewProjection)

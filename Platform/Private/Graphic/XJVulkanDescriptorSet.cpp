@@ -32,13 +32,8 @@ namespace XJ
                 return;
             }
 
-            mDevice->WaitIdle();
-
-            if (mDescriptorSet != VK_NULL_HANDLE)
-            {
-                vkDestroyDescriptorSetLayout(mDevice->XJGetDevice(), mDescriptorSet, nullptr);
-                mDescriptorSet = VK_NULL_HANDLE;
-            }
+            auto& lifetime = mDevice->XJGetLifetimeManager();
+            lifetime.Retire<vkDestroyDescriptorSetLayout>(XJGPUReleasePhase::DescriptorSetLayout, mDescriptorSet);
         }
 
 
@@ -53,7 +48,15 @@ namespace XJ
             kDescriptorPoolCreateInfo.poolSizeCount = static_cast<uint32_t>(poolSizes.size()); // 池大小条目数
             kDescriptorPoolCreateInfo.pPoolSizes = poolSizes.data(); // 池大小数组
             // 创建描述符池，结果存入 mDescriptorPool
-            XJDebug_Log(vkCreateDescriptorPool(mDevice->XJGetDevice(), &kDescriptorPoolCreateInfo, nullptr, &mDescriptorPool));
+            VkDescriptorPool created = VK_NULL_HANDLE;
+            const auto result = vkCreateDescriptorPool(
+                mDevice->XJGetDevice(), &kDescriptorPoolCreateInfo, nullptr, &created);
+            if (result != VK_SUCCESS)
+            {
+                spdlog::error("Descriptor pool creation failed: {}", vk_result_string(result));
+                return;
+            }
+            mDescriptorPool = created;
         }
         XJVulkanDescriptorPool::~XJVulkanDescriptorPool()
         {
@@ -62,13 +65,8 @@ namespace XJ
                 return;
             }
 
-            mDevice->WaitIdle();
-
-            if(mDescriptorPool != VK_NULL_HANDLE)
-            {
-                vkDestroyDescriptorPool(mDevice->XJGetDevice(), mDescriptorPool, nullptr);
-                mDescriptorPool = VK_NULL_HANDLE;
-            }
+            auto& lifetime = mDevice->XJGetLifetimeManager();
+            lifetime.Retire<vkDestroyDescriptorPool>(XJGPUReleasePhase::DescriptorPool, mDescriptorPool);
         }
         std::vector<VkDescriptorSet> XJVulkanDescriptorPool::AllocateDescriptorSet(XJVulkanDescriptorSetLayout *setLayout, uint32_t count)
         {

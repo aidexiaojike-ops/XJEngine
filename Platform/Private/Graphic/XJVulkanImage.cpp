@@ -28,7 +28,12 @@ namespace XJ
         imageCreateInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;//初始布局 未定义
 
 
-        XJDebug_Log(vkCreateImage(mDevice->XJGetDevice(), &imageCreateInfo, nullptr, &mImage));
+        VkResult result = vkCreateImage(mDevice->XJGetDevice(), &imageCreateInfo, nullptr, &mImage);
+        if (result != VK_SUCCESS)
+        {
+            spdlog::error("Create image failed: {}", vk_result_string(result));
+            throw std::runtime_error("vkCreateImage failed");
+        }
 
         VkMemoryRequirements memRequirements;//内存需求
         vkGetImageMemoryRequirements(mDevice->XJGetDevice(), mImage, &memRequirements);//获取图片内存需求 
@@ -55,7 +60,14 @@ namespace XJ
         memoryAllocateInfo.allocationSize = memRequirements.size;//分配大小
         memoryAllocateInfo.memoryTypeIndex = static_cast<uint32_t>(memoryTypeIndex);
 
-        XJDebug_Log(vkAllocateMemory(mDevice->XJGetDevice(), &memoryAllocateInfo, nullptr, &mDeviceMemory));//分配内存
+        result = vkAllocateMemory(mDevice->XJGetDevice(), &memoryAllocateInfo, nullptr, &mDeviceMemory);
+        if (result != VK_SUCCESS)
+        {
+            vkDestroyImage(mDevice->XJGetDevice(), mImage, nullptr);
+            spdlog::error("Allocate image memory failed: {}", vk_result_string(result));
+            throw std::runtime_error("Image memory allocation failed");
+        }
+        mAllocationSize = memoryAllocateInfo.allocationSize;
         //绑定图片内存  偏移量0
         VkResult bindResult = vkBindImageMemory(mDevice->XJGetDevice(), mImage, mDeviceMemory, 0);
         if (bindResult != VK_SUCCESS)
@@ -88,24 +100,28 @@ namespace XJ
 
     XJVulkanImage::~XJVulkanImage()
     {
-        if (!mDevice || !mDevice->IsValid())
+         if (!mDevice || !mDevice->IsValid())
         {
             return;
         }
+        auto& lifetime = mDevice->XJGetLifetimeManager();
 
-        mDevice->WaitIdle();
 
-        if (mImage != VK_NULL_HANDLE && bCreateImage) // 只销毁自己创建的图像
+        // 仅销毁当前对象自行创建的 Image。
+        if (bCreateImage)
         {
-            vkDestroyImage(mDevice->XJGetDevice(), mImage, nullptr);
+            lifetime.Retire<vkDestroyImage>(
+                XJGPUReleasePhase::Image,
+                mImage);
+        }
+        else
+        {
+            // Swapchain Image 的所有权属于 Swapchain。
             mImage = VK_NULL_HANDLE;
         }
-        if(mDeviceMemory != VK_NULL_HANDLE)// 内存总是自己分配的
-        {
-            vkFreeMemory(mDevice->XJGetDevice(), mDeviceMemory, nullptr);
-            mDeviceMemory = VK_NULL_HANDLE;
-        }
-        
+
+        lifetime.Retire<vkFreeMemory>(XJGPUReleasePhase::DeviceMemory, mDeviceMemory, mAllocationSize);
+
     } 
     void XJVulkanImage::CopyFromBuffer(VkCommandBuffer cmdBuffer, XJVulkanBuffer *buffer)
     {

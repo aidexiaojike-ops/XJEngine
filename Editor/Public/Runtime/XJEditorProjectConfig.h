@@ -29,10 +29,10 @@ namespace XJ
         // 编辑器 UI 初始模板（提交进 Git），位于 ProjectResourceRoot。
         std::filesystem::path InitialUIConfigPath;
 
-        // 编辑器 UI 运行状态，属于用户数据，放在 RuntimeRoot/Saved。
+        // Personal settings are stored outside the build output.
         std::filesystem::path UIConfigPath;
 
-        // ImGui ini 属于用户运行状态，放在 RuntimeRoot/Saved。
+        // ImGui docking layout shares the personal settings directory.
         std::filesystem::path ImGuiIniPath;
 
         bool IsValid() const
@@ -78,20 +78,16 @@ namespace XJ
                  "Config/EditorUI.json")
                     .lexically_normal();
 
-            paths.UIConfigPath =
-                (paths.RuntimeRoot /
-                 "Saved/Config/EditorUI.json")
-                    .lexically_normal();
+            const auto settingsRoot = paths.ProjectRoot == paths.RuntimeRoot &&
+                paths.RuntimeRoot.filename() == "bin" ? paths.RuntimeRoot.parent_path() : paths.ProjectRoot;
+            paths.UIConfigPath = settingsRoot / "Saved/Config/EditorUI.json";
 
             paths.DefaultScenePath =
                 (paths.ProjectResourceRoot /
                  "Scenes/Default.xjscene")
                     .lexically_normal();
 
-            paths.ImGuiIniPath =
-                (paths.RuntimeRoot /
-                 "Saved/Config/imgui.ini")
-                    .lexically_normal();
+            paths.ImGuiIniPath = settingsRoot / "Saved/Config/imgui.ini";
 
             return paths;
         }

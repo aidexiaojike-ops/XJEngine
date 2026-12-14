@@ -125,7 +125,8 @@ namespace XJ
         mPipeline->SetDepthStencilState(depth);
         mPipeline->EnableAlphaBlend();
 
-        mPipeline->Create();
+        if (!mPipeline->Create() && !mPipeline->IsValid())
+            mPipeline.reset();
     }
 
     void XJWorldGridMaterialSystem::OnRender(XJVulkanCommandBuffer cmdBuffer, XJRenderTarget* renderTarget)//渲染
