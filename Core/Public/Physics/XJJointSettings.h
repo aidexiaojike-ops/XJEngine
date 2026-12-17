@@ -1,4 +1,6 @@
-#pragma once
+#ifndef XJ_JOINT_SETTING_H
+#define XJ_JOINT_SETTING_H
+
 #include "ECS/XJUUID.h"
 #include "Physics/XJPhysicsTypes.h"
 #include <glm/glm.hpp>
@@ -21,6 +23,8 @@ namespace XJ
         float LimitMinRadians = -glm::pi<float>();
         float LimitMaxRadians = glm::pi<float>();
         float MinDistance = -1.f, MaxDistance = -1.f;
+
+        bool operator==(const XJJointSettings&) const = default;
 
         // nullptr 表示合法。这里纯校验，无日志、无 ECS、无 Jolt。
         const char* Error() const 
@@ -67,3 +71,5 @@ namespace XJ
         }
     };
 }
+
+#endif

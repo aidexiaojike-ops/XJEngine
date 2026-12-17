@@ -9,8 +9,7 @@ namespace XJ
     // 刚体配置组件。
     //
     // 重要：这个组件只保存"配置"，不保存任何运行时句柄。
-    // Jolt 的 BodyID、Shape、PhysicsSystem 全部活在
-    // XJPhysicsSystem::Impl 内部，不会进入 ECS 组件、场景文件或脚本。
+    // XJPhysicsManager 持有世界及对象映射，不把运行时句柄写入场景或脚本。
     //
     // 字段是 public 的，Inspector 可以直接读写。
     // 但运行期修改字段后必须调用 XJPhysicsSystem::MarkPhysicsDirty(entity)，

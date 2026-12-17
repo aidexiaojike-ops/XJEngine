@@ -1,4 +1,8 @@
 #include "Physics/XJPhysicsSystem.h"
+#include "Physics/XJPhysicsFactory.h"
+#include "Physics/XJPhysicsManager.h"
+#include "Physics/XJPhysicsQueryService.h"
+#include "ECS/System/XJSystemScheduler.h"
 
 #include "ECS/Component/XJColliderComponent.h"
 #include "ECS/Component/XJCharacterControllerComponent.h"
@@ -43,6 +47,176 @@ namespace
         auto& collider = entity.AddComponent<XJ::XJColliderComponent>();
         collider.Shapes.push_back(shape);
     }
+    void TestManagerLifetime()
+    {
+        using namespace XJ;
+        XJPhysicsManager manager;
+        XJPhysicsBodyDesc desc;
+        desc.Shapes.emplace_back();
+        desc.MotionType = XJMotionType::Dynamic;
+        const XJUUID id{1001};
+        Check(manager.Initialize({}) == XJPhysicsResult::Success, "manager initializes");
+        Check(manager.CreateBody(id, desc) == XJPhysicsResult::Success, "create body");
+        Check(manager.CreateBody(id, desc) == XJPhysicsResult::AlreadyInitialized, "reject duplicate");
+        Check(manager.CreateCharacter(id, {}) == XJPhysicsResult::AlreadyInitialized, "body excludes character");
+        auto locked = desc;
+        locked.LockLinearX = locked.LockLinearY = locked.LockLinearZ = true;
+        locked.LockAngularX = locked.LockAngularY = locked.LockAngularZ = true;
+        Check(XJPhysicsFactory::ValidateBody(locked) == XJPhysicsResult::InvalidArgument,
+            "factory rejects fully locked dynamic bodies");
+
+        XJPhysicsCommand command;
+        command.Entity = id;
+        command.Position = {42, 0, 0};
+        Check(manager.EnqueueCommand(command), "queue teleport");
+        manager.RequestDestroy(id);
+        manager.RequestDestroy(id);
+        Check(!manager.HasBody(id) && !manager.EnqueueCommand(command), "pending body inaccessible");
+        Check(manager.GetStatistics().BodyCount == 1, "physical removal deferred");
+        manager.FlushPendingChanges();
+        Check(manager.GetStatistics().BodyCount == 0 && manager.GetStatistics().PendingTeleports == 0,
+            "removal discards pending commands");
+        Check(manager.CreateBody(id, desc) == XJPhysicsResult::Success, "reuse entity UUID");
+        Check(manager.Step(kFixedDeltaTime) == XJPhysicsResult::Success, "step replacement");
+        glm::dvec3 position;
+        glm::dquat rotation;
+        Check(manager.GetBodyPose(id, position, rotation) && std::abs(position.x) < .001,
+            "old teleport never reaches replacement");
+        manager.Shutdown();
+        manager.Shutdown();
+        Check(!manager.IsInitialized() && !manager.GetQueryService(), "idempotent shutdown");
+    }
+
+    void TestManagerRebuildAndJointLifetime()
+    {
+        using namespace XJ;
+        XJPhysicsManager manager;
+        XJPhysicsWorldConfig config;
+        config.Gravity = {0, 0, 0};
+        config.MaxBodies = 2;
+        Check(manager.Initialize(config) == XJPhysicsResult::Success, "initialize rebuild world");
+        const XJUUID a{2001}, b{2002};
+        XJPhysicsBodyDesc desc;
+        desc.Shapes.emplace_back();
+        desc.MotionType = XJMotionType::Dynamic;
+        desc.LinearDamping = 0;
+        Check(manager.CreateBody(a, desc) == XJPhysicsResult::Success, "create moving body");
+        XJPhysicsCommand command;
+        command.Entity = a;
+        command.Type = XJPhysicsCommandType::SetLinearVelocity;
+        command.Vector = {6, 0, 0};
+        Check(manager.EnqueueCommand(command) && manager.Step(kFixedDeltaTime) == XJPhysicsResult::Success,
+            "set velocity");
+        glm::dquat rotation;
+        Check(manager.GetBodyPose(a, desc.Position, rotation), "get pose for replacement");
+        desc.Mass = 2.0;
+        Check(manager.RebuildBody(a, desc) == XJPhysicsResult::Success, "rebuild moving body");
+        glm::dvec3 position;
+        Check(manager.Step(kFixedDeltaTime) == XJPhysicsResult::Success &&
+            manager.GetBodyPose(a, position, rotation) && std::abs(position.x - .2) < .001,
+            "rebuild preserves velocity");
+
+        desc.Position = {2, 0, 0};
+        Check(manager.CreateBody(b, desc) == XJPhysicsResult::Success, "create target");
+        XJPhysicsJointDesc joint;
+        joint.Type = XJPhysicsJointType::Point;
+        joint.EntityA = a;
+        joint.EntityB = b;
+        joint.WorldAnchorA = joint.WorldAnchorB = {1, 0, 0};
+        Check(manager.CreateJoint(a, joint) == XJPhysicsResult::Success, "bind joint");
+        // 两个槽位都已占用，候选刚体申请失败时不能拆掉旧关节。
+        Check(manager.RebuildBody(a, desc) == XJPhysicsResult::BodyCreationFailed &&
+            manager.HasBody(a) && manager.HasJoint(a), "capacity failure keeps body and joint");
+        desc.Shapes.front().HalfExtent.x = -1;
+        Check(manager.RebuildBody(a, desc) == XJPhysicsResult::InvalidArgument, "reject bad shape");
+        Check(manager.HasJoint(a) && manager.GetStatistics().BodyCount == 2 &&
+            manager.GetBodyPose(a, position, rotation) && std::abs(position.x - .2) < .001,
+            "failed replacement preserves original body and joint");
+        manager.RequestDestroy(b);
+        manager.FlushPendingChanges();
+        Check(!manager.HasJoint(a) && manager.HasBody(a) && !manager.HasBody(b),
+            "remove dependent joint before target");
+    }
+
+    void TestWorldIsolation()
+    {
+        using namespace XJ;
+        XJPhysicsManager a, b;
+        XJPhysicsWorldConfig config;
+        config.Gravity = {0, 0, 0};
+        Check(a.Initialize({}) == XJPhysicsResult::Success && b.Initialize(config) == XJPhysicsResult::Success,
+            "two independent worlds");
+        XJPhysicsBodyDesc desc;
+        desc.Shapes.emplace_back();
+        desc.MotionType = XJMotionType::Dynamic;
+        const XJUUID id{3001};
+        Check(a.CreateBody(id, desc) == XJPhysicsResult::Success &&
+            b.CreateBody(id, desc) == XJPhysicsResult::Success, "same UUID in different worlds");
+        Check(a.Step(kFixedDeltaTime) == XJPhysicsResult::Success &&
+            b.Step(kFixedDeltaTime) == XJPhysicsResult::Success, "step independent worlds");
+        glm::dvec3 pa, pb;
+        glm::dquat q;
+        Check(a.GetBodyPose(id, pa, q) && b.GetBodyPose(id, pb, q) && pa.y < pb.y,
+            "per-world gravity");
+        a.Shutdown();
+        Check(b.HasBody(id) && b.Step(kFixedDeltaTime) == XJPhysicsResult::Success,
+            "other world survives shutdown");
+    }
+
+    void TestComponentTransitions()
+    {
+        using namespace XJ;
+        XJScene scene;
+        auto* entity = scene.CreateEntityWithTransform("Switch");
+        AddBoxCollider(*entity, glm::vec3(.5f));
+        XJPhysicsSystem physics(scene);
+        physics.OnCreate();
+        const auto hitBox = [&]() {
+            std::optional<XJPhysicsHit> hit;
+            Check(physics.GetQueryService()->Raycast({1, 2, 0}, {0, -1, 0}, 4,
+                XJPhysicsLayer::All, hit) == XJPhysicsResult::Success, "query scaled body");
+            return hit && hit->Entity == entity->XJGetUUID();
+        };
+        Check(!hitBox(), "ray misses original box");
+        entity->GetComponent<XJTransformComponent>().SetLocalScale({4, 1, 1});
+        physics.OnFixedUpdate(kFixedDeltaTime);
+        Check(hitBox(), "scale change rebuilds collider and query mapping");
+        auto& character = entity->AddComponent<XJCharacterControllerComponent>();
+        character.DesiredVelocityX = 3.f;
+        physics.OnFixedUpdate(kFixedDeltaTime);
+        glm::dvec3 p;
+        Check(physics.GetStatistics().BodyCount == 0 && physics.GetStatistics().Characters == 1 &&
+            entity->GetComponent<XJTransformComponent>().ReadWorldPosition(p) == XJTransformStatus::Success &&
+            p.x > 0, "character replaces body and writes pose");
+        character.Enabled = false;
+        physics.OnFixedUpdate(kFixedDeltaTime);
+        Check(physics.GetStatistics().Characters == 0 && physics.GetStatistics().BodyCount == 0,
+            "disabled character suppresses collider");
+        character.Enabled = true;
+        physics.OnFixedUpdate(kFixedDeltaTime);
+        Check(physics.GetStatistics().Characters == 1, "character re-enabled");
+        entity->RemoveComponent<XJCharacterControllerComponent>();
+        physics.OnFixedUpdate(kFixedDeltaTime);
+        Check(physics.GetStatistics().BodyCount == 1 && physics.GetStatistics().Characters == 0,
+            "collider restored after character removal");
+        entity->RemoveComponent<XJColliderComponent>();
+        physics.OnFixedUpdate(kFixedDeltaTime);
+        Check(!hitBox() && physics.GetStatistics().BodyCount == 0, "last component removed");
+    }
+
+    void TestFailedWorldRollsBackScheduler()
+    {
+        using namespace XJ;
+        XJScene scene;
+        XJPhysicsWorldConfig invalid;
+        invalid.MaxBodies = 0;
+        XJSystemScheduler scheduler;
+        auto physics = std::make_shared<XJPhysicsSystem>(scene, invalid);
+        Check(scheduler.AddSystem(physics, XJSystemPhase::Physics), "register bad world");
+        Check(!scheduler.Start() && !scheduler.IsRunning() && !physics->GetQueryService(),
+            "world initialization failure rolls back scheduler");
+    }
+
     void TestJointRebinding()
     {
         using namespace XJ;
@@ -77,6 +251,10 @@ namespace
         replacement.OtherEntity = c->XJGetUUID();
         replacement.LocalAnchorB = {2,0,0};
         expectAnchor(6);
+        replacement.LocalAnchorB = {1,0,0};
+        expectAnchor(5);
+        physics.MarkPhysicsDirty(*c);
+        expectAnchor(5);
         physics.OnDestroy();
     }
 
@@ -373,6 +551,11 @@ int main()
     TestRepeatedCreateDestroy();
     TestRotatedDoorHinge();
     TestJointRebinding();
+    TestManagerLifetime();
+    TestManagerRebuildAndJointLifetime();
+    TestWorldIsolation();
+    TestComponentTransitions();
+    TestFailedWorldRollsBackScheduler();
 
     spdlog::info("XJPhysicsSystemTests passed");
     return EXIT_SUCCESS;

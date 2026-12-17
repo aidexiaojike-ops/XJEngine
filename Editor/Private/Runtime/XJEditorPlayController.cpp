@@ -23,15 +23,6 @@ namespace XJ
     class XJEditorPlayController::Impl
     {
         public:
-            Impl()
-                : Scheduler(XJSystemSchedulerConfig{
-                    .FixedDeltaTime = 1.0f / 60.0f,
-                    .MaxDeltaTime = 0.25f,
-                    .MaxFixedStepsPerFrame = 8
-                })
-            {
-            }
-
             uint64_t StatisticsFrameId = 0;
             XJScriptStatistics CachedScriptStatistics;
 
@@ -59,10 +50,21 @@ namespace XJ
         const XJScene& editorScene,
         XJAssetRegistry& registry,
         const std::shared_ptr<XJTexture>& defaultTexture,
-        const std::shared_ptr<XJSampler>& defaultSampler, const XJPhysicsLayers& layers)
+        const std::shared_ptr<XJSampler>& defaultSampler,
+        const XJPhysicsSettings& physicsSettings)
     {
         if (mImpl->State != XJEditorPlayState::Edit || !defaultTexture || !defaultSampler)
             return false;
+
+        // 同一份设置驱动脚本和物理固定步，物理世界只负责推进单步。
+        XJSystemSchedulerConfig schedulerConfig;
+        schedulerConfig.FixedDeltaTime = physicsSettings.FixedDeltaTime;
+        schedulerConfig.MaxFixedStepsPerFrame = physicsSettings.MaxFixedStepsPerFrame;
+        if (!physicsSettings.IsValid() || !mImpl->Scheduler.SetConfig(schedulerConfig))
+        {
+            spdlog::error("Play failed: invalid physics or scheduler settings.");
+            return false;
+        }
 
         std::shared_ptr<XJSceneAsset> snapshot = XJSceneAssetSerializer::BuildFromScene(editorScene, true);
         if (!snapshot)
@@ -104,9 +106,7 @@ namespace XJ
 
         // 创建顺序：物理 -> 脚本 -> 工厂系统。
         // 销毁顺序是逆序，所以脚本 OnDestroy 时物理世界仍然有效。
-        XJPhysicsWorldConfig config;
-        config.Layers = layers;
-        auto physicsSystem = std::make_shared<XJPhysicsSystem>(*candidateScene, config);
+        auto physicsSystem = std::make_shared<XJPhysicsSystem>(*candidateScene, physicsSettings.World);
         auto physicsService =
             std::make_shared<XJEcsScriptPhysicsService>(*candidateScene, physicsSystem.get());
 

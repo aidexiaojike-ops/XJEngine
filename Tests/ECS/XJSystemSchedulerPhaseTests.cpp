@@ -243,6 +243,27 @@ namespace
                   XJ::XJSystemPhase::Default), "add after failure");
     }
 
+    void TestProjectFixedStepConfig()
+    {
+        std::vector<std::string> log;
+        XJ::XJSystemScheduler scheduler;
+        XJ::XJSystemSchedulerConfig config;
+        config.FixedDeltaTime = 0.03125f;
+        config.MaxFixedStepsPerFrame = 2;
+        Check(scheduler.SetConfig(config), "apply project step before start");
+        Check(scheduler.AddSystem(std::make_shared<RecordingSystem>("Physics", log),
+            XJ::XJSystemPhase::Physics), "register physics");
+        Check(scheduler.Start(), "start configured scheduler");
+        Check(!scheduler.SetConfig({}), "cannot reconfigure while running");
+        scheduler.Update(.125f);
+        Check(Filter(log, ":fixed").size() == 2, "project step budget applied");
+        scheduler.Stop();
+        config.FixedDeltaTime = 0;
+        Check(!scheduler.SetConfig(config) && scheduler.GetFixedDeltaTime() == .03125f,
+            "reject invalid settings without changing last config");
+        Check(scheduler.SetConfig({}), "can reconfigure between play sessions");
+    }
+
     // ---- 5. Clear 之后可以重新添加并启动 ----
     void TestClearThenAddAgain()
     {
@@ -278,6 +299,7 @@ int main()
     TestThreeFixedStepsEachRunsAllPhases();
     TestCreateFailureDestroysInReverse();
     TestClearThenAddAgain();
+    TestProjectFixedStepConfig();
 
     spdlog::info("XJSystemSchedulerPhaseTests passed");
     return EXIT_SUCCESS;

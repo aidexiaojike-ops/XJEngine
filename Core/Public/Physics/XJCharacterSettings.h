@@ -1,4 +1,5 @@
-#pragma once
+#ifndef XJ_CHARACTER_SETTINGS_H
+#define XJ_CHARACTER_SETTINGS_H
 
 #include <cmath>
 
@@ -26,3 +27,5 @@ namespace XJ
         }
     };
 }
+
+#endif

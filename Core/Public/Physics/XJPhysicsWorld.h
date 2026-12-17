@@ -51,8 +51,7 @@ namespace XJ
 
             bool DestroyBody(XJPhysicsBodyId bodyId);
             // 通用创建入口：支持多形状、摩擦、传感器、轴向锁、CCD 等。
-            // 现有的 CreateStaticBox / CreateDynamicBox / CreateDynamicSphere
-            // 都可以后续改写成对它的薄封装。
+            // 盒体和球体的便捷接口也通过这里创建。
             XJPhysicsResult CreateBody(const XJPhysicsBodyDesc& desc, XJPhysicsBodyId& outBodyId);
 
             // 直接设置刚体位姿（Teleport 语义）。
@@ -84,11 +83,11 @@ namespace XJ
             void CollectDebugLines(const glm::dvec3& eye, XJPhysicsDebugFrame& frame);
 
             // ---- 状态读取 ----
-            bool GetBodyPose(XJPhysicsBodyId bodyId,
-                glm::dvec3& outPosition, glm::dquat& outRotation) const;
-            bool GetLinearVelocity(XJPhysicsBodyId bodyId,
-                glm::dvec3& outVelocity) const;
+            bool GetBodyPose(XJPhysicsBodyId bodyId, glm::dvec3& outPosition, glm::dquat& outRotation) const;
+            bool GetLinearVelocity(XJPhysicsBodyId bodyId, glm::dvec3& outVelocity) const;
             bool IsBodyActive(XJPhysicsBodyId bodyId) const;
+            bool GetBodyMotionState(XJPhysicsBodyId bodyId, XJPhysicsBodyMotionState& outState) const;//读取刚体运动状态
+            bool SetBodyMotionState(XJPhysicsBodyId bodyId, const XJPhysicsBodyMotionState& state);//设置刚体运动状态
 
             // 当前存活刚体数量，供测试与统计使用。
             uint32_t GetBodyCount() const;
@@ -128,7 +127,7 @@ namespace XJ
             // 创建关节。两个实体必须都已经有 Body。
            // 关节创建。bodyAValue / bodyBValue 是 XJPhysicsBodyId::Value
             // （已包含序列号的 32 位打包值）。
-            // UUID 到 BodyID 的解析在 XJPhysicsSystem 层完成。
+            // UUID 到 BodyID 的解析由当前世界的 XJPhysicsManager 完成。
             XJPhysicsResult CreateJoint(XJPhysicsJointType type,
                 uint32_t bodyAValue, uint32_t bodyBValue,
                 const glm::dvec3& worldAnchorA, const glm::dvec3& worldAnchorB,

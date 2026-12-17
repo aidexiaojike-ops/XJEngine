@@ -501,6 +501,14 @@ add_test(
     COMMAND $<TARGET_FILE:XJOutlineNormalsTests>
 )
 
+add_executable(XJPhysicsSettingsTests Physics/XJPhysicsSettingsTests.cpp)
+target_link_libraries(XJPhysicsSettingsTests PRIVATE Editor Core)
+target_compile_features(XJPhysicsSettingsTests PRIVATE cxx_std_20)
+if(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(XJPhysicsSettingsTests PRIVATE -Wa,-mbig-obj)
+endif()
+add_test(NAME XJPhysicsSettingsTests COMMAND $<TARGET_FILE:XJPhysicsSettingsTests>)
+
 add_executable(XJPhysicsWorldTests
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/XJPhysicsWorldTests.cpp
 )

@@ -147,6 +147,14 @@ namespace XJ
         bool IsValid() const{return Value != kInvalid;}
     };
 
+    struct XJPhysicsBodyMotionState//运动状态
+    {
+        glm::dvec3 LinearVelocity{ 0.0 };//线性速度
+        glm::dvec3 AngularVelocity{ 0.0 };//角速度
+
+        bool Active = true;
+    };
+
     struct XJPhysicsWorldConfig//物理世界设置
     {
         XJPhysicsLayers Layers;
