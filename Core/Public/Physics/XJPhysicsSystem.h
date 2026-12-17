@@ -19,15 +19,7 @@ namespace XJ
     class XJScene;
     class XJEntity;
 
-    // ECS 与 Jolt 之间的桥。
-    //
-    // 生命周期与 Play 会话一致：
-    //   OnCreate      -> 初始化 XJPhysicsWorld，全量扫描实体建 Body
-    //   OnFixedUpdate -> 同步结构 / 处理命令 / Step / 写回 Transform
-    //   OnDestroy     -> 销毁所有 Body，再释放 World
-    //
-    // 结构照抄 XJScriptSystem：公开头不出现任何 Jolt 类型，
-    // Jolt 的一切都在 .cpp 的 Impl 里。
+    // 每个 Play 场景拥有独立的 Manager。System 负责 ECS 同步、固定步调度与接触事件。
     class XJPhysicsSystem final : public XJSystem
     {
         public:
@@ -41,9 +33,8 @@ namespace XJ
             void OnFixedUpdate(float fixedDeltaTime) override;
             void OnDestroy() override;
 
-            // 组件配置变了（改 MotionType/Mass/Shapes/Enabled 等），
-            // 通知物理系统在下一个 fixed step 重建对应 Body。
-            // 直接改组件字段是无法被 EnTT 检测到的，必须显式调用。
+            // 修改质量、形状、角色尺寸等字段后通知下个固定步重建。
+            // 组件增删、Enabled、刚体世界缩放与关节设置由 System 自动检测。
             void MarkPhysicsDirty(XJEntity& entity);
 
             // 传送请求：入队，在下一个 fixed step 的 Step 之前执行。
@@ -68,7 +59,7 @@ namespace XJ
 
             using Statistics = XJPhysicsStatistics;
             void CollectDebugLines(const glm::dvec3& eye, XJPhysicsDebugFrame& frame);
-            static void BuildPreviewWire(XJScene& scene, XJPhysicsDebugFrame& frame);
+            static void BuildPreviewWire(XJScene& scene, XJPhysicsDebugFrame& frame, const XJPhysicsWorldConfig& config = {});
 
             Statistics GetStatistics() const;
 

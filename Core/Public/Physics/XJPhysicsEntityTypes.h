@@ -1,4 +1,5 @@
-#pragma once
+#ifndef XJ_PHYSICS_ENTITY_TYPES_H
+#define XJ_PHYSICS_ENTITY_TYPES_H
 
 #include "ECS/XJUUID.h"
 #include "Physics/XJPhysicsTypes.h"
@@ -93,3 +94,5 @@ namespace XJ
     };
 
 }
+
+#endif

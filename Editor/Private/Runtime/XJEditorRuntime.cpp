@@ -1,7 +1,7 @@
 #include "Runtime/XJEditorRuntime.h"
 #include "Runtime/XJEditorPlayController.h"
 #include "Physics/XJPhysicsSystem.h"
-#include "Services/XJPhysicsLayerSettingsService.h"
+#include "Services/XJPhysicsSettingsService.h"
 
 #include "Asset/XJAssetRegistry.h"
 #include "Asset/Metadata/XJAssetMetadataPath.h"
@@ -186,6 +186,7 @@ namespace XJ
             std::optional<uint64_t> CachedPhysicsPreview;
             std::optional<uint64_t> CachedSceneWire;
             XJEditorProjectConfig Config;
+            XJPhysicsSettings PhysicsSettings;
             // Runtime 按初始化依赖顺序拥有顶层子系统。
             std::unique_ptr<XJEditorRenderResources> Resources;
             std::unique_ptr<XJEditorFrameRenderer> FrameRenderer;
@@ -232,7 +233,7 @@ namespace XJ
                         *Scene,
                         *registry,
                         Resources->GetDefaultTexture(),
-                        Resources->GetDefaultSampler(), Workspace->GetUIState().PhysicsLayers))
+                        Resources->GetDefaultSampler(), PhysicsSettings))
                 {
                     // GamePreview 不再乐观改变状态；失败时显式保持权威 Edit 状态。
                     Workspace->SetMode(XJEditorWorkspaceMode::Edit);
@@ -507,17 +508,17 @@ namespace XJ
             .ConfigPath = mImpl->Config.Paths.UIConfigPath,
             .ProjectResourceRoot = mImpl->Config.Paths.ProjectResourceRoot,
             .ImGuiIniPath = mImpl->Config.Paths.ImGuiIniPath
-        };      
+        };
 
         if (!mImpl->UI->Init(uiInfo))
         {
             spdlog::error(
                 "Editor runtime initialization failed: "
-                "UI host initialization failed.");      
+                "UI host initialization failed.");
 
             Shutdown();
             return false;
-        }   
+        }
         //编辑器UI
         mImpl->Viewports = std::make_unique<XJEditorViewportSystem>();
         XJEditorViewportSystemInitInfo viewportInfo{
@@ -591,10 +592,10 @@ namespace XJ
             Shutdown();
             return false;
         }
-        
-        mImpl->PlayController = std::make_unique<XJEditorPlayController>();
-        mImpl->Workspace->GetUIState().PhysicsLayers = XJPhysicsLayerSettingsService::Load(mImpl->Config.Paths.ProjectResourceRoot);
 
+        mImpl->PlayController = std::make_unique<XJEditorPlayController>();
+        mImpl->PhysicsSettings = XJPhysicsSettingsService::Load(mImpl->Config.Paths.ProjectResourceRoot);
+        mImpl->Workspace->GetUIState().PhysicsLayers = mImpl->PhysicsSettings.World.Layers;
         // Game 窗口 Play/Pause/Stop 按钮回调：只记请求，Update 里统一处理。
         if (mImpl->Viewports && mImpl->Viewports->GetGamePreview())
         {
@@ -609,7 +610,7 @@ namespace XJ
         // 必须等所有当前阶段子系统初始化成功后再置 true。
         mImpl->UIInitialized = true;
         mImpl->Initialized = true;
-        
+
 
         spdlog::info("Editor runtime initialized: " "resources, renderer, workspace, UI, " "viewports and input are ready.");
 
@@ -631,7 +632,7 @@ namespace XJ
             mImpl->Viewports->DetachScene(&scene);
             return false;
         }
-        
+
         mImpl->Scene = &scene;
         return true;
     }
@@ -652,7 +653,7 @@ namespace XJ
         // 先确认销毁的是当前 scene，再解除 viewport 和 workspace 绑定。
         if (mImpl->Viewports)
             mImpl->Viewports->DetachScene(mImpl->Scene);
-        
+
         if (mImpl->Workspace)
             mImpl->Workspace->DetachScene(mImpl->Scene);
 
@@ -700,7 +701,7 @@ namespace XJ
     void XJEditorRuntime::Update(float deltaTime)
     {
         if (!mImpl->Initialized)
-            return; 
+            return;
 
         // UI 先生成请求。
         if (mImpl->UIInitialized && mImpl->UI)
@@ -746,13 +747,26 @@ namespace XJ
             ui.ShowSceneWire = *ui.SceneWireRequest;
             ui.SceneWireRequest.reset();
         }
-        if (ui.PhysicsLayerRequest) {
+        if (ui.PhysicsLayerRequest)
+        {
             const auto edit = *ui.PhysicsLayerRequest;
             ui.PhysicsLayerRequest.reset();
-            auto next = ui.PhysicsLayers;
-            if (mImpl->PlayController->GetState()==XJEditorPlayState::Edit && next.Set(edit.A,edit.B,edit.Enabled)) {
-                if (XJPhysicsLayerSettingsService::Save(mImpl->Config.Paths.ProjectResourceRoot,next)) ui.PhysicsLayers=std::move(next);
-                else spdlog::error("Could not save project physics layers");
+
+            // 先保存完整配置，成功后再更新 UI 和两个预览缓存。
+            auto next = mImpl->PhysicsSettings;
+            if (mImpl->PlayController->GetState() == XJEditorPlayState::Edit &&
+                next.World.Layers.Set(edit.A, edit.B, edit.Enabled))
+            {
+                if (XJPhysicsSettingsService::Save(mImpl->Config.Paths.ProjectResourceRoot, next))
+                {
+                    mImpl->PhysicsSettings = std::move(next);
+                    ui.PhysicsLayers = mImpl->PhysicsSettings.World.Layers;
+                    ++ui.PhysicsPreviewRevision;
+                    mImpl->CachedSceneWire.reset();
+                    mImpl->CachedPhysicsPreview.reset();
+                }
+                else
+                    spdlog::error("Could not save project physics configuration.");
             }
         }
 
@@ -803,7 +817,7 @@ namespace XJ
             if (!ui.ShowSceneWire || !mImpl->Scene) {
                 mImpl->CachedSceneWire.reset(); ui.SceneWire.Lines.clear(); ui.SceneWire.Dropped=0;
             } else if (mImpl->CachedSceneWire != ui.PhysicsPreviewRevision) {
-                XJPhysicsSystem::BuildPreviewWire(*mImpl->Scene,ui.SceneWire);
+                XJPhysicsSystem::BuildPreviewWire(*mImpl->Scene, ui.SceneWire, mImpl->PhysicsSettings.World);
                 mImpl->CachedSceneWire = ui.PhysicsPreviewRevision;
             }
             if (!ui.ShowPhysicsWire || !mImpl->Scene) {
@@ -813,7 +827,7 @@ namespace XJ
                 mImpl->PlayController->GetPhysicsWire(ui.PhysicsWire);
             } else if (mImpl->CachedPhysicsPreview != ui.PhysicsPreviewRevision) {
                 if (ui.ShowSceneWire) ui.PhysicsWire=ui.SceneWire;
-                else XJPhysicsSystem::BuildPreviewWire(*mImpl->Scene,ui.PhysicsWire);
+                else XJPhysicsSystem::BuildPreviewWire(*mImpl->Scene, ui.PhysicsWire, mImpl->PhysicsSettings.World);
                 mImpl->CachedPhysicsPreview = ui.PhysicsPreviewRevision;
             }
         }
@@ -857,12 +871,12 @@ namespace XJ
         input.ScenePreview =
             mImpl->Viewports
                 ? mImpl->Viewports->GetScenePreview()
-                : nullptr;      
+                : nullptr;
 
         input.GamePreview =
             mImpl->Viewports
                 ? mImpl->Viewports->GetGamePreview()
-                : nullptr;      
+                : nullptr;
 
         if (!mImpl->FrameRenderer->RenderFrame(input))
         {
@@ -981,5 +995,5 @@ namespace XJ
         mImpl->PendingPerformance = {};
     }
 
-    
+
 }

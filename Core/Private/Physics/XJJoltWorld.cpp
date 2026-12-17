@@ -753,45 +753,59 @@ namespace XJ
     XJPhysicsResult XJPhysicsWorld::CreateStaticBox(const glm::dvec3& halfExtent,
         const glm::dvec3& position, const glm::dquat& rotation, XJPhysicsBodyId& outBodyId)
     {
-        if (!mImpl || !mImpl->IsReady())
-            return XJPhysicsResult::NotInitialized;
+        XJPhysicsBodyDesc desc;
 
-        const JPH::ShapeRefC shape = XJJoltShapeFactory::CreateBox(halfExtent);
-        if (!shape)
-            return XJPhysicsResult::ShapeCreationFailed;
+        desc.MotionType = XJMotionType::Static;
+        desc.Position = position;
+        desc.Rotation = rotation;
 
-        return mImpl->CreateBody(shape.GetPtr(), position, rotation,
-            XJMotionType::Static, 0.0, outBodyId);
+        XJPhysicsShapeDesc shape;
+        shape.Type = XJColliderShapeType::Box;
+        shape.HalfExtent = halfExtent;
+
+        desc.Shapes.push_back(std::move(shape));
+
+        return CreateBody(desc, outBodyId);
     }
 
     XJPhysicsResult XJPhysicsWorld::CreateDynamicBox(const glm::dvec3& halfExtent,
         const glm::dvec3& position, const glm::dquat& rotation, double mass,
         XJPhysicsBodyId& outBodyId)
     {
-        if (!mImpl || !mImpl->IsReady())
-            return XJPhysicsResult::NotInitialized;
+        XJPhysicsBodyDesc desc;
 
-        const JPH::ShapeRefC shape = XJJoltShapeFactory::CreateBox(halfExtent);
-        if (!shape)
-            return XJPhysicsResult::ShapeCreationFailed;
+        desc.MotionType = XJMotionType::Dynamic;
+        desc.Position = position;
+        desc.Rotation = rotation;
+        desc.Mass = mass;
 
-        return mImpl->CreateBody(shape.GetPtr(), position, rotation,
-            XJMotionType::Dynamic, mass, outBodyId);
+        XJPhysicsShapeDesc shape;
+        shape.Type = XJColliderShapeType::Box;
+        shape.HalfExtent = halfExtent;
+
+        desc.Shapes.push_back(std::move(shape));
+
+        return CreateBody(desc, outBodyId);
     }
 
     XJPhysicsResult XJPhysicsWorld::CreateDynamicSphere(double radius,
         const glm::dvec3& position, const glm::dquat& rotation, double mass,
         XJPhysicsBodyId& outBodyId)
     {
-        if (!mImpl || !mImpl->IsReady())
-            return XJPhysicsResult::NotInitialized;
+        XJPhysicsBodyDesc desc;
 
-        const JPH::ShapeRefC shape = XJJoltShapeFactory::CreateSphere(radius);
-        if (!shape)
-            return XJPhysicsResult::ShapeCreationFailed;
+        desc.MotionType = XJMotionType::Dynamic;
+        desc.Position = position;
+        desc.Rotation = rotation;
+        desc.Mass = mass;
 
-        return mImpl->CreateBody(shape.GetPtr(), position, rotation,
-            XJMotionType::Dynamic, mass, outBodyId);
+        XJPhysicsShapeDesc shape;
+        shape.Type = XJColliderShapeType::Sphere;
+        shape.Radius = radius;
+
+        desc.Shapes.push_back(std::move(shape));
+
+        return CreateBody(desc, outBodyId);
     }
 
 
@@ -980,6 +994,74 @@ namespace XJ
         return true;
     }
 
+    bool XJPhysicsWorld::GetBodyMotionState(XJPhysicsBodyId bodyId, XJPhysicsBodyMotionState& outState) const
+    {
+        if (!mImpl || !mImpl->IsReady() || !bodyId.IsValid())
+            return false;
+
+        const JPH::BodyID id(bodyId.Value);
+        const auto& bodies = mImpl->System->GetBodyInterface();
+        if (!bodies.IsAdded(id))
+            return false;
+
+        JPH::Vec3 linear;
+        JPH::Vec3 angular;
+
+        bodies.GetLinearAndAngularVelocity(id, linear, angular);
+
+        outState.LinearVelocity = ToGlmDVec3(linear);
+        outState.AngularVelocity = ToGlmDVec3(angular);
+        outState.Active = bodies.IsActive(id);
+
+        return true;
+    }
+
+    bool XJPhysicsWorld::SetBodyMotionState(XJPhysicsBodyId bodyId, const XJPhysicsBodyMotionState& state)
+    {
+        if (!mImpl || !mImpl->IsReady() || !bodyId.IsValid())
+        {
+            return false;
+        }
+
+        const auto finite =  [](const glm::dvec3& v)
+        {
+            return std::isfinite(v.x) &&
+                   std::isfinite(v.y) &&
+                   std::isfinite(v.z);
+        };
+
+        if (!finite(state.LinearVelocity) || !finite(state.AngularVelocity))
+        {
+            return false;
+        }
+
+        const JPH::BodyID id(bodyId.Value);
+
+        auto& bodies =
+            mImpl->System->GetBodyInterface();
+
+        if (!bodies.IsAdded(id))
+            return false;
+
+        if (bodies.GetMotionType(id) != JPH::EMotionType::Dynamic)
+        {
+            return false;
+        }
+
+        bodies.SetLinearAndAngularVelocity(
+            id,
+            ToJoltVec3(state.LinearVelocity),
+            ToJoltVec3(state.AngularVelocity));
+
+        if (state.Active)
+            bodies.ActivateBody(id);
+        else
+            bodies.DeactivateBody(id);
+
+        return true;
+    }
+
+
     bool XJPhysicsWorld::IsBodyActive(XJPhysicsBodyId bodyId) const//查询是否激活
     {
         if (!mImpl || !mImpl->IsReady() || !bodyId.IsValid())
@@ -1094,12 +1176,10 @@ namespace XJ
             JPH::Quat::sIdentity(),
             mImpl->System.get());
 
-        mImpl->Characters.emplace(id, Impl::CharacterSlot{
-            std::move(character), float(stepHeight), float(snapToGroundDistance) });
+        mImpl->Characters.emplace(id, Impl::CharacterSlot{std::move(character), float(stepHeight), float(snapToGroundDistance) });
 
         outId = id;
-        spdlog::info("Character created: id={}, radius={}, halfHeight={}",
-            id, radius, halfHeight);
+        spdlog::info("Character created: id={}, radius={}, halfHeight={}", id, radius, halfHeight);
         return XJPhysicsResult::Success;
     }
 

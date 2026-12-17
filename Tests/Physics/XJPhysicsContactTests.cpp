@@ -134,6 +134,29 @@ namespace
         }
     };
 
+    void TestDestroyDuringContactDelivery()
+    {
+        ContactScene scene;
+        Check(scene.Build(1.0f), "build contact deletion scene");
+        bool removed = false;
+        scene.Physics->SetContactEventSink([&](const auto& events)
+        {
+            if (removed || events.empty())
+                return;
+            scene.Scene.DestroyEntity(scene.Box);
+            scene.Box = nullptr;
+            removed = true;
+            Check(scene.Physics->GetStatistics().BodyCount == 2, "callback only schedules removal");
+        });
+        for (int i = 0; i < 120 && !removed; ++i)
+            scene.Physics->OnFixedUpdate(kFixedDeltaTime);
+        Check(removed, "contact callback ran");
+        scene.Physics->OnFixedUpdate(kFixedDeltaTime);
+        Check(scene.Physics->GetStatistics().BodyCount == 1 &&
+            scene.Physics->GetContactEvents().empty(), "next safe point removes body and stale contacts");
+        scene.Teardown();
+    }
+
     // ---- 1. 落地产生 Enter，静止后是 Stay ----
     void TestEnterThenStay()
     {
@@ -427,6 +450,7 @@ static void TestScriptContactInbox()
 int main()
 {
     TestEnterThenStay();
+    TestDestroyDuringContactDelivery();
     TestExitWhenSeparated();
     TestCompoundPartialSeparationKeepsContact();
     TestTransientContactNotDispatched();

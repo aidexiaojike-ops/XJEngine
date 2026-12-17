@@ -30,6 +30,17 @@ namespace XJ
         Clear();
     }
 
+    bool XJSystemScheduler::SetConfig(const XJSystemSchedulerConfig& config)
+    {
+        if (mRunning || mTransitioning || mUpdating || mCreatedSystemCount != 0 ||
+            !IsValidConfig(config))
+            return false;
+
+        mConfig = config;
+        mFixedUpdateAccumulator = 0.0f;
+        return true;
+    }
+
     bool XJSystemScheduler::AddSystem(std::shared_ptr<XJSystem> system, XJSystemPhase phase)
     {
         if (!system || mRunning || mTransitioning)
@@ -312,7 +323,6 @@ namespace XJ
 
     void XJSystemScheduler::Clear() noexcept
     {
-        mUpdateOrder.clear();
         if (mUpdating || mTransitioning)
         {
             spdlog::error("System scheduler Clear rejected " "during callback execution.");
@@ -321,6 +331,7 @@ namespace XJ
 
         Stop();
 
+        mUpdateOrder.clear();
         mSystems.clear();
         mSafePointCallback = {};
         mFixedUpdateAccumulator = 0.0f;

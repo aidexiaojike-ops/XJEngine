@@ -54,6 +54,8 @@ namespace XJ
             void Update(float deltaTime);
             // Stop、删除 Systems、解除 SafePoint。
             void Clear() noexcept;
+            // 仅在停止状态切换项目固定步设置，避免混用上次运行的累积时间。
+            bool SetConfig(const XJSystemSchedulerConfig& config);
             bool SetSafePointCallback(SafePointCallback callback);
 
 

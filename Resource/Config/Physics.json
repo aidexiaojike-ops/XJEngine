@@ -1,0 +1,27 @@
+{
+    "Version": 1,
+    "Backend": "Jolt",
+
+    "World": {
+        "Gravity": [
+            0.0,
+            -9.81,
+            0.0
+        ],
+
+        "MaxBodies": 1024,
+        "MaxBodyPairs": 4096,
+        "MaxContactConstraints": 1024,
+
+        "TempAllocatorSize": 10485760,
+
+        "WorkerThreadCount": 0,
+
+        "MaterialCombine": 0
+    },
+
+    "Simulation": {
+        "FixedDeltaTime": 0.016666666666666666,
+        "MaxFixedStepsPerFrame": 8
+    }
+}

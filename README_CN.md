@@ -114,6 +114,7 @@ cmake -S . -B build -DXJ_VULKAN_DOWNLOAD_TIMEOUT=3600
 | `bin/Resource/Scenes/Default.xjscene` | 默认项目的启动场景 |
 | `bin/Resource/.xj-project-initialized` | 同步项目模板时使用的源文件哈希记录 |
 | `Resource/Config/EditorUI.json` | 编辑器 UI 初始配置的源模板 |
+| `Resource/Config/Physics.json` | 项目物理设置，包括世界参数、固定步长、每帧步数上限和碰撞矩阵 |
 | `Saved/Config/EditorUI.json` | 用户编辑器面板设置 |
 | `Saved/Config/imgui.ini` | 用户窗口停靠布局 |
 
@@ -216,15 +217,27 @@ Git 会忽略 `bin/`。默认启动时保存的脚本、场景和材质都留在
 ### 物理配置与示例
 
 - 在 Edit 模式下，通过 Inspector 添加 **Collider**（默认是盒形）。用 **Add Shape** 添加盒、球或胶囊，组成复合碰撞体；每个形状可单独设置偏移和旋转，同一碰撞体共享传感器标记。选择 **Render Mesh** 可用实体的渲染网格生成碰撞形状：静态或运动学刚体使用三角网格，动态刚体使用凸包近似。只有 Collider 时创建静态刚体；添加 **Rigid Body** 后可配置运动类型、质量、阻尼、重力、摩擦、恢复系数、休眠、CCD 和轴向锁。
-- 在 Collider 的 **Collision Layer** 中选层，也可保留 **Automatic**。在 **Game Preview → Collision Layers → Project collision matrix** 中设置 32 个层之间是否互相碰撞。对称矩阵保存到 [`Resource/Config/PhysicsLayers.json`](Resource/Config/PhysicsLayers.json)，下一次 Play 生效。
+- 在 Collider 的 **Collision Layer** 中选层，也可保留 **Automatic**。在 **Game Preview → Collision Layers → Project collision matrix** 中设置 32 个层之间是否互相碰撞。对称矩阵保存到 [`Resource/Config/Physics.json`](Resource/Config/Physics.json)，下一次 Play 生效。
 - 添加 **Character Controller** 后，可在脚本中调用 `Character.Move` 驱动胶囊角色。角色控制器使用自己的碰撞形状，不能与 Rigid Body 挂在同一个实体上。打开 [`PlayerMove.xjscene`](Resource/Scenes/PlayerMove.xjscene)，进入 Play 并聚焦 **Game Preview**，用 WASD 或方向键移动并推挤动态刚体，参见 [`PlayerPush.xjs`](Resource/Script/PlayerPush.xjs)。
 - 刚体、碰撞体、角色控制器和关节均保存到 `.xjscene`。Play 在克隆场景中模拟，默认固定步频为 60 Hz。每步先运行脚本 `OnFixedUpdate`，物理系统再执行排队命令、步进 Jolt、将位姿写回 Transform 并发布接触事件。Stop 时先销毁脚本系统，再释放物理世界。
 - 在 Scene 或 Game Preview 的 **Display → Collision wireframe** 中查看碰撞形状。Scene Preview 显示编辑场景的形状；Game Preview 在 Play 时显示实时物理形状。Game Preview 的 **Display → Performance stats** 显示刚体总数、活跃数、角色数及最近一次和峰值固定步耗时。
 - 打开 [`SpawnMeshDemo.xjscene`](Resource/Scenes/SpawnMeshDemo.xjscene)，进入 Play，聚焦 **Game Preview** 后点击鼠标左键。[`SpawnMesh.xjs`](Resource/Script/SpawnMesh.xjs) 复制模板实体上直接挂载的 Mesh Renderer 槽，不复制 Model 实例层级，再为生成实体添加动态刚体和盒形碰撞体。可调整 `count`、`interval`、`mass`、`spawnPosition` 与 `halfExtent`。Stop 后丢弃生成的实体。
 
+#### 调整项目物理设置
+
+编辑器启动时从当前项目读取 [Physics.json](Resource/Config/Physics.json)。默认启动使用 `bin/Resource/Config/Physics.json`。手动修改前先关闭编辑器，重启后再进入 Play。场景文件保存各实体的物理组件，同一项目的场景共享下列设置。
+
+| 字段 | 仓库模板与用法 |
+| --- | --- |
+| `World` | 重力为 `[0, -9.81, 0]`。还可设置物理体、碰撞对和接触约束的容量、临时内存字节数、工作线程数与材质合并规则。 |
+| `Simulation` | `FixedDeltaTime` 以秒计，默认约为 1/60。`MaxFixedStepsPerFrame` 默认是 8。脚本与物理共用固定步，超出预算的整步时间会被丢弃。 |
+| `Layers` | 模板省略此项时采用默认矩阵。在 Edit 模式修改层配对后，编辑器原子保存整份配置，保存成功才刷新预览。 |
+
+例如，要以 120 Hz 模拟，可将 `Simulation.FixedDeltaTime` 改成 `0.008333333333333333`。保持每帧 8 步时，单帧最多补算约 67 毫秒。若频繁出现 `Fixed update budget exceeded`，先比较帧耗时与物理固定步耗时。
+
 #### 物理关节
 
-1. 在 Edit 模式选择实体 A，打开 **Inspector → Add Component → Physics Joint**。保持 **Enabled** 勾选，从 **Fixed**（固定）、**Hinge**（铰链）、**Point**（点）或 **Distance**（距离）中选择类型，再通过 **Other entity (B)** 指定另一端。两端都必须处于启用状态，并能在 Play 中创建物理体。只有 Collider、没有 Rigid Body 的实体可以作为静态端点。**Not connected** 表示不创建约束，不是固定到世界。
+1. 在 Edit 模式选择实体 A，打开 **Inspector → Add Component → Physics Joint**。保持 **Enabled** 勾选，从 **Fixed**（固定）、**Hinge**（铰链）、**Point**（点）或 **Distance**（距离）中选择类型，再通过 **Other entity (B)** 指定另一端。两端都必须处于启用状态，并能在 Play 中创建物理体。只有 Collider、没有 Rigid Body 的实体可以作为静态端点，但两端不能同时为静态体。**Not connected** 表示不创建约束，不是固定到世界。
 2. 用 **Local anchor A** 和 **Local anchor B** 设置各自实体局部空间内的锚点。运行时使用两端各自的完整世界变换（含缩放）计算锚点的世界坐标。
 3. **Hinge** 使用 A 局部空间的 **Hinge axis (A)** 和 **Reference direction (A)**，两者都不能为零，也不能平行。Inspector 的限位以度为单位，要求 `-180° ≤ min ≤ 0° ≤ max ≤ 180°`，且 `min < max`。**Distance** 的两端限位各自接受非负值，或用 `-1` 取约束创建时的锚点间距；两端都填非负值时，最小值不能大于最大值。
 4. 保存场景后进入 Play 验证约束。要体验内置示例，打开 [`PlayerMove.xjscene`](Resource/Scenes/PlayerMove.xjscene)，进入 Play 并聚焦 **Game Preview**，按住 **A/D** 或**左右方向键**。[`Door.xjs`](Resource/Script/Door.xjs) 沿世界 Z 轴施力，动态 `Door` 相对静态 `DoorFrame` 绕局部 Y 轴转动，限位为 ±60°。同一组按键也会移动场景里的角色。Stop 会丢弃模拟产生的位姿，回到编辑场景。
@@ -253,7 +266,9 @@ File -> Scanner / Importer -> Asset (CPU) -> Factory -> Render Resource (GPU)
 
 ### 物理
 
-- `XJPhysicsSystem` 将 ECS 接入 Jolt。运行时从 C++ 直接修改 `XJRigidBodyComponent` 或 `XJColliderComponent` 后，调用 `MarkPhysicsDirty` 在下一固定步重建刚体。
+- `XJPhysicsSystem` 负责 ECS 同步，`XJPhysicsManager` 管理每个场景的物理对象，`XJPhysicsFactory` 统一创建。运行时修改质量、形状或角色尺寸后调用 `MarkPhysicsDirty`。系统会在下一固定步自动检测启用状态、刚体世界缩放和关节设置变化。
+- [XJPhysicsDescBuilder](Core/Private/Physics/XJPhysicsDescBuilder.cpp) 从组件和世界变换构建描述。[XJPhysicsManager](Core/Private/Physics/XJPhysicsManager.cpp) 管理 UUID 与运行时对象的映射，通过 [XJPhysicsFactory](Core/Private/Physics/XJPhysicsFactory.cpp) 校验并创建对象。编辑预览使用独立的临时世界。
+- 重建时先准备新物理体。创建或恢复运动状态失败时保留原对象。动态体替换为动态体时继承速度，锁定轴上的速度分量清零。替换成功后重新绑定关联关节。接触回调中删除实体时，下一固定步清理物理体和过期接触。
 - `XJPhysicsQueryService` 提供带层掩码的射线检测、球形扫掠和球形重叠查询。扫掠与射线命中包含实体 UUID、命中点、法线和距离；重叠查询返回去重且排序的 UUID。
 - Core 还提供 C++ 凸包、三角网格和高度场形状。`.xjscene` v5 在 `components.physicsJoint` 下保存 `XJPhysicsJointComponent` 的组件 UUID、目标实体 UUID、启用状态、类型、局部锚点、铰链方向和限位。铰链限位以弧度保存。场景校验拒绝非法配置、自引用和丢失的目标，但允许关节未连接。
 - 在 Edit 模式删除目标实体或其父节点时，仍然存在且指向该子树的关节会断开，Undo 可以恢复连接。Play 克隆若跳过停用的目标，只会断开运行时副本。Play 中，`XJPhysicsSystem` 在两端物理体就绪后创建 Jolt 约束。端点物理体失效、目标引用变化或关节组件被替换时，系统会清理或重新绑定约束。
@@ -429,7 +444,7 @@ ctest --test-dir build -C Release --output-on-failure
 - `XJGizmoTransactionTests` 在无 GPU 环境下直接驱动 Controller/Service 预览事务：取消完整恢复姿态且不产生历史或 dirty；一次缩放拖动提交只创建一条 Undo，Redo 恢复最终缩放；无变化提交保留原有 Redo 链；World 有损缩放保留本地反射符号；负 World 缩放被拒绝且不写历史。
 - `XJOutlineNormalsTests` 验证选中 Mesh 轮廓使用的 CPU 平滑法线生成，包括按位置共享的顶点。
 - `XJPhysicsWorldTests` 无需 GPU 直接驱动 `XJPhysicsWorld`：动态盒体落到静态平面后稳定在预期高度、X/Z 不漂移、最终静止并休眠；反复初始化/关闭可正确复用进程级 Jolt 运行时；非法输入（未初始化即创建、重复初始化、零/负步长、零半长、负质量、零平面法线）会被拒绝。
-- `XJPhysicsSystemTests` 覆盖 ECS 桥接：只有 Collider 的实体自动成为静态刚体；Collider + Dynamic 刚体落到其上并稳定；`Enabled=false` 时不创建刚体，重新标记后创建；只有刚体没有 Collider 会被忽略；混合传感器标志与六轴全锁被拒绝；传送在下一个固定步生效；销毁实体同时移除刚体；反复创建/销毁不残留刚体。
+- `XJPhysicsSystemTests` 覆盖物理创建、双世界隔离、重建失败保护、关节重绑、角色切换、延迟销毁和启动回滚。`XJPhysicsSettingsTests` 验证世界参数、固定步和碰撞层的保存与加载。相关回归测试还验证无效步长不会覆盖上次保存的配置、运行期间拒绝更改调度参数，以及接触回调中删除实体后的清理。
 - `XJPhysicsSerializationTests` 检查物理组件的保存/加载和不含物理组件的旧场景；`XJSystemSchedulerPhaseTests` 检查阶段顺序与生命周期回滚；`XJPhysicsQueryTests` 覆盖层过滤、扫掠与射线检测、重叠查询和复合碰撞体命中去重；`XJPhysicsContactTests` 覆盖实体对接触状态、传感器和脚本收件箱；`XJScriptSystemTests` 还验证 `SpawnMesh.xjs` 可编译。
 - 物理回归还覆盖禁用层对、休眠与唤醒计数、线框采集与清理、角色编辑态线框和角色控制器序列化。Gizmo 回归覆盖不写入编辑器历史的运行时编辑，以及 Undo/Redo 时保留 Scene 相机视角。
 - 关节回归包括 `XJPhysicsSerializationTests` 的 v5 场景保存和加载、`XJPhysicsSystemTests` 的运行时重绑和带初始旋转的门铰链，以及 `XJTransformIntegrationTests` 的目标子树删除和撤销。
