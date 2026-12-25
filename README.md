@@ -20,6 +20,7 @@ XJEngine is an experimental C++20 game engine and editor built on Vulkan and EnT
 
 - [Features](#features)
 - [Quick Start](#quick-start)
+- [Developer guides](Docs/README.md)
 - [Build Configuration](#build-configuration)
 - [Editor Workflow](#editor-workflow)
   - [Import and place GLB models](#import-and-place-glb-models)

@@ -1,0 +1,32 @@
+# XJEngine 开发文档
+
+[English](README.md) | **简体中文**
+
+第一次运行项目，请先按[中文 README](../README_CN.md#快速开始) 配置 Windows 构建环境。这里从具体问题出发，说明编辑器如何保存数据、运行场景和释放资源。
+
+| 想查的问题 | 从哪里读 | 可以动手验证的例子 |
+| --- | --- | --- |
+| 保存了场景，为什么 Git 看不到？模型重载时如何恢复层级？ | [项目目录、资产与场景](SceneAssets_CN.md) | 用 PlayerMove 的句柄核对三个文件 |
+| 点击 Play 后哪份场景在运行？暂停时还会执行什么？ | [Play 生命周期与系统调度](PlayLifecycle_CN.md) | 生成一批实体，再暂停、恢复和停止 |
+| 如何调整重力和固定步？为什么改动没有生效？ | [项目物理配置](SceneAssets_CN.md#项目物理配置) | 对照当前项目的 `Physics.json` 与调度器参数 |
+| 门为什么不转？关节如何找到另一端？ | [物理世界与关节](Physics_CN.md) | 对照 Door、DoorFrame 和碰撞线框 |
+| 材质改色影响了其他对象？缓存为何未命中？ | [渲染资源与材质作用域](RenderResources_CN.md) | 对比两个作用域中的材质实例 |
+| 视口缩放后旧纹理何时释放？ | [Vulkan 资源回收](GPUResourceLifetime_CN.md) | 对照时间线序号和待释放内存 |
+
+## 用一次 Play 串起各个模块
+
+1. **打开场景**。项目注册表把资产句柄映射到源文件，场景实例化器根据快照构建 ECS 实体。先确认当前项目根目录，再检查引用。
+2. **启动模拟**。编辑器从编辑场景生成快照，创建独立运行场景。脚本和物理系统操作这份副本。查运行时状态时，先确认断点拿到的是哪一个场景。
+3. **停止模拟**。调度器停止系统，编辑器释放运行场景。GPU 可能还在使用已提交的绘制资源，回收进度要看设备时间线。
+
+## 运行文档中的测试
+
+以下 PowerShell 命令均从仓库根目录执行。已有构建目录时沿用原生成器。多配置生成器使用 Debug，单配置生成器使用配置阶段选定的构建类型。
+
+```powershell
+cmake -S . -B build -DXJ_BUILD_TESTS=ON
+cmake --build build --config Debug --parallel
+ctest --test-dir build -C Debug --output-on-failure --no-tests=error
+```
+
+各专题末尾提供了筛选命令。测试目标见 [Tests/CMakeLists.txt](../Tests/CMakeLists.txt)。检查输出里的 `Skipped`，尤其是依赖 Vulkan 设备的用例。窗口交互和画面仍需在编辑器内核对。
