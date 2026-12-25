@@ -1,7 +1,5 @@
 #include "Asset/Instantiation/XJSceneInstantiator.h"
-#include "Asset/Importer/XJMaterialImporter.h"
 #include "Asset/XJAssetRegistry.h"
-#include "Asset/Loader/XJMeshAssetLoader.h"
 #include "Asset/Loader/XJScriptAssetLoader.h"
 #include "Asset/XJScriptAsset.h"
 #include "Asset/Loader/XJModelAssetLoader.h"
@@ -19,8 +17,9 @@
 #include "ECS/Component/XJPhysicsJointComponent.h"
 #include "ECS/XJEntity.h"
 #include "ECS/XJScene.h"
-#include "Render/Resource/XJMaterialFactory.h"
-#include "Render/Resource/XJMeshFactory.h"
+#include "Render/Resource/XJRenderResourceManager.h"
+
+
 #include "Render/Resource/XJMesh.h"
 
 #include <spdlog/spdlog.h>
@@ -44,96 +43,15 @@ namespace XJ
             Visited
         };
 
-        std::shared_ptr<XJSurfaceMaterial> CreateMaterialForSlot(const std::vector<XJAssetRef>& materials, uint32_t slotIndex, XJSceneInstantiateContext& ctx)
+        std::shared_ptr<XJSurfaceMaterial> CreateMaterialForSlot(
+            const std::vector<XJAssetRef>& materials, uint32_t slotIndex, XJSceneInstantiateContext& ctx)
         {
-            XJMaterialFactory* factory = XJMaterialFactory::GetInstance();
-
-             // 槽位不存在或引用为空，才允许使用默认材质。
-            if(slotIndex >= materials.size() || !materials[slotIndex].IsValid())
-            {
-                std::shared_ptr<XJSurfaceMaterial> defaultMaterial;
-                if(ctx.MaterialPolicy == XJSceneMaterialPolicy::IsolatedScene)
-                {
-                    if(!ctx.SceneDefaultMaterial)
-                    {
-                        ctx.SceneDefaultMaterial = factory->CreateDefaultMaterial(ctx.DefaultTexture, ctx.DefaultSampler);
-                    }
-                    defaultMaterial = ctx.SceneDefaultMaterial;
-                }
-                else
-                {
-                    defaultMaterial = factory->GetOrCreateDefaultMaterial(ctx.DefaultTexture, ctx.DefaultSampler);
-                }
-
-                return defaultMaterial && defaultMaterial->HasRuntimeParameterBlock()
-                    ? defaultMaterial
-                    : nullptr;
-            }
-
-            const XJAssetRef& materialRef = materials[slotIndex];
-            // 本次 Scene 内先复用已经准备好的实例。
-            auto cached = ctx.SceneMaterialCache.find(materialRef.Handle);
-
-            if(cached != ctx.SceneMaterialCache.end())
-                return cached->second;
-            
-            if(!ctx.Registry)
+            if (!ctx.Resources || ctx.Resources->GetRegistry() != ctx.Registry)
                 return nullptr;
-            
-            auto meta = ctx.Registry->GetMeta(materialRef.Handle);
 
-            if(!meta || meta->Type != XJAssetType::Material)
-            {
-                spdlog::error(
-                    "Material load failed: invalid handle={}.",
-                    materialRef.Handle);
-                return nullptr;
-            }
-
-            auto materialAsset = XJMaterialImporter::ImportMaterial(meta->SourcePath.string());
-
-            if (!materialAsset)
-            {
-                spdlog::error(
-                    "Material load failed: '{}'.",
-                    meta->SourcePath.string());
-                return nullptr;
-            }
-
-            materialAsset->mHandle = meta->Handle;
-            materialAsset->mName = meta->Name;
-            materialAsset->mPath = meta->SourcePath;
-
-
-
-            std::shared_ptr<XJSurfaceMaterial> material;
-
-            if (ctx.MaterialPolicy == XJSceneMaterialPolicy::IsolatedScene)
-            {
-                material = factory->CreateFromAsset(
-                    *materialAsset,
-                    ctx.DefaultTexture,
-                    ctx.DefaultSampler);
-            }
-            else
-            {
-                material = factory->GetOrCreateFromAsset(
-                    *materialAsset,
-                    ctx.DefaultTexture,
-                    ctx.DefaultSampler);
-            }
-        
-            if (!material || !material->HasRuntimeParameterBlock())
-            {
-                spdlog::error(
-                    "Material runtime creation failed: '{}'.",
-                    meta->SourcePath.string());
-                return nullptr;
-            }
-        
-            ctx.SceneMaterialCache[materialRef.Handle] = material;
-            
-            return material;
+            // 仅空槽允许回退到默认材质，显式引用损坏时让验证失败。
+            const auto ref = slotIndex < materials.size() ? materials[slotIndex] : XJAssetRef{};
+            return ctx.Resources->ResolveMaterial(ref, ctx.MaterialScope);
         }
 
         bool HasHierarchyCycleFrom(
@@ -191,8 +109,12 @@ namespace XJ
 
         const XJPreparedModel* PrepareModel(const XJAssetRef& ref, XJSceneInstantiateContext& ctx)
         {
-            if (!ctx.Registry || !ctx.DefaultTexture || !ctx.DefaultSampler ||
-                !ref.IsValid() || ref.Type != XJAssetType::Model ||
+            if (!ctx.Registry ||
+                !ctx.Resources ||
+                !ctx.Resources->IsInitialized() ||
+                ctx.Resources->GetRegistry() != ctx.Registry ||
+                !ref.IsValid() ||
+                ref.Type != XJAssetType::Model ||
                 XJAsset::IsRuntimeHandle(ref.Handle))
             {
                 spdlog::error("Model prepare: invalid reference or incomplete scene context");
@@ -210,15 +132,19 @@ namespace XJ
                 spdlog::error("Cannot inspect model '{}': {}", meta->SourcePath.string(), ec.message());
                 return nullptr;
             }
+            // 手动重导入即使文件时间和大小未变，也必须绕过旧的准备缓存。
+            const auto revision = ctx.Resources->GetAssetRevision(ref.Handle);
             const auto cached = ctx.ModelCache.find(ref.Handle);
             if (cached != ctx.ModelCache.end() && cached->second.SourcePath == meta->SourcePath &&
-                cached->second.SourceTime == sourceTime && cached->second.SourceSize == sourceSize)
+                cached->second.SourceTime == sourceTime && cached->second.SourceSize == sourceSize &&
+                cached->second.Revision == revision)
                 return &cached->second;
         
             XJPreparedModel prepared;
             prepared.SourcePath = meta->SourcePath;
             prepared.SourceTime = sourceTime;
             prepared.SourceSize = sourceSize;
+            prepared.Revision = revision;
             prepared.Asset = XJModelAssetLoader::Load(ref.Handle, *ctx.Registry);
             if (!prepared.Asset)
                 return nullptr;
@@ -236,10 +162,14 @@ namespace XJ
                 }
             }
         
+            const XJResourceSourceStamp source{meta->SourcePath, sourceTime, sourceSize};
             prepared.Meshes.reserve(prepared.Asset->Meshes.size());
             for (const auto& geometry : prepared.Asset->Meshes)
             {
-                auto mesh = XJMeshFactory::CreateFromAsset(*geometry);
+                if (!geometry)
+                    return nullptr;
+                const auto meshIndex = static_cast<uint32_t>(prepared.Meshes.size());
+                auto mesh = ctx.Resources->AcquireModelMesh(ref.Handle, meshIndex, *geometry, source);
                 if (!mesh || !mesh->IsValid() ||
                     mesh->GetSubmeshCount() == 0 || mesh->GetMaterialSlotCount() == 0)
                 {
@@ -476,10 +406,6 @@ namespace XJ
         if (!asset.ValidateJoints())
             return false;
 
-        XJMeshAssetLoadContext meshLoadContext;
-        meshLoadContext.Registry = ctx.Registry;
-        meshLoadContext.MeshCache = &ctx.MeshCache;
-
         for (const auto& entityData : asset.Entities)
         {
             if (!entityData.HasMeshRenderer)
@@ -493,30 +419,19 @@ namespace XJ
                 return false;
             }
 
-            if (!ctx.Registry ||
-                !ctx.DefaultTexture ||
-                !ctx.DefaultSampler)
+            if (!ctx.Registry || !ctx.Resources || !ctx.Resources->IsInitialized() ||
+                ctx.Resources->GetRegistry() != ctx.Registry)
             {
                 spdlog::error(
                     "Scene validation failed: mesh instantiation context is incomplete.");
                 return false;
             }
 
-            auto meshMeta = ctx.Registry->GetMeta(
-                entityData.MeshRenderer.Mesh.Handle);
-
-            if (!meshMeta ||
-                meshMeta->Type != XJAssetType::Mesh)
-            {
-                spdlog::error(
-                    "Scene validation failed: invalid mesh handle={}.",
-                    entityData.MeshRenderer.Mesh.Handle);
-                return false;
-            }
-
-            auto mesh = XJMeshAssetLoader::LoadMesh(
-                entityData.MeshRenderer.Mesh.Handle,
-                meshLoadContext);
+            const auto meshHandle = entityData.MeshRenderer.Mesh.Handle;
+            // Manager 只保存弱引用。验证通过到 ECS 接管期间必须持有同一份网格。
+            auto& mesh = ctx.PreparedMeshes[meshHandle];
+            if (!mesh)
+                mesh = ctx.Resources->AcquireMesh(meshHandle);
 
             if (!mesh ||
                 !mesh->IsValid() ||
@@ -612,8 +527,8 @@ namespace XJ
         XJSceneInstantiateContext preparedContext = *ctx;
         preparedContext.ModelCache.clear();
         preparedContext.EntityMap.clear();
-        preparedContext.SceneMaterialCache.clear();
-        preparedContext.SceneDefaultMaterial.reset();
+        preparedContext.PreparedMeshes.clear();
+        preparedContext.MaterialScope.Clear();
 
         // 必须在清空目标 Scene 之前验证并准备 Mesh/Material。
         if (!ValidateAsset(asset, preparedContext))
@@ -673,6 +588,7 @@ namespace XJ
 
         // EntityMap 只用于本次层级恢复，不能在 Context 中长期保存实体裸指针。
         preparedContext.EntityMap.clear();
+        preparedContext.PreparedMeshes.clear();
         // Scene 和全部资源都成功后，才提交 Context。
         *ctx = std::move(preparedContext);
         return true;
@@ -953,14 +869,11 @@ namespace XJ
         if (!data.MeshRenderer.Mesh.IsValid())
             return false;
 
-        XJMeshAssetLoadContext loadContext;//加载网格资源需要的上下文，包含注册表和缓存等
-        loadContext.Registry = ctx.Registry;
-        loadContext.MeshCache = &ctx.MeshCache;
-        std::shared_ptr<XJMesh> gpuMesh = XJMeshAssetLoader::LoadMesh(data.MeshRenderer.Mesh.Handle, loadContext);
-
-        if (!gpuMesh || !ctx.DefaultTexture || !ctx.DefaultSampler)
+        const auto prepared = ctx.PreparedMeshes.find(data.MeshRenderer.Mesh.Handle);
+        if (prepared == ctx.PreparedMeshes.end() || !prepared->second || !prepared->second->IsValid())
             return false;
 
+        const auto& gpuMesh = prepared->second;
         auto& comp = entity.AddComponent<XJSurfaceMaterialComponent>();
         comp.ClearMeshes();
 

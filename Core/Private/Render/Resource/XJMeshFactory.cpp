@@ -8,7 +8,7 @@
 
 namespace XJ
 {
-    std::shared_ptr<XJMesh>XJMeshFactory::CreateFromAsset(const XJMeshAsset& asset)
+    std::shared_ptr<XJMesh>XJMeshFactory::CreateFromAsset(XJVulkanDevice* device, const XJMeshAsset& asset)
     {
         if (asset.mVertices.empty())
         {
@@ -89,7 +89,7 @@ namespace XJ
 
         try
         {
-            return std::make_shared<XJMesh>(vertices, asset.mIndices, std::move(submeshes));
+            return std::make_shared<XJMesh>(device, vertices, asset.mIndices, std::move(submeshes));
         }
         catch (const std::exception& e)
         {
@@ -98,7 +98,7 @@ namespace XJ
         }//创建 XJMesh 实例，传入转换后的顶点数据和索引数据
     }
 
-    std::shared_ptr<XJMesh> XJMeshFactory::CreateCubeMesh()
+    std::shared_ptr<XJMesh> XJMeshFactory::CreateCubeMesh(XJVulkanDevice* device)
     {
         std::vector<XJVulkanVertex> vertices;
         std::vector<uint32_t> indices;
@@ -135,6 +135,7 @@ namespace XJ
             submeshes.push_back(cubeSubmesh);
 
             return std::make_shared<XJMesh>(
+                device,
                 vertices,
                 indices,
                 std::move(submeshes));

@@ -11,7 +11,6 @@
 #include "Render/XJEditorFrameRenderer.h"
 #include "Workspace/XJEditorWorkspace.h"
 #include "Render/XJEditorRenderResources.h"
-#include "Render/Resource/XJMaterialFactory.h"
 
 #include "Edit/XJGlfwWindow.h"
 #include "Graphic/XJVulkanDevice.h"
@@ -189,6 +188,7 @@ namespace XJ
             XJPhysicsSettings PhysicsSettings;
             // Runtime 按初始化依赖顺序拥有顶层子系统。
             std::unique_ptr<XJEditorRenderResources> Resources;
+            uint32_t ResourceCollectFrame = 0;
             std::unique_ptr<XJEditorFrameRenderer> FrameRenderer;
             std::unique_ptr<XJEditorWorkspace> Workspace;
             std::unique_ptr<XJEditorUIHost> UI;
@@ -232,8 +232,8 @@ namespace XJ
                 if (!registry || !PlayController->Start(
                         *Scene,
                         *registry,
-                        Resources->GetDefaultTexture(),
-                        Resources->GetDefaultSampler(), PhysicsSettings))
+                        Resources->GetManager(),
+                        PhysicsSettings))
                 {
                     // GamePreview 不再乐观改变状态；失败时显式保持权威 Edit 状态。
                     Workspace->SetMode(XJEditorWorkspaceMode::Edit);
@@ -279,6 +279,8 @@ namespace XJ
                 }
 
                 PlayController->Stop();
+                if (Resources && Resources->IsInitialized())
+                    Resources->GetManager().CollectGarbage();
                 if (Workspace)
                     Workspace->SetMode(XJEditorWorkspaceMode::Edit);
                 spdlog::info("Play mode stopped.");
@@ -428,17 +430,6 @@ namespace XJ
 
 #endif
 
-        // 默认纹理和 sampler 是 Workspace/Viewport 创建材质的基础资源。
-        mImpl->Resources = std::make_unique<XJEditorRenderResources>();
-        if (!mImpl->Resources->Init(*mImpl->RenderContext))
-        {
-            spdlog::error(
-                "Editor runtime initialization failed: "
-                "default render resources failed.");
-            Shutdown();
-            return false;
-        }
-
         mImpl->FrameRenderer = std::make_unique<XJEditorFrameRenderer>();
 
         // 当前主 RenderPass 使用 1x MSAA。
@@ -469,10 +460,17 @@ namespace XJ
             return false;
         }
 
-        // Workspace 保存 shared_ptr，Resources 仍是默认资源的根所有者。
-        mImpl->Workspace->SetDefaultResources(
-        mImpl->Resources->GetDefaultTexture(),
-        mImpl->Resources->GetDefaultSampler());
+        // 注册表由 Workspace 持有，资源管理器只能在 Workspace 初始化后绑定它。
+        auto* registry = mImpl->Workspace->GetUIState().AssetRegistry;
+        mImpl->Resources = std::make_unique<XJEditorRenderResources>();
+        const auto defaultShader = mImpl->Config.Paths.ProjectResourceRoot / "Shader" / "Unlit.xjshader";
+        if (!registry || !mImpl->Resources->Init(*mImpl->RenderContext, *registry, defaultShader))
+        {
+            spdlog::error("Editor render resources initialization failed.");
+            Shutdown();
+            return false;
+        }
+        mImpl->Workspace->SetRenderResources(mImpl->Resources->GetManager());
 
         // Migrate the default project's old layout before falling back to templates.
         {
@@ -840,6 +838,12 @@ namespace XJ
 
         if (mImpl->Viewports)
             mImpl->Viewports->Update(deltaTime);
+
+        if (mImpl->Resources && ++mImpl->ResourceCollectFrame >= 300)
+        {
+            mImpl->ResourceCollectFrame = 0;
+            mImpl->Resources->GetManager().CollectGarbage();
+        }
     }
 
     void XJEditorRuntime::EndUI()
@@ -967,12 +971,9 @@ namespace XJ
         if (mImpl->Workspace)
         {
             mImpl->Workspace->Shutdown();
-            // MaterialFactory 保存 registry 裸指针，Workspace 销毁前必须解除。
-            XJMaterialFactory::GetInstance()->ClearCaches();
-            mImpl->Workspace.reset();
+            // Workspace 对象保留到资源管理器解除对注册表的引用。
         }
 
-        // 按初始化依赖的逆序释放：FrameRenderer 先于默认 GPU Resources。
         if (mImpl->FrameRenderer)
         {
             mImpl->FrameRenderer->Shutdown();
@@ -984,6 +985,8 @@ namespace XJ
             mImpl->Resources->Shutdown();
             mImpl->Resources.reset();
         }
+        mImpl->Workspace.reset();
+        mImpl->ResourceCollectFrame = 0;
 
         mImpl->Window = nullptr;
         mImpl->RenderContext = nullptr;

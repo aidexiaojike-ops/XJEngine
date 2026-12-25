@@ -17,9 +17,7 @@ namespace XJ
     class XJEntity;
     class XJMaterial;
     class XJMesh;
-    class XJSampler;
     class XJScene;
-    class XJTexture;
 
     struct XJAssetDragPayload;
     struct XJSceneInstantiateContext;
@@ -32,9 +30,7 @@ namespace XJ
                 const XJAssetDragPayload& payload,
                 XJAssetRegistry& assetRegistry,
                 XJSceneInstantiateContext& instantiateContext,
-                XJEditorUIState& uiState,
-                const std::shared_ptr<XJTexture>& defaultTexture,
-                const std::shared_ptr<XJSampler>& defaultSampler);
+                XJEditorUIState& uiState);
 
         private:
             glm::vec3 CalculateSpawnPositionFromDropRay(

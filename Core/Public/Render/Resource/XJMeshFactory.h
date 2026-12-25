@@ -3,18 +3,30 @@
 
 #include "Asset/XJMeshAsset.h"
 #include "Render/Resource/XJMesh.h"
+
 #include <memory>
-//XJMeshFactory 是 GPU Resource 创建器
+
 namespace XJ
 {
+    class XJVulkanDevice;
+
+
+    // 负责将 CPU MeshAsset 转换成 GPU Mesh。
+    // 工厂不保存资源缓存。
     class XJMeshFactory
     {
         public:
-            static std::shared_ptr<XJMesh> CreateFromAsset(const XJMeshAsset& asset);//// 转换 Vertex（Asset 格式）→ XJVulkanVertex（GPU 格式）
-            static std::shared_ptr<XJMesh> CreateCubeMesh();//自带的cube
-        };
+
+            static std::shared_ptr<XJMesh>
+                CreateFromAsset(
+                    XJVulkanDevice* device,
+                    const XJMeshAsset& asset);
+
+
+            static std::shared_ptr<XJMesh>
+                CreateCubeMesh(
+                    XJVulkanDevice* device);
+    };
 }
-
-
 
 #endif

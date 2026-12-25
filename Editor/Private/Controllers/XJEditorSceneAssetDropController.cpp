@@ -1,6 +1,5 @@
 #include "Controllers/XJEditorSceneAssetDropController.h"
 
-#include "Asset/Loader/XJMeshAssetLoader.h"
 #include "Asset/XJAssetRegistry.h"
 #include "Asset/Instantiation/XJSceneInstantiator.h"
 #include "ECS/XJEntity.h"
@@ -8,7 +7,7 @@
 #include "ECS/Component/Material/XJSurfaceMaterialComponent.h"
 #include "ECS/Component/XJSceneAssetComponents.h"
 #include "ECS/Component/XJTransformComponent.h"
-#include "Render/Resource/XJMaterialFactory.h"
+#include "Render/Resource/XJRenderResourceManager.h"
 #include "UI/XJEditorDragPayload.h"
 #include "UI/XJEditorUIState.h"
 
@@ -26,9 +25,7 @@ namespace XJ
         const XJAssetDragPayload& payload,
         XJAssetRegistry& assetRegistry,
         XJSceneInstantiateContext& instantiateContext,
-        XJEditorUIState& uiState,
-        const std::shared_ptr<XJTexture>& defaultTexture,
-        const std::shared_ptr<XJSampler>& defaultSampler)// 处理从资源浏览器拖放到场景预览的资产，创建对应的实体
+        XJEditorUIState& uiState)
     {
         if (payload.Handle == 0 ||
             (payload.Type != XJAssetType::Model && payload.Type != XJAssetType::Mesh))
@@ -41,12 +38,16 @@ namespace XJ
             return false;
         }
         
+        auto* resources = instantiateContext.Resources;
+        if (!resources || !resources->IsInitialized() || resources->GetRegistry() != &assetRegistry)
+        {
+            spdlog::error("Asset drop requires the current project's render resources.");
+            return false;
+        }
+        instantiateContext.Registry = &assetRegistry;
+
         if (payload.Type == XJAssetType::Model)
         {
-            instantiateContext.Registry = &assetRegistry;
-            instantiateContext.DefaultTexture = defaultTexture;
-            instantiateContext.DefaultSampler = defaultSampler;
-        
             auto* root = XJSceneInstantiator::AppendModelInstance(
                 scene,
                 {payload.Handle, XJAssetType::Model},
@@ -85,12 +86,7 @@ namespace XJ
         auto& meshRef = entity->AddComponent<XJMeshAssetRefComponent>();
         meshRef.Mesh = { payload.Handle, XJAssetType::Mesh };
 
-        XJMeshAssetLoadContext loadContext;
-        loadContext.Registry = &assetRegistry;
-        loadContext.MeshCache = &instantiateContext.MeshCache;
-
-        std::shared_ptr<XJMesh> gpuMesh = XJMeshAssetLoader::LoadMesh(payload.Handle, loadContext);
-
+        auto gpuMesh = resources->AcquireMesh(payload.Handle);
         if (!gpuMesh)
         {
             spdlog::error("Dropped mesh failed to load; entity creation was rolled back: handle=0x{:016X}", payload.Handle);
@@ -98,9 +94,7 @@ namespace XJ
             return false;
         }
 
-        auto material = XJMaterialFactory::GetInstance()->GetOrCreateDefaultMaterial(
-            defaultTexture,
-            defaultSampler);
+        auto material = resources->AcquireDefaultMaterial(instantiateContext.MaterialScope);
         if (!material)
         {
             spdlog::error("Dropped mesh default material creation failed; entity creation was rolled back: handle=0x{:016X}", payload.Handle);

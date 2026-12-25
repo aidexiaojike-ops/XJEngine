@@ -7,6 +7,7 @@
 #include "Graphic/VulkanCommon.h"
 #include "Graphic/XJVulkanQueue.h"
 #include "Graphic/XJGPUResourceLifetimeManager.h"
+#include <thread>
 //逻辑设备
 
 namespace XJ
@@ -67,6 +68,16 @@ namespace XJ
                 return mLifetimeManager;
             }
 
+            bool IsOnRenderThread() const noexcept
+            {
+                return std::this_thread::get_id() == mRenderThreadId;
+            }
+
+            std::thread::id GetRenderThreadId() const noexcept
+            {
+                return mRenderThreadId;
+            }
+
         private:
             void InitializeGraphicsResources();
             void DestroyDevice() noexcept;
@@ -84,6 +95,13 @@ namespace XJ
 
             VkPipelineCache mPipelineCache = VK_NULL_HANDLE;
             XJGPUResourceLifetimeManager mLifetimeManager;
+
+
+            // 当前设备的默认 CommandPool 和 Queue
+            // 由创建该设备的渲染线程使用。
+            //
+            // 第一阶段限制 GPU 资源上传只能在该线程执行。
+            const std::thread::id mRenderThreadId = std::this_thread::get_id();
     }; 
     
 }

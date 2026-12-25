@@ -17,11 +17,10 @@
 #include "ECS/Component/XJCharacterControllerComponent.h"
 #include "ECS/Component/XJPhysicsJointComponent.h"
 
-#include "Asset/Loader/XJMeshAssetLoader.h"
 #include "Asset/XJAssetRegistry.h"
 #include "Asset/Instantiation/XJSceneInstantiator.h"
 //材质
-#include "Render/Resource/XJMaterialFactory.h"
+#include "Render/Resource/XJRenderResourceManager.h"
 #include "Asset/Importer/XJMaterialImporter.h"
 //材质参数
 #include "Asset/Serialization/XJMaterialAssetSerializer.h"
@@ -242,113 +241,67 @@ namespace XJ
             transform.SetLocalTRSEuler({0, 0, 0}, {0, 0, 0}, {1, 1, 1});
         }
 
-        std::shared_ptr<XJSurfaceMaterial> CreateMaterialForSlot(XJEntity& entity, uint32_t slotIndex, XJAssetRegistry& assetRegistry, const std::shared_ptr<XJTexture>& defaultTexture, const std::shared_ptr<XJSampler>& defaultSampler)//创建材质插槽
+        std::shared_ptr<XJSurfaceMaterial> CreateMaterialForSlot(
+            XJEntity& entity, uint32_t slotIndex, XJSceneInstantiateContext& context)
         {
+            XJAssetRef ref;
             if (entity.HasComponent<XJMaterialAssetRefComponent>())
             {
-                const auto& materialRef = entity.GetComponent<XJMaterialAssetRefComponent>();
-
-                if (slotIndex < materialRef.Materials.size())
-                {
-                    const auto& materialAssetRef = materialRef.Materials[slotIndex];
-
-                    if (materialAssetRef.IsValid())
-                    {
-                        auto meta = assetRegistry.GetMeta(materialAssetRef.Handle);
-                        if (meta && meta->Type == XJAssetType::Material)
-                        {
-                            auto materialAsset = XJMaterialImporter::ImportMaterial(meta->SourcePath.string());
-                            if (materialAsset)
-                            {
-                                materialAsset->mHandle = meta->Handle;
-                                materialAsset->mName = meta->Name;
-                                materialAsset->mPath = meta->SourcePath;
-                            
-                                return XJMaterialFactory::GetInstance()->GetOrCreateFromAsset(*materialAsset, defaultTexture, defaultSampler);
-                            }
-                        }
-                    }
-                }
+                const auto& refs = entity.GetComponent<XJMaterialAssetRefComponent>().Materials;
+                if (slotIndex < refs.size())
+                    ref = refs[slotIndex];
             }
-
-            return XJMaterialFactory::GetInstance()->GetOrCreateDefaultMaterial(defaultTexture, defaultSampler);
+            return context.Resources->ResolveMaterial(ref, context.MaterialScope);
         }
 
-        bool RebuildSurfaceMeshRenderData(XJEntity& entity, XJAssetHandle meshAsset, XJAssetRegistry& assetRegistry, XJSceneInstantiateContext& instantiateContext, const std::shared_ptr<XJTexture>& defaultTexture, const std::shared_ptr<XJSampler>& defaultSampler)//设置默认材质
+        bool RebuildSurfaceMeshRenderData(
+            XJEntity& entity, XJAssetHandle meshAsset, XJAssetRegistry& assetRegistry,
+            XJSceneInstantiateContext& context, const std::shared_ptr<XJTexture>& defaultTexture,
+            const std::shared_ptr<XJSampler>& defaultSampler)
         {
-            if (!defaultTexture || !defaultSampler)
+            auto* resources = context.Resources;
+            if (!resources || !resources->IsInitialized() || resources->GetRegistry() != &assetRegistry ||
+                !defaultTexture || !defaultSampler)
                 return false;
 
-            XJMeshAssetLoadContext loadContext;
-            loadContext.Registry = &assetRegistry;
-            loadContext.MeshCache = &instantiateContext.MeshCache;
-
-            std::shared_ptr<XJMesh> gpuMesh = XJMeshAssetLoader::LoadMesh(meshAsset, loadContext);
-            if (!gpuMesh)
+            context.Registry = &assetRegistry;
+            auto gpuMesh = resources->AcquireMesh(meshAsset);
+            if (!gpuMesh || !gpuMesh->IsValid())
                 return false;
-                
+
             const uint32_t submeshCount = gpuMesh->GetSubmeshCount();
-            if(submeshCount == 0)
-                return false;
-
             const uint32_t materialSlotCount = gpuMesh->GetMaterialSlotCount();
-            if (materialSlotCount == 0)
+            if (submeshCount == 0 || materialSlotCount == 0)
                 return false;
 
-            XJMaterialAssetRefComponent* materialRefs =nullptr;
-
-            if (entity.HasComponent<
-                    XJMaterialAssetRefComponent>())
+            // 所有材质都准备好后再更新组件，加载失败时保留原有的绘制数据。
+            std::vector<std::shared_ptr<XJSurfaceMaterial>> prepared;
+            prepared.reserve(submeshCount);
+            for (uint32_t i = 0; i < submeshCount; ++i)
             {
-                materialRefs = &entity.GetComponent<
-                    XJMaterialAssetRefComponent>();
-            }
-            else
-            {
-                materialRefs = &entity.AddComponent<
-                    XJMaterialAssetRefComponent>();
-            }
-
-            // 保留场景中已有材质，缺少的槽使用空引用表示默认材质。
-            // 如果新 Mesh 槽更少，resize 也会删除无效尾部引用。
-            materialRefs->Materials.resize(
-                materialSlotCount);
-            
-            if(entity.HasComponent<XJSurfaceMaterialComponent>())
-            {
-                entity.RemoveComponent<XJSurfaceMaterialComponent>();
-            }
-
-            auto& renderComponent = entity.AddComponent<XJSurfaceMaterialComponent>();
-
-            for (uint32_t submeshIndex = 0; submeshIndex < submeshCount; ++submeshIndex)
-            {
-                const XJSubmesh* submesh = gpuMesh->GetSubmesh(submeshIndex);
-            
-                if (!submesh)
-                    continue;
-            
-                auto material = CreateMaterialForSlot(
-                    entity,
-                    submesh->MaterialSlot,
-                    assetRegistry,
-                    defaultTexture,
-                    defaultSampler);
-                
-                if (!material)
-                {
-                    entity.RemoveComponent<XJSurfaceMaterialComponent>();
-                
+                const auto* submesh = gpuMesh->GetSubmesh(i);
+                if (!submesh || submesh->MaterialSlot >= materialSlotCount)
                     return false;
-                }
-            
-                renderComponent.AddMesh(
-                    gpuMesh,
-                    material,
-                    submeshIndex);
+
+                auto material = CreateMaterialForSlot(entity, submesh->MaterialSlot, context);
+                if (!material)
+                    return false;
+                prepared.push_back(std::move(material));
             }
 
-            return renderComponent.XJGetMeshCount() > 0;
+            auto& refs = entity.HasComponent<XJMaterialAssetRefComponent>()
+                ? entity.GetComponent<XJMaterialAssetRefComponent>()
+                : entity.AddComponent<XJMaterialAssetRefComponent>();
+            refs.Materials.resize(materialSlotCount);
+
+            auto& renderer = entity.HasComponent<XJSurfaceMaterialComponent>()
+                ? entity.GetComponent<XJSurfaceMaterialComponent>()
+                : entity.AddComponent<XJSurfaceMaterialComponent>();
+            renderer.ClearMeshes();
+            for (uint32_t i = 0; i < submeshCount; ++i)
+                renderer.AddMesh(gpuMesh, prepared[i], i);
+
+            return renderer.XJGetMeshCount() == submeshCount;
         }
 
         std::optional<XJEditorEntityView> BuildEntityViewRecursive(XJEntity* entity, const XJEditorSceneService::ShouldExposeEntityCallback& shouldExposeEntity)
@@ -571,6 +524,7 @@ namespace XJ
             XJSurfaceMaterial& runtimeMaterial,
             const std::string& parameterName,
             XJAssetHandle textureHandle,
+            XJRenderResourceManager& resources,
             const std::shared_ptr<XJTexture>& defaultTexture,
             const std::shared_ptr<XJSampler>& defaultSampler)
         {
@@ -587,8 +541,11 @@ namespace XJ
 
                 if (textureHandle != 0)
                 {
-                    texture = XJMaterialFactory::GetInstance()->GetOrLoadTexture(textureHandle, defaultTexture);
-                    enableTexture = texture != nullptr && texture != defaultTexture;
+                    if (auto loaded = resources.AcquireTexture(textureHandle))
+                    {
+                        texture = std::move(loaded);
+                        enableTexture = true;
+                    }
                 }
 
                 // Shader schema uses sampler-name bindings, while the current Unlit path
@@ -1900,8 +1857,8 @@ namespace XJ
                 if (!refs.empty()) material = refs.front();
             }
             instantiateContext.Registry = &assetRegistry;
-            instantiateContext.DefaultTexture = defaultTexture;
-            instantiateContext.DefaultSampler = defaultSampler;
+            if (!instantiateContext.Resources || instantiateContext.Resources->GetRegistry() != &assetRegistry)
+                return false;
             return XJSceneInstantiator::SetModelRenderer(scene, *entity, {meshAsset, meta->Type}, material, instantiateContext);
         }
         if (meta->Type != XJAssetType::Mesh)
@@ -1964,7 +1921,6 @@ namespace XJ
         if (!RebuildSurfaceMeshRenderData(*entity, meshRef.Mesh.Handle, assetRegistry, instantiateContext, defaultTexture, defaultSampler))
         {
             materialRef.Materials[slotIndex] = oldMaterial;
-            RebuildSurfaceMeshRenderData(*entity, meshRef.Mesh.Handle, assetRegistry, instantiateContext, defaultTexture, defaultSampler);
 
             return false;
         }
@@ -2002,7 +1958,6 @@ namespace XJ
         if (!RebuildSurfaceMeshRenderData(*entity, meshRef.Mesh.Handle, assetRegistry, instantiateContext, defaultTexture, defaultSampler))
         {
             materialRef.Materials[slotIndex] = oldMaterial;
-            RebuildSurfaceMeshRenderData(*entity, meshRef.Mesh.Handle, assetRegistry, instantiateContext, defaultTexture, defaultSampler);
 
             return false;
         }
@@ -2013,7 +1968,9 @@ namespace XJ
     bool XJEditorSceneService::SetMaterialParameter( XJScene& scene, XJEditorEntityId entityId, uint32_t slotIndex, XJAssetHandle materialAsset, const std::string& parameterName, const XJEditorMaterialParameterValue& value,
                             XJAssetRegistry& assetRegistry, XJSceneInstantiateContext& instantiateContext, const std::shared_ptr<XJTexture>& defaultTexture, const std::shared_ptr<XJSampler>& defaultSampler)
     {
-        (void)instantiateContext;
+        auto* resources = instantiateContext.Resources;
+        if (!resources || !resources->IsInitialized() || resources->GetRegistry() != &assetRegistry)
+            return false;
  
         if(materialAsset == 0 || parameterName.empty())
             return false;
@@ -2045,7 +2002,7 @@ namespace XJ
         {
             const auto runtimeValue = ToRuntimeMaterialParameterValue(value);
             if (const auto* texture = std::get_if<XJAssetHandle>(&runtimeValue))
-                ApplyRuntimeMaterialTextureParameter(*runtimeMaterial, parameterName, *texture, defaultTexture, defaultSampler);
+                ApplyRuntimeMaterialTextureParameter(*runtimeMaterial, parameterName, *texture, *resources, defaultTexture, defaultSampler);
             else
                 runtimeMaterial->SetParameterValue(parameterName, runtimeValue);
         }
@@ -2055,7 +2012,9 @@ namespace XJ
     bool XJEditorSceneService::ResetMaterialParameter(XJScene& scene, XJEditorEntityId entityId, uint32_t slotIndex, XJAssetHandle materialAsset, const std::string& parameterName,
                             XJAssetRegistry& assetRegistry, XJSceneInstantiateContext& instantiateContext, const std::shared_ptr<XJTexture>& defaultTexture, const std::shared_ptr<XJSampler>& defaultSampler)
     {   
-        (void)instantiateContext;
+        auto* resources = instantiateContext.Resources;
+        if (!resources || !resources->IsInitialized() || resources->GetRegistry() != &assetRegistry)
+            return false;
         
 
         if(materialAsset == 0 || parameterName.empty())
@@ -2099,7 +2058,7 @@ namespace XJ
         if (runtimeMaterial && def)
         {
             if (const auto* texture = std::get_if<XJAssetHandle>(&def->DefaultValue))
-                ApplyRuntimeMaterialTextureParameter(*runtimeMaterial, parameterName, *texture, defaultTexture, defaultSampler);
+                ApplyRuntimeMaterialTextureParameter(*runtimeMaterial, parameterName, *texture, *resources, defaultTexture, defaultSampler);
             else
                 runtimeMaterial->SetParameterValue(parameterName, def->DefaultValue);
         }

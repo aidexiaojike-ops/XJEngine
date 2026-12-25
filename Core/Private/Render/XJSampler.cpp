@@ -1,31 +1,40 @@
 #include "Render/XJSampler.h"
 
-#include "XJApplication.h"
-#include "Render/XJRenderContext.h"
+
 #include "Graphic/XJVulkanTextureSampler.h"
+#include "Graphic/XJVulkanDevice.h"
 
 #include <spdlog/spdlog.h>
 #include <exception>
 
 namespace XJ
 {
-    XJSampler::XJSampler(VkFilter filter, VkSamplerAddressMode addressMode)
+    XJSampler::XJSampler(XJVulkanDevice* device, VkFilter filter, VkSamplerAddressMode addressMode)
     {
-        XJRenderContext* renderContext = XJApplication::XJGetAppContext()->renderContext;
-        XJVulkanDevice* device = renderContext ? renderContext->XJGetDevice() : nullptr;
-        if (!device || !device->IsValid())
+        if (!device ||
+            !device->IsValid() ||
+            !device->IsOnRenderThread())
         {
-            spdlog::error("XJSampler create failed: device is invalid");
+            spdlog::error(
+                "XJSampler invalid device or thread.");
+
             return;
         }
 
         try
         {
-            mTextureSampler = std::make_shared<XJVulkanTextureSampler>(device, filter, addressMode);
+            mTextureSampler =
+                std::make_shared<XJVulkanTextureSampler>(
+                    device,
+                    filter,
+                    addressMode);
         }
         catch (const std::exception& e)
         {
-            spdlog::error("XJSampler create failed: {}", e.what());
+            spdlog::error(
+                "XJSampler creation failed: {}",
+                e.what());
+
             mTextureSampler.reset();
         }
     }

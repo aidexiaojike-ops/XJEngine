@@ -1,5 +1,5 @@
 #include "Workspace/XJEditorWorkspace.h"
-#include "Render/Resource/XJMaterialFactory.h"
+#include "Render/Resource/XJRenderResourceManager.h"
 
 #include "Asset/XJAssetRegistry.h"
 #include "Controllers/XJEditorAssetController.h"
@@ -61,6 +61,7 @@ namespace XJ
             XJAssetHandle DefaultComponentMeshHandle = 0;
 
             XJGizmoInteractionController GizmoInteractionController;
+            XJRenderResourceManager* Resources = nullptr;
     };
 
     XJEditorWorkspace::XJEditorWorkspace()
@@ -172,7 +173,6 @@ namespace XJ
 
         mImpl->UIState.AssetRegistry = &mImpl->AssetRegistry;
 
-        XJMaterialFactory::GetInstance()->SetAssetRegistry(&mImpl->AssetRegistry);
         mImpl->AssetController.SetAssetRegistry(&mImpl->AssetRegistry);
         mImpl->AssetController.SetRegistryPath(mImpl->RegistryPath);
         mImpl->AssetController.SetRootPath(mImpl->ResourceRoot);
@@ -476,6 +476,14 @@ namespace XJ
         
         if (!mImpl)
             return;
+
+        auto& context = mImpl->SceneController.GetInstantiateContext();
+        context.MaterialScope.Clear();
+        context.ModelCache.clear();
+        context.PreparedMeshes.clear();
+        context.Resources = nullptr;
+        context.Registry = nullptr;
+        mImpl->Resources = nullptr;
         mImpl->SceneController.SetDefaultResources(nullptr, nullptr);
         mImpl->UIState.AssetRegistry = nullptr;
         mImpl->ResourceRoot.clear();
@@ -492,15 +500,40 @@ namespace XJ
         mImpl->DefaultTexture.reset();
     }
 
-    void XJEditorWorkspace::SetDefaultResources(std::shared_ptr<XJTexture> texture, std::shared_ptr<XJSampler> sampler)
+    void XJEditorWorkspace::SetRenderResources(XJRenderResourceManager& resources)
     {
-        if (!mImpl)
+        if (!mImpl ||
+            !resources.IsInitialized())
+        {
             return;
+        }
 
-        mImpl->DefaultTexture = std::move(texture);
-        mImpl->DefaultSampler = std::move(sampler);
 
-        mImpl->SceneController.SetDefaultResources(mImpl->DefaultTexture, mImpl->DefaultSampler);
+        mImpl->Resources = &resources;
+
+
+        // 保留已有 Editor Service 的参数接口。
+        mImpl->DefaultTexture =
+            resources.GetDefaultTexture();
+
+        mImpl->DefaultSampler =
+            resources.GetDefaultSampler();
+
+
+        mImpl->SceneController.SetDefaultResources(
+            mImpl->DefaultTexture,
+            mImpl->DefaultSampler);
+
+
+        auto& context =
+            mImpl->SceneController.GetInstantiateContext();
+
+
+        context.Registry =
+            &mImpl->AssetRegistry;
+
+        context.Resources =
+            &resources;
     }
 
     void XJEditorWorkspace::SetSceneHooks(XJEditorWorkspaceSceneHooks hooks)
@@ -557,9 +590,7 @@ namespace XJ
                         mImpl->AssetRegistry,
                         mImpl->SceneController
                             .GetInstantiateContext(),
-                        mImpl->UIState,
-                        mImpl->DefaultTexture,
-                        mImpl->DefaultSampler);
+                        mImpl->UIState);
             });
     }
 

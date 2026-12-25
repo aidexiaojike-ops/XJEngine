@@ -4,10 +4,6 @@
 #include "Render/Material/XJSurfaceMaterialBindingUtils.h"
 
 #include "Asset/Serialization/XJShaderAssetSerializer.h"
-#include "Asset/XJAssetRegistry.h"
-#include "Asset/Importer/XJTextureImporter.h"
-#include "Render/Resource/XJTextureFactory.h"
-
 #include <spdlog/spdlog.h>
 #include <algorithm>
 
@@ -29,21 +25,6 @@ namespace XJ
                 const glm::vec3& v = std::get<glm::vec3>(*value);
                 return glm::vec4(v, fallback.w);
             }
-
-            return fallback;
-        }
-
-        float ReadFloatParameter(const XJMaterialAsset& asset, const std::string& name, float fallback)
-        {
-            const XJMaterialParameterValue* value = asset.FindParameter(name);
-            if (!value)
-                return fallback;
-
-            if (std::holds_alternative<float>(*value))
-                return std::get<float>(*value);
-
-            if (std::holds_alternative<int>(*value))
-                return static_cast<float>(std::get<int>(*value));
 
             return fallback;
         }
@@ -200,64 +181,6 @@ namespace XJ
     }
 
 
-    std::shared_ptr<XJTexture> XJMaterialFactory::GetOrLoadTexture(XJAssetHandle handle, const std::shared_ptr<XJTexture>& fallback)
-    {
-        if (handle == 0)
-            return fallback;
-
-        XJAssetRegistry* registry = nullptr;
-        {
-            std::scoped_lock lock(mMutex);
-            
-            auto cacheIt = mTextureCache.find(handle);
-            if (cacheIt != mTextureCache.end())
-            {
-                if (auto texture = cacheIt->second.lock())
-                    return texture;
-
-                mTextureCache.erase(cacheIt);
-            } 
-
-            registry = mAssetRegistry;
-        }
-
-       
-        if (!registry)
-        {
-            spdlog::warn("Texture load fallback: material factory has no asset registry, handle={}", handle);
-            return fallback;
-        }
-
-        auto meta = registry->GetMeta(handle);
-        if (!meta || meta->Type != XJAssetType::Texture)
-        {
-            spdlog::warn("Texture load fallback: invalid texture handle={}", handle);
-            return fallback;
-        }
-
-        auto textureAsset = XJTextureImporter::ImportTexture(meta->SourcePath.string());
-        if (!textureAsset)
-        {
-            spdlog::warn("Texture load fallback: failed to import texture: {}", meta->SourcePath.string());
-            return fallback;
-        }
-
-        auto texture = XJTextureFactory::CreateTextureFromAsset(*textureAsset);
-        if (!texture)
-        {
-            spdlog::warn("Texture load fallback: failed to create runtime texture: {}", meta->SourcePath.string());
-            return fallback;
-        }
-
-        {
-            std::scoped_lock lock(mMutex);
-            mTextureCache[handle] = texture;
-        }
-        return texture;
-    }
-
-
-
     void XJMaterialFactory::ApplyTextureBindings(XJSurfaceMaterial& material, const XJMaterialAsset& asset, const std::shared_ptr<XJTexture>& defaultTexture, const std::shared_ptr<XJSampler>& defaultSampler)
     {
         if (!defaultTexture || !defaultSampler)
@@ -295,7 +218,8 @@ namespace XJ
                 continue;
             }       
 
-            std::shared_ptr<XJTexture> texture = GetOrLoadTexture(textureHandle, defaultTexture);
+            // 由项目的资源管理器解析贴图，失败时仍为反射出的描述符绑定占位纹理。
+            auto texture = mTextureResolver ? mTextureResolver(textureHandle) : nullptr;
             const bool loadedRealTexture = texture != nullptr && texture != defaultTexture;     
 
             if (!loadedRealTexture)
@@ -331,188 +255,51 @@ namespace XJ
     }
 
 
-    std::shared_ptr<XJSurfaceMaterial> XJMaterialFactory::CreateFromAsset(const XJMaterialAsset& asset,
-                                    const std::shared_ptr<XJTexture>& defaultTex,
-                                    const std::shared_ptr<XJSampler>& defaultSampler)
-    {
-        auto kMat = CreateMaterial<XJSurfaceMaterial>();
-
-        const bool runtimeReady = BuildRuntimeMaterialData(asset, *kMat);
-
-        // PBR BaseColor -> Unlit base color
-        glm::vec4 baseColor = ReadVec4Parameter(asset, "BaseColor", asset.BaseColorFactor);
-        // XJAssetHandle albedoTexture = ReadTextureParameter(asset, "AlbedoTexture", asset.AlbedoTexture);
-        spdlog::debug(
-                    "CreateFromAsset BaseColor: material='{}', rgba=({}, {}, {}, {}), index={}",
-                    asset.mPath.string(),
-                    baseColor.r,
-                    baseColor.g,
-                    baseColor.b,
-                    baseColor.a,
-                    kMat->GetIndex());
-        if (runtimeReady)
-        {
-            kMat->SetParameterValue("BaseColor", baseColor);
-        }
-        else
-        {
-            spdlog::warn("CreateFromAsset produced material without runtime parameter block: {}", asset.mPath.string());
-        }
-         // Albedo 贴图 → TextureViewA
-        ApplyTextureBindings(*kMat, asset, defaultTex, defaultSampler);
-    
-        return kMat;
-        
-    }
-
-    std::shared_ptr<XJSurfaceMaterial> XJMaterialFactory::CreateDefaultMaterial(
-                const std::shared_ptr<XJTexture>& defaultTexture,
-                const std::shared_ptr<XJSampler>& defaultSampler)
-    {
-        auto mat = CreateMaterial<XJSurfaceMaterial>();
-
-        XJMaterialAsset asset;
-        asset.Version = 2;
-        asset.ShaderPath = "Resource/Shader/Unlit.xjshader";
-        asset.Parameters["BaseColor"] = glm::vec4(0.8f, 0.6f, 0.2f, 1.0f);
-        asset.Parameters["AlbedoTexture"] = static_cast<XJAssetHandle>(0);
-        
-        const bool runtimeReady = BuildRuntimeMaterialData(asset, *mat);
-        if (runtimeReady)
-        {
-            mat->SetParameterValue("BaseColor", glm::vec4(0.8f, 0.6f, 0.2f, 1.0f));
-        }
-        else
-        {
-            spdlog::warn("CreateDefaultMaterial produced material without runtime parameter block.");
-        }
-    
-        ApplyTextureBindings(*mat, asset, defaultTexture, defaultSampler);
-    
-        return mat;
-    }
-
-    std::shared_ptr<XJSurfaceMaterial> XJMaterialFactory::GetOrCreateDefaultMaterial(
+    std::shared_ptr<XJSurfaceMaterial> XJMaterialFactory::CreateFromAsset(
+        const XJMaterialAsset& asset,
         const std::shared_ptr<XJTexture>& defaultTexture,
         const std::shared_ptr<XJSampler>& defaultSampler)
     {
-        const uint64_t textureKey = reinterpret_cast<uintptr_t>(defaultTexture.get());
-        const uint64_t samplerKey = reinterpret_cast<uintptr_t>(defaultSampler.get());
-        const uint64_t cacheKey = (textureKey << 1) ^ (samplerKey << 33) ^ samplerKey;
-
+        if (!defaultTexture || !defaultSampler)
         {
-            std::scoped_lock lock(mMutex);
-
-            auto cacheIt = mDefaultMaterialCache.find(cacheKey);
-            if (cacheIt != mDefaultMaterialCache.end())
-            {
-                if (auto material = cacheIt->second.lock())
-                    return material;
-
-                mDefaultMaterialCache.erase(cacheIt);
-            }
+            spdlog::error("Material creation requires fallback resources.");
+            return nullptr;
         }
 
-        auto material = CreateDefaultMaterial(defaultTexture, defaultSampler);
-        if (material)
+        // 统一分配上传槽位和实例 ID，失败的材质不会进入场景作用域。
+        auto material = CreateMaterial<XJSurfaceMaterial>();
+        if (!BuildRuntimeMaterialData(asset, *material) || !material->HasRuntimeParameterBlock())
         {
-            std::scoped_lock lock(mMutex);
-            // Default materials are shared fallback resources. They must not be
-            // edited as asset-backed materials or used for per-entity overrides.
-            mDefaultMaterialCache[cacheKey] = material;
+            spdlog::error("Material runtime build failed: {}", asset.mPath.string());
+            return nullptr;
         }
 
+        material->SetParameterValue("BaseColor", ReadVec4Parameter(asset, "BaseColor", asset.BaseColorFactor));
+        ApplyTextureBindings(*material, asset, defaultTexture, defaultSampler);
         return material;
     }
 
-    std::shared_ptr<XJSurfaceMaterial> XJMaterialFactory::GetOrCreateFromAsset(
-        const XJMaterialAsset& asset,
-        const std::shared_ptr<XJTexture>& defaultTex,
-        const std::shared_ptr<XJSampler>& defaultSampler)
+    std::shared_ptr<XJSurfaceMaterial> XJMaterialFactory::CreateDefaultMaterial(
+        const std::shared_ptr<XJTexture>& defaultTexture,
+        const std::shared_ptr<XJSampler>& defaultSampler,
+        const std::filesystem::path& shaderPath)
     {
-        if (asset.mHandle != 0)
-        {
-            std::scoped_lock lock(mMutex);
-
-            auto cacheIt = mMaterialAssetCache.find(asset.mHandle);
-            if (cacheIt != mMaterialAssetCache.end())
-            {
-                if (auto material = cacheIt->second.lock())
-                    return material;
-
-                mMaterialAssetCache.erase(cacheIt);
-            }
-        }
-
-        auto material = CreateFromAsset(asset, defaultTex, defaultSampler);
-        if (asset.mHandle != 0 && material)
-        {
-            std::scoped_lock lock(mMutex);
-            // Materials loaded from the same asset share runtime state. Per-entity
-            // overrides should create a copied material instead of using this cache.
-            mMaterialAssetCache[asset.mHandle] = material;
-        }
-
-        return material;
-    }
-
-    void XJMaterialFactory::InvalidateMaterialAsset(XJAssetHandle handle)
-    {
-        if (handle == 0)
-            return;
-
-        std::scoped_lock lock(mMutex);
-        mMaterialAssetCache.erase(handle);
+        XJMaterialAsset asset;
+        asset.Version = 2;
+        asset.ShaderPath = shaderPath;
+        asset.Parameters["BaseColor"] = glm::vec4(0.8f, 0.6f, 0.2f, 1.0f);
+        asset.Parameters["AlbedoTexture"] = XJAssetHandle{0};
+        return CreateFromAsset(asset, defaultTexture, defaultSampler);
     }
 
     void XJMaterialFactory::ClearExpiredMaterials()
     {
         std::scoped_lock lock(mMutex);
-
-        for (auto& [typeIndex, materialList] : mMaterials)
-        {
-            while (!materialList.empty() && materialList.back().expired())
-                materialList.pop_back();
-        }
-
-        for (auto it = mMaterialAssetCache.begin(); it != mMaterialAssetCache.end();)
-        {
-            if (it->second.expired())
-                it = mMaterialAssetCache.erase(it);
-            else
-                ++it;
-        }
-
-        for (auto it = mDefaultMaterialCache.begin(); it != mDefaultMaterialCache.end();)
-        {
-            if (it->second.expired())
-                it = mDefaultMaterialCache.erase(it);
-            else
-                ++it;
-        }
-    }
-
-    void XJMaterialFactory::ClearCaches()
-    {
-        std::scoped_lock lock(mMutex);
-
         for (auto& [type, materials] : mMaterials)
         {
+            // 只收缩尾部。中间空槽由 CreateMaterial 复用，存活材质的索引不能移动。
             while (!materials.empty() && materials.back().expired())
                 materials.pop_back();
         }
-
-        for (auto it = mTextureCache.begin(); it != mTextureCache.end();)
-        {
-            if (it->second.expired())
-                it = mTextureCache.erase(it);
-            else
-                ++it;
-        }
-
-        mMaterialAssetCache.clear();
-        mDefaultMaterialCache.clear();
-
-        mAssetRegistry = nullptr;
     }
 }

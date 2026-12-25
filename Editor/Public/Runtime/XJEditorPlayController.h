@@ -15,8 +15,7 @@ namespace XJ
     class XJEntity;
     class XJScene;
     class XJSystem;
-    class XJTexture;
-    class XJSampler;
+    class XJRenderResourceManager;
     struct XJInputState;
 
     class XJEditorPlayController
@@ -33,8 +32,7 @@ namespace XJ
             bool Start(
                 const XJScene& editorScene,
                 XJAssetRegistry& registry,
-                const std::shared_ptr<XJTexture>& defaultTexture,
-                const std::shared_ptr<XJSampler>& defaultSampler,
+                XJRenderResourceManager& resources,
                 const XJPhysicsSettings& physicsSettings = {});
             XJPhysicsStatistics GetPhysicsStatistics() const;
             void GetPhysicsWire(XJPhysicsDebugFrame& frame) const;

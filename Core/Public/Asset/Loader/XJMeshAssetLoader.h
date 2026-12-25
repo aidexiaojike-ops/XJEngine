@@ -8,13 +8,12 @@
 
 namespace XJ
 {
-    class XJAssetRegistry;
     class XJMesh;
+    class XJRenderResourceManager;
 
     struct XJMeshAssetLoadContext//加载网格资产时的上下文信息
     {
-        XJAssetRegistry* Registry = nullptr;
-        std::unordered_map<XJAssetHandle, std::shared_ptr<XJMesh>>* MeshCache = nullptr;
+        XJRenderResourceManager* Resources = nullptr;
     };
 
     class XJMeshAssetLoader

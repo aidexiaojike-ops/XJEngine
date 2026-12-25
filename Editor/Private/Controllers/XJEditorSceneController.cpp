@@ -6,7 +6,7 @@
 #include "Asset/Serialization/XJSceneAssetSerializer.h"
 #include "Asset/XJAssetRegistry.h"
 #include "ECS/XJScene.h"
-#include "Render/Resource/XJMaterialFactory.h"
+#include "Render/Resource/XJRenderResourceManager.h"
 #include "Services/XJEditorSceneService.h"
 #include "UI/XJEditorUIState.h"
 
@@ -628,7 +628,12 @@ namespace XJ
             if (!XJMaterialAssetSerializer::SaveToFile(*materialSnapshot.Asset, materialSnapshot.Path))
                 return false;
 
-            XJMaterialFactory::GetInstance()->InvalidateMaterialAsset(materialSnapshot.Handle);
+            if (mInstantiateContext.Resources)
+            {
+                mInstantiateContext.Resources->InvalidateAsset(materialSnapshot.Handle);
+            }
+
+            mInstantiateContext.MaterialScope.Invalidate(materialSnapshot.Handle);
             XJEditorSceneService::InvalidateMaterialInspectorCache(materialSnapshot.Handle);
         }
         // / 重建场景前解除视口引用
@@ -1357,9 +1362,15 @@ namespace XJ
 
         XJSceneInstantiateContext nextContext;
         nextContext.Registry = mAssetRegistry;
-        nextContext.SourceScene = { sceneHandle, XJAssetType::Scene };
-        nextContext.DefaultTexture = mDefaultTexture;
-        nextContext.DefaultSampler = mDefaultSampler;
+
+        // 新场景复用同一个 GPU ResourceManager。
+        nextContext.Resources = mInstantiateContext.Resources;
+
+        nextContext.SourceScene = {
+            sceneHandle,
+            XJAssetType::Scene
+        };
+
 
         // EntityMap 仅供实例化过程使用。开始潜在的 Scene 替换前，先清除旧裸指针。
         mInstantiateContext.EntityMap.clear();
@@ -1389,17 +1400,31 @@ namespace XJ
 
     void XJEditorSceneController::ClearSceneReferences()
     {
-        ClearHistory();
-        mScene = nullptr;
-        mSceneAsset.reset();
-        mInstantiateContext = {};
-        mSceneDirty = false;
-        mHistoryMutationOccurred = false;
+       ClearHistory();
+
+       mScene = nullptr;
+       mSceneAsset.reset();
+
+       // 保存宿主提供的长期依赖。
+       auto* resources = mInstantiateContext.Resources;
+
+       // 清理当前场景的临时缓存、模型和材质实例。
+       mInstantiateContext = {};
+
+       // 普通场景切换仍然使用同一个资源管理器。
+       mInstantiateContext.Resources = resources;
+       mInstantiateContext.Registry = mAssetRegistry;
+
+       mSceneDirty = false;
+       mHistoryMutationOccurred = false;
+
     }
 
     void XJEditorSceneController::ClearRuntimeReferences()
     {
         ClearSceneReferences();
+        mInstantiateContext.Resources = nullptr;
+        mInstantiateContext.Registry = nullptr;
 
         mDefaultTexture.reset();
         mDefaultSampler.reset();

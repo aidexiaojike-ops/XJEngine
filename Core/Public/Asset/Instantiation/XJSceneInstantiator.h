@@ -3,6 +3,7 @@
 
 #include "Asset/XJSceneAsset.h"
 #include "Asset/Loader/XJScriptAssetLoader.h"
+#include "Render/Resource/XJMaterialScope.h"
 #include <memory>
 #include <unordered_map>
 #include <vector>
@@ -17,45 +18,86 @@ namespace XJ
     class XJSampler;
     class XJSurfaceMaterial;
     class XJModelAsset;
-
-    enum class XJSceneMaterialPolicy
-    {
-        // 编辑场景可以复用全局资产材质缓存。
-        SharedAsset,
-        // RuntimeScene 只共享纹理等资源，材质参数实例独立。
-        IsolatedScene
-    };
+    class XJRenderResourceManager;
 
     struct XJPreparedModel//预加载的模型资源，包含模型资产和其 GPU 网格
     {
         std::filesystem::path SourcePath;
         std::filesystem::file_time_type SourceTime{};
-        std::uintmax_t SourceSize{};
+        std::uintmax_t SourceSize = 0;
+
+
+        // Manager 主动失效版本号。
+        uint64_t Revision = 0;
+
+
         std::shared_ptr<const XJModelAsset> Asset;
-        // 与 Asset->Meshes 一一对应。同一模型的所有实例共享这些 GPU 网格。
-        std::vector<std::shared_ptr<XJMesh>> Meshes;
+
+
+        // 保证模型验证和 ECS 创建期间，
+        // 对应的 GPU Mesh 不会提前释放。
+        std::vector<
+            std::shared_ptr<XJMesh>
+        > Meshes;
     };
 
 
     struct XJSceneInstantiateContext//场景实例化上下文，包含加载场景时需要的各种资源和缓存
     {
-        XJAssetRegistry* Registry = nullptr;//列表
-        XJAssetRef SourceScene;//序列
-        std::shared_ptr<XJTexture> DefaultTexture;
-        std::shared_ptr<XJSampler> DefaultSampler;
-        std::unordered_map<XJAssetHandle, std::shared_ptr<XJMesh>> MeshCache;
-        std::unordered_map<XJAssetHandle, XJPreparedModel> ModelCache;
-        std::unordered_map<XJUUID, XJEntity*> EntityMap;
+        // CPU 资产注册表。
+        // 当前脚本、模型等加载逻辑仍然需要。
+        XJAssetRegistry* Registry = nullptr;
 
-        XJSceneMaterialPolicy MaterialPolicy = XJSceneMaterialPolicy::SharedAsset;
-        // Instantiate 返回 false 时，调用方据此判断是否需要恢复旧 Scene。
+
+        // 统一渲染资源管理器。
+        XJRenderResourceManager* Resources = nullptr;
+
+
+        // 当前场景资产引用。
+        XJAssetRef SourceScene;
+
+
+        // 当前场景独立的材质实例作用域。
+        XJMaterialScope MaterialScope;
+
+
+        // 模型准备缓存。
+        std::unordered_map<
+            XJAssetHandle,
+            XJPreparedModel
+        > ModelCache;
+
+
+        // 验证期间临时持有普通 GPU Mesh。
+        //
+        // 当 Instantiate 成功并由 ECS 接管后清空。
+        std::unordered_map<
+            XJAssetHandle,
+            std::shared_ptr<XJMesh>
+        > PreparedMeshes;
+
+
+        // 场景实例化期间的实体映射。
+        std::unordered_map<
+            XJUUID,
+            XJEntity*
+        > EntityMap;
+
+
+        // 脚本资源缓存。
+        std::unordered_map<
+            XJAssetHandle,
+            XJScriptAssetCacheEntry
+        > ScriptCache;
+
+
+        // 标记实例化是否已经修改目标场景。
         bool TargetSceneModified = false;
-        // Play clone 开启；编辑场景加载允许保留编译失败脚本供用户修复。
+
+
+        // Play 时需要提前编译脚本。
         bool RequireCompiledScripts = false;
-        // 仅属于本次实例化 Scene，不进入全局材质缓存。
-        std::unordered_map<XJAssetHandle, std::shared_ptr<XJSurfaceMaterial>> SceneMaterialCache;
-        std::unordered_map<XJAssetHandle, XJScriptAssetCacheEntry> ScriptCache;
-        std::shared_ptr<XJSurfaceMaterial> SceneDefaultMaterial;
+
     };
 
     class XJSceneInstantiator

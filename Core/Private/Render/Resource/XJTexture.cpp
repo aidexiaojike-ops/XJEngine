@@ -3,31 +3,74 @@
 #include "Graphic/XJVulkanImage.h"
 #include "Graphic/XJVulkanImageView.h"
 #include "Graphic/XJVulkanDevice.h"
-#include "Render/XJRenderContext.h"
-#include "XJApplication.h"
+
 #include <spdlog/spdlog.h>
 #include "Asset/Importer/XJTextureImporter.h"
 
 #include <thread>
+#include <limits>
 
 namespace XJ
 {
-    XJTexture::XJTexture(uint32_t width, uint32_t height, RGBAColor *pixels) : mWidth(width), mHeight(height) 
-    {   
-        // 设置纹理的格式为 VK_FORMAT_R8G8B8A8_UNORM（标准 RGBA 格式）
-        mFormat = VK_FORMAT_R8G8B8A8_UNORM;//mipmap
-        if (mWidth == 0 || mHeight == 0 || !pixels)
+    XJTexture::XJTexture(XJVulkanDevice* device, uint32_t width, uint32_t height, const void* pixels, VkFormat format)
+    : mFormat(format),  mWidth(width),  mHeight(height)
+    {
+        if (!device ||
+            !device->IsValid() ||
+            !device->IsOnRenderThread())
         {
             spdlog::error(
-                "XJTexture create failed: invalid input, width={}, height={}, pixels={}",
-                mWidth,
-                mHeight,
-                static_cast<const void*>(pixels));
+                "XJTexture creation requires a valid "
+                "render-thread device.");
+
             return;
         }
-        const size_t size = sizeof(RGBAColor) * static_cast<size_t>(mWidth) * static_cast<size_t>(mHeight);
-        CreateImage(size, pixels);
-        
+
+        if (mWidth == 0 ||
+            mHeight == 0 ||
+            !pixels)
+        {
+            spdlog::error(
+                "XJTexture invalid input: {}x{}",
+                mWidth,
+                mHeight);
+
+            return;
+        }
+
+        // 当前 TextureAsset 的像素布局固定为 RGBA8。
+        // 其他格式需要独立处理像素大小和上传方式。
+        if (mFormat != VK_FORMAT_R8G8B8A8_UNORM &&
+            mFormat != VK_FORMAT_R8G8B8A8_SRGB)
+        {
+            spdlog::error(
+                "Unsupported texture format: {}",
+                static_cast<int>(mFormat));
+
+            return;
+        }
+
+        constexpr size_t bytesPerPixel = 4;
+
+        const size_t maxSize =
+            (std::numeric_limits<size_t>::max)();
+
+        // 防止 width * height * 4 溢出。
+        if (static_cast<size_t>(mWidth) >
+            maxSize / bytesPerPixel / mHeight)
+        {
+            spdlog::error(
+                "Texture size overflow.");
+
+            return;
+        }
+
+        const size_t size =
+            static_cast<size_t>(mWidth) *
+            static_cast<size_t>(mHeight) *
+            bytesPerPixel;
+
+        CreateImage(device, size, pixels);
     }
     XJTexture::~XJTexture()
     {
@@ -47,41 +90,27 @@ namespace XJ
                mImageView->XJGetImageView() != VK_NULL_HANDLE;
     }
 
-    void XJTexture::CreateImage(size_t size, void *data) 
+    void XJTexture::CreateImage(XJVulkanDevice* kDevice, size_t size, const void* data)
     {
+        if (!kDevice ||
+            !kDevice->IsValid() ||
+            !kDevice->IsOnRenderThread() ||
+            size == 0 ||
+            !data)
+        {
+            spdlog::error(
+                "XJTexture::CreateImage invalid input.");
+
+            return;
+        }
+
+        // 后面继续使用现有的图像创建代码。
         if (size == 0 || !data)
         {
             spdlog::error("XJTexture::CreateImage failed: invalid pixel data.");
             return;
         }
 
-        XJAppContext* appContext = XJApplication::XJGetAppContext();
-        if (!appContext)
-        {
-            spdlog::error("XJTexture::CreateImage failed: app context is null");
-            return;
-        }
-
-        // 当前实现使用 XJVulkanDevice 默认 command pool/queue 上传纹理。
-        // Vulkan command pool 和 queue 需要外部同步，所以 GPU 纹理创建必须在渲染线程执行。
-        if (appContext->renderThreadId != std::thread::id{} &&
-            appContext->renderThreadId != std::this_thread::get_id())
-        {
-            spdlog::error("XJTexture::CreateImage failed: texture GPU upload must run on render thread.");
-            return;
-        }
-
-        // 线程约束：当前实现使用 XJVulkanDevice 的默认 command pool/queue 上传纹理。
-        // Vulkan command pool 和 queue 需要外部同步，所以运行时纹理创建必须在渲染线程执行。
-        // 真正的多线程资源加载应改成：工作线程只解析文件，GPU image/buffer 创建投递到渲染线程执行。
-        XJ::XJRenderContext *kRenderCxt = appContext->renderContext;
-        if (!kRenderCxt)
-        {
-            spdlog::error("XJTexture::CreateImage failed: render context is null");
-            return;
-        }
-
-        XJ::XJVulkanDevice *kDevice = kRenderCxt->XJGetDevice();
         if (!kDevice || !kDevice->IsValid())
         {
             spdlog::error("XJTexture::CreateImage failed: device is invalid");

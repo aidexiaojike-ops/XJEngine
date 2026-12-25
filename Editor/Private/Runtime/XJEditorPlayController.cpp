@@ -11,6 +11,7 @@
 #include "ECS/XJEntity.h"
 #include "ECS/XJScene.h"
 #include "Physics/XJPhysicsSystem.h"
+#include "Render/Resource/XJRenderResourceManager.h"
 #include "Script/Host/XJEcsScriptPhysicsService.h"
 
 #include <spdlog/spdlog.h>
@@ -26,6 +27,7 @@ namespace XJ
             uint64_t StatisticsFrameId = 0;
             XJScriptStatistics CachedScriptStatistics;
 
+            XJSceneInstantiateContext RuntimeInstantiateContext;
             std::unique_ptr<XJScene> RuntimeScene;
             XJSystemScheduler Scheduler;
             std::vector<SystemFactory> SystemFactories;
@@ -49,11 +51,11 @@ namespace XJ
     bool XJEditorPlayController::Start(
         const XJScene& editorScene,
         XJAssetRegistry& registry,
-        const std::shared_ptr<XJTexture>& defaultTexture,
-        const std::shared_ptr<XJSampler>& defaultSampler,
+        XJRenderResourceManager& resources,
         const XJPhysicsSettings& physicsSettings)
     {
-        if (mImpl->State != XJEditorPlayState::Edit || !defaultTexture || !defaultSampler)
+        if (mImpl->State != XJEditorPlayState::Edit || !resources.IsInitialized() ||
+            resources.GetRegistry() != &registry)
             return false;
 
         // 同一份设置驱动脚本和物理固定步，物理世界只负责推进单步。
@@ -76,10 +78,8 @@ namespace XJ
         auto candidateScene = std::make_unique<XJScene>();
         XJSceneInstantiateContext context;
         context.Registry = &registry;
-        context.DefaultTexture = defaultTexture;
-        context.DefaultSampler = defaultSampler;
-        context.SourceScene = {};
-        context.MaterialPolicy = XJSceneMaterialPolicy::IsolatedScene;
+        // 复用编辑器 GPU 缓存。新上下文的材质作用域仅属于本次 Play。
+        context.Resources = &resources;
         context.RequireCompiledScripts = true;
 
         if (!XJSceneInstantiator::Instantiate(*snapshot, *candidateScene, &context))
@@ -206,6 +206,7 @@ namespace XJ
         mImpl->Scripts = std::move(scriptSystem);
         mImpl->Physics = physicsSystem;
         mImpl->PhysicsService = physicsService;
+        mImpl->RuntimeInstantiateContext = std::move(context);
         mImpl->State = XJEditorPlayState::Playing;
         return true;
     }
@@ -260,6 +261,7 @@ namespace XJ
         mImpl->PhysicsService.reset();
         mImpl->Physics.reset();
         mImpl->RuntimeScene.reset();
+        mImpl->RuntimeInstantiateContext = {};
         mImpl->RuntimeCameraId = XJUUID{0};
         mImpl->State = XJEditorPlayState::Edit;
     }

@@ -12,6 +12,8 @@
 namespace XJ
 {
 
+    class XJVulkanDevice;
+
     // GPU 层的可绘制索引范围。
     // 所有 submesh 共享 XJMesh 的 VertexBuffer 和 IndexBuffer。
     struct XJSubmesh
@@ -47,7 +49,7 @@ namespace XJ
     class XJMesh
     {
         public:
-            XJMesh(const std::vector<XJVulkanVertex>& vertices, const std::vector<uint32_t>& indices = {}, std::vector<XJSubmesh> submeshes = {});
+            XJMesh(XJVulkanDevice* device, const std::vector<XJVulkanVertex>& vertices, const std::vector<uint32_t>& indices = {}, std::vector<XJSubmesh> submeshes = {});
             ~XJMesh();
 
             XJMesh(const XJMesh&) = delete;

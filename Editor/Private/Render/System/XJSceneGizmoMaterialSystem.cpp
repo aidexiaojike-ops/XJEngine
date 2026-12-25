@@ -18,7 +18,7 @@ namespace XJ
     namespace
     {
         template <typename Positions, typename Indices>
-        std::shared_ptr<XJMesh> CreateGizmoMesh(const Positions& positions, const Indices& lineIndices)
+        std::shared_ptr<XJMesh> CreateGizmoMesh(XJVulkanDevice* device, const Positions& positions, const Indices& lineIndices)
         {
             std::vector<XJVulkanVertex> vertices;
             vertices.reserve(positions.size());
@@ -29,23 +29,24 @@ namespace XJ
                 vertices.push_back(vertex);
             }
             const std::vector<uint32_t> indices(lineIndices.begin(), lineIndices.end());
-            return std::make_shared<XJMesh>(vertices, indices);
+            return std::make_shared<XJMesh>(device, vertices, indices);
         }
 
-        std::shared_ptr<XJMesh> CreateLightGizmoMesh(const LightGizmoGeometry::LineGeometry& geometry)
+        std::shared_ptr<XJMesh> CreateLightGizmoMesh(XJVulkanDevice* device, const LightGizmoGeometry::LineGeometry& geometry)
         {
-            return CreateGizmoMesh(geometry.Vertices, geometry.Indices);
+            return CreateGizmoMesh(device, geometry.Vertices, geometry.Indices);
         }
     }
 
     void XJSceneGizmoMaterialSystem::OnInit(XJVulkanRenderPass* renderPass)
     {
         XJEditorLineMaterialSystem::OnInit(renderPass);
-        if (!XJGetDevice() || !renderPass) return;
-        mDirectionalMesh = CreateLightGizmoMesh(LightGizmoGeometry::BuildDirectionalGeometry());
-        mPointMesh = CreateLightGizmoMesh(LightGizmoGeometry::BuildPointGeometry());
-        mSpotMesh = CreateLightGizmoMesh(LightGizmoGeometry::BuildSpotGeometry());
-        mCameraMesh = CreateGizmoMesh(CameraGizmoGeometry::Vertices, CameraGizmoGeometry::Indices);
+        auto* device = XJGetDevice();
+        if (!device || !renderPass) return;
+        mDirectionalMesh = CreateLightGizmoMesh(device, LightGizmoGeometry::BuildDirectionalGeometry());
+        mPointMesh = CreateLightGizmoMesh(device, LightGizmoGeometry::BuildPointGeometry());
+        mSpotMesh = CreateLightGizmoMesh(device, LightGizmoGeometry::BuildSpotGeometry());
+        mCameraMesh = CreateGizmoMesh(device, CameraGizmoGeometry::Vertices, CameraGizmoGeometry::Indices);
 
     }
 

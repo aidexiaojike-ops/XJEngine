@@ -59,7 +59,7 @@ namespace XJ
             Part part;
             part.Handle = source.Handle;
             part.Mesh =
-                std::make_shared<XJMesh>(vertices);
+                std::make_shared<XJMesh>(device, vertices);
 
             mParts.push_back(std::move(part));
         }

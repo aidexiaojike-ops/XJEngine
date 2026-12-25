@@ -251,7 +251,7 @@ Application -> Scene / ECS -> Camera and Material Systems
 UI View -> Request -> Controller / Service -> ECS or render state
         <- ViewModel snapshots <-----------+
 
-File -> Scanner / Importer -> Asset (CPU) -> Factory -> Render Resource (GPU)
+File -> Scanner / Importer -> Asset (CPU) -> XJRenderResourceManager -> Factory -> GPU
 ```
 
 ### ECS, transforms and cameras
@@ -281,7 +281,19 @@ File -> Scanner / Importer -> Asset (CPU) -> Factory -> Render Resource (GPU)
 - JSON `.schema` / `.xjshader` assets define parameters and bindings. Validation, cross-stage SPIR-V reflection and descriptor-layout builders connect assets to runtime parameter blocks and texture bindings.
 - `Unlit.schema` and `Lit.schema` share the surface runtime. Lit supports base color/albedo texture, specular strength and shininess with forward directional/point/spot lighting; this is not a full PBR renderer.
 - Shared `XJFrameUbo` and `XJLightUbo` carry camera/frame data and **one directional, up to eight point and eight spot lights**. Lights persist type, enabled state, color, intensity, range and cone angles.
-- Material instance IDs and parameter/resource revisions synchronize per-frame-slot uploads. Descriptor pools expand on demand; factory caches use weak references and reuse expired material slots.
+- Material instance IDs and parameter/resource revisions drive per-frame-slot uploads. Descriptor pools grow on demand. The material factory reuses expired instance slots.
+
+#### Project render resources and material scopes
+
+[XJEditorRenderResources](Editor/Private/Render/XJEditorRenderResources.cpp) supplies the project registry, Vulkan device and default `Shader/Unlit.xjshader` to [XJRenderResourceManager](Core/Private/Render/Resource/XJRenderResourceManager.cpp). Acquire resources on the render thread. Edit and Play share the manager and use separate [XJMaterialScope](Core/Public/Render/Resource/XJMaterialScope.h) instances.
+
+| Resource | Reuse rules |
+| --- | --- |
+| Mesh / Model | Standalone meshes use the handle, revision and source path. Model meshes also include mesh index, file modification time and size. Nodes referencing the same mesh can share GPU buffers. |
+| Texture / Sampler | Textures use the handle, revision and creation format. Samplers share by filter and address mode. The manager owns white, black and normal fallback textures and a default sampler. |
+| Surface material | A scope reuses one mutable instance per handle and revision. An empty reference selects that scope's default material. Explicit references with a missing asset or incorrect type fail resolution. |
+
+Mesh, texture and sampler caches hold weak references. `InvalidateAsset(handle)` advances the revision for future lookups. Existing components retain their objects. The manager's `CollectGarbage()` removes expired cache entries. The device timeline below controls Vulkan handle destruction.
 
 #### GPU resource lifetime
 
@@ -378,11 +390,11 @@ if (status != XJ::XJTransformStatus::Success)
 
 ### Create a schema-initialized Surface material
 
-Assume `entity` has no Surface material component, and `mesh`, `defaultTexture` and `defaultSampler` are valid render resources. The project resource root and shader assets must already be available.
+Assume `resources` is an initialized `XJ::XJRenderResourceManager&` on the render thread, `mesh` is valid and `entity` has no Surface material component. A dedicated scope lets this entity turn red without changing the scene’s shared default material.
 
 ```cpp
-auto material = XJ::XJMaterialFactory::GetInstance()->CreateDefaultMaterial(
-    defaultTexture, defaultSampler);
+XJ::XJMaterialScope scope;
+auto material = resources.AcquireDefaultMaterial(scope);
 
 if (material && material->SetParameterValue(
         "BaseColor", glm::vec4(1.0f, 0.0f, 0.0f, 1.0f)))
@@ -397,7 +409,7 @@ else
 }
 ```
 
-`CreateDefaultMaterial` builds the Unlit shader layout and fallback texture bindings. Use `CreateFromAsset` for an existing `.xjmat` asset and its shader. Bare `CreateMaterial<T>()` only allocates a material; it does **not** initialize a schema-backed parameter layout.
+`AcquireDefaultMaterial` initializes the Unlit parameter layout and fallback bindings. Use `resources.AcquireMaterial(handle, scope)` for a `.xjmat` asset. Reuse one scope when edits should propagate across objects. The component keeps the material alive after the local scope goes out of scope.
 
 ### Script example
 
@@ -435,7 +447,7 @@ Coverage includes:
 - ECS script lifecycle, live slot synchronization, deferred destruction, entity session isolation, host transforms, input focus/phase rules and log quotas.
 - Quaternion/TRS math, parent inheritance, failed-write atomicity, camera controls/read-only queries, world lighting/picking/bounds and scene v2/v3-to-v4 migration.
 - Local/World acceptance behavior, field isolation, reflected/lossy scale, rejection feedback and Undo/Redo preservation.
-- Material upload state and viewport requests, capabilities and statistics.
+- [XJMaterialStateTests](Tests/Render/XJMaterialStateTests.cpp) checks material uploads, cache hits, weak-reference expiry, invalidation, distinct model mesh and texture keys, and retries after sampler creation fails.
 - [XJGPUResourceLifetimeTests](Tests/Render/XJGPUResourceLifetimeTests.cpp) holds back GPU completion to check for premature release, then verifies release order, upload ownership, concurrent producers and final cleanup. It enables the Khronos validation layer when available. CTest reports exit code 77 as skipped if no suitable Vulkan environment is available.
 - `XJViewportDisplayTests` checks that both viewports receive the same device counters and that a Game Wireframe request leaves the Scene mode unchanged.
 - `XJGltfImporterTests` covers accessor buffer boundaries and overflow, hierarchy and mesh sharing, transformed bounds, cyclic graph rejection, bundled GLB metadata/loading and omission of generated nodes from snapshots. Editor tests also cover the model renderer Inspector view and dependency checks before deleting assets.

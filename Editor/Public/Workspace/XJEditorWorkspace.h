@@ -16,6 +16,7 @@ namespace XJ
     struct XJEditorUIState;
     class XJTexture;
     class XJSampler;
+    class XJRenderResourceManager;
 
     struct XJEditorWorkspaceInitInfo
     {
@@ -67,7 +68,7 @@ namespace XJ
             XJEditorUIState& GetUIState();
             const XJEditorUIState& GetUIState() const;
             
-            void SetDefaultResources(std::shared_ptr<XJTexture> texture, std::shared_ptr<XJSampler> sampler);
+            void SetRenderResources(XJRenderResourceManager& resources);
             void SetSceneHooks(XJEditorWorkspaceSceneHooks hooks);
             void ClearSceneHooks();
             bool HandleSceneAssetDrop(const XJAssetDragPayload& payload);

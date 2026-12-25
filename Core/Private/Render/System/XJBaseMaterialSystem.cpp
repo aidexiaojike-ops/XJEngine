@@ -130,32 +130,32 @@ namespace XJ
         auto kAssetA = XJTextureImporter::ImportTexture(XJ_RES_TEXTURE_DIR"R.png");
         if (kAssetA)
         {
-            mTextureA = XJTextureFactory::CreateTextureFromAsset(*kAssetA);
+            mTextureA = XJTextureFactory::CreateTextureFromAsset(kDevice, *kAssetA);
         }
 
         auto kAssetB = XJTextureImporter::ImportTexture(XJ_RES_TEXTURE_DIR"R-C.jpeg");
         if (kAssetB)
         {
-            mTextureB = XJTextureFactory::CreateTextureFromAsset(*kAssetB);
+            mTextureB = XJTextureFactory::CreateTextureFromAsset(kDevice, *kAssetB);
         }
 
         // 硬编码资源缺失时使用 1x1 占位纹理，避免后续 descriptor 写入时解引用空纹理。
         if (!mTextureA)
         {
             RGBAColor whitePixel{255, 255, 255, 255};
-            mTextureA = std::make_shared<XJTexture>(1, 1, &whitePixel);
+            mTextureA = XJTextureFactory::CreateSolidColorTexture(kDevice, whitePixel);
             spdlog::warn("Texture R.png missing, using 1x1 white fallback.");
         }
 
         if (!mTextureB)
         {
             RGBAColor blackPixel{0, 0, 0, 255};
-            mTextureB = std::make_shared<XJTexture>(1, 1, &blackPixel);
+            mTextureB = XJTextureFactory::CreateSolidColorTexture(kDevice, blackPixel);
             spdlog::warn("Texture R-C.jpeg missing, using 1x1 black fallback.");
         }
         // 新增：初始化采样器
-        mSamplerA = std::make_shared<XJ::XJSampler>(VK_FILTER_LINEAR, VK_SAMPLER_ADDRESS_MODE_REPEAT);
-        mSamplerB = std::make_shared<XJ::XJSampler>(VK_FILTER_LINEAR, VK_SAMPLER_ADDRESS_MODE_REPEAT);
+        mSamplerA = std::make_shared<XJSampler>(kDevice, VK_FILTER_LINEAR, VK_SAMPLER_ADDRESS_MODE_REPEAT);
+        mSamplerB = mSamplerA;
 
         // descriptor 绑定的 buffer/image/sampler 句柄不变，只需要初始化时写一次。
         // 每帧重写正在被 GPU 使用的 descriptor set 会造成 host 写/GPU 读竞争。

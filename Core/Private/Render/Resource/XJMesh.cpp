@@ -1,8 +1,6 @@
 #include "Render/Resource/XJMesh.h"
 
 #include "Graphic/XJVulkanDevice.h"
-#include "Render/XJRenderContext.h"
-#include "XJApplication.h"
 
 #include <spdlog/spdlog.h>
 #include <stdexcept>
@@ -10,23 +8,27 @@
 
 namespace XJ
 {
-    XJMesh::XJMesh(const std::vector<XJVulkanVertex>& vertices, const std::vector<uint32_t>& indices, std::vector<XJSubmesh> submeshes)
-        : mSubmeshes(std::move(submeshes))
+    XJMesh::XJMesh(XJVulkanDevice* device, const std::vector<XJVulkanVertex>& vertices, const std::vector<uint32_t>& indices, std::vector<XJSubmesh> submeshes)
+    : mSubmeshes(std::move(submeshes))
     {
         if (vertices.empty())
         {
-            spdlog::error("XJMesh create failed: vertices is empty.");
-            throw std::invalid_argument("XJMesh requires at least one vertex");
+            throw std::invalid_argument(
+                "XJMesh requires at least one vertex.");
         }
 
-        XJAppContext* appContext = XJApplication::XJGetAppContext();
-        XJRenderContext* renderContext = appContext ? appContext->renderContext : nullptr;
-        XJVulkanDevice* device = renderContext ? renderContext->XJGetDevice() : nullptr;
-
+        // Device 由调用者明确提供。
         if (!device || !device->IsValid())
         {
-            spdlog::error("XJMesh create failed: device is invalid.");
-            throw std::runtime_error("XJMesh requires a valid Vulkan device");
+            throw std::runtime_error(
+                "XJMesh requires a valid Vulkan device.");
+        }
+
+        // 当前 Mesh 上传使用默认 CommandPool。
+        if (!device->IsOnRenderThread())
+        {
+            throw std::runtime_error(
+                "XJMesh creation requires render thread.");
         }
 
         mVertexCount = static_cast<uint32_t>(vertices.size());

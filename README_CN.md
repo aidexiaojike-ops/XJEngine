@@ -251,7 +251,7 @@ Application -> Scene / ECS -> Camera and Material Systems
 UI View -> Request -> Controller / Service -> ECS or render state
         <- ViewModel snapshots <-----------+
 
-File -> Scanner / Importer -> Asset (CPU) -> Factory -> Render Resource (GPU)
+File -> Scanner / Importer -> Asset (CPU) -> XJRenderResourceManager -> Factory -> GPU
 ```
 
 ### ECS、变换与相机
@@ -281,7 +281,19 @@ File -> Scanner / Importer -> Asset (CPU) -> Factory -> Render Resource (GPU)
 - JSON `.schema` / `.xjshader` 资产定义参数与绑定；验证、跨阶段 SPIR-V 反射和描述符布局构建将资产连接到运行时参数块与纹理绑定。
 - `Unlit.schema` 与 `Lit.schema` 共用 Surface 运行时。Lit 支持基础颜色/Albedo 纹理、高光强度、光泽度与方向光/点光/聚光灯前向光照，尚不是完整 PBR 渲染器。
 - 共享 `XJFrameUbo`、`XJLightUbo` 提供相机/帧数据及 **1 个方向光、最多 8 个点光和 8 个聚光灯**。灯光持久化类型、启用状态、颜色、强度、范围和锥角。
-- 材质实例 ID 与参数/资源修订号控制逐 frame slot 上传同步；描述符池按需扩容，工厂缓存使用弱引用并复用过期材质槽。
+- 材质实例 ID 与参数、资源修订号控制各帧槽的上传。描述符池按需扩容，材质工厂可复用已过期的实例槽。
+
+#### 项目级渲染资源与材质作用域
+
+[XJEditorRenderResources](Editor/Private/Render/XJEditorRenderResources.cpp) 将项目注册表、Vulkan 设备和默认的 `Shader/Unlit.xjshader` 交给 [XJRenderResourceManager](Core/Private/Render/Resource/XJRenderResourceManager.cpp)。在渲染线程上通过管理器获取资源。编辑场景与 Play 副本共用管理器，各自使用独立的 [XJMaterialScope](Core/Public/Render/Resource/XJMaterialScope.h)。
+
+| 资源 | 复用条件 |
+| --- | --- |
+| Mesh / Model | 普通网格按句柄、修订号和源路径区分。模型还区分网格索引、文件修改时间和大小，同一网格的多个节点可以共享 GPU 缓冲区。 |
+| Texture / Sampler | 纹理按句柄、修订号和创建格式区分。采样器按过滤方式和寻址模式共享。管理器持有白色、黑色、法线默认纹理和默认采样器。 |
+| Surface 材质 | 同一作用域中，相同句柄和修订号复用一个可变实例。空引用使用该作用域的默认材质。非空引用若类型错误或资产缺失，解析失败。 |
+
+网格、纹理和采样器缓存使用弱引用。`InvalidateAsset(handle)` 提升修订号，后续获取会重新解析资源，已有组件仍持有原对象。管理器的 `CollectGarbage()` 清理过期缓存项；Vulkan 句柄的实际销毁由下文的设备时间线控制。
 
 #### GPU 资源生命周期
 
@@ -378,11 +390,11 @@ if (status != XJ::XJTransformStatus::Success)
 
 ### 创建已初始化 Schema 的 Surface 材质
 
-假设 `entity` 尚无 Surface 材质组件，`mesh`、`defaultTexture` 与 `defaultSampler` 为有效渲染资源，项目资源根目录与 Shader 资产已就绪。
+假设 `resources` 是已初始化的 `XJ::XJRenderResourceManager&`，当前在渲染线程，`mesh` 有效，`entity` 尚无 Surface 材质组件。这里用独立作用域给实体设置红色，避免修改场景中其他对象共享的默认材质。
 
 ```cpp
-auto material = XJ::XJMaterialFactory::GetInstance()->CreateDefaultMaterial(
-    defaultTexture, defaultSampler);
+XJ::XJMaterialScope scope;
+auto material = resources.AcquireDefaultMaterial(scope);
 
 if (material && material->SetParameterValue(
         "BaseColor", glm::vec4(1.0f, 0.0f, 0.0f, 1.0f)))
@@ -397,7 +409,7 @@ else
 }
 ```
 
-`CreateDefaultMaterial` 会构建 Unlit Shader 布局与回退纹理绑定；已有 `.xjmat` 资产及其 Shader 应使用 `CreateFromAsset`。单独调用 `CreateMaterial<T>()` 只分配材质，**不会**初始化基于 Schema 的参数布局。
+`AcquireDefaultMaterial` 初始化 Unlit 参数布局和回退纹理绑定。已有 `.xjmat` 使用 `resources.AcquireMaterial(handle, scope)`。需要多个对象同步修改时复用同一作用域。组件持有材质后，即使局部作用域销毁，材质也会继续存活。
 
 ### 脚本示例
 
@@ -435,7 +447,7 @@ ctest --test-dir build -C Release --output-on-failure
 - ECS 脚本生命周期、运行时槽同步、延迟销毁、实体会话隔离、宿主 Transform、输入焦点/阶段规则与日志配额。
 - 四元数/TRS 数学、父级继承、失败写入原子性、相机控制/只读查询、世界空间灯光/拾取/包围盒与场景 v2/v3 → v4 迁移。
 - Local/World 验收行为、字段隔离、反射/有损缩放、拒绝反馈与 Undo/Redo 保留。
-- 材质上传状态和视口请求、能力与统计。
+- [XJMaterialStateTests](Tests/Render/XJMaterialStateTests.cpp) 验证材质上传、缓存命中、弱引用过期、失效后重新获取、模型网格与纹理键区分，以及采样器创建失败后的重试。
 - [XJGPUResourceLifetimeTests](Tests/Render/XJGPUResourceLifetimeTests.cpp) 先阻止 GPU 完成提交，检查资源是否被提前释放，再验证回收顺序、上传命令所有权、多线程入队和退出清理。测试会在可用时启用 Khronos 验证层。缺少合适的 Vulkan 环境时，CTest 将返回码 77 标记为跳过。
 - `XJViewportDisplayTests` 验证两个视口收到相同的设备统计快照，并检查 Game 的 Wireframe 请求不会改变 Scene 模式。
 - `XJGltfImporterTests` 覆盖 accessor 缓冲区边界与溢出、节点层级和网格共享、变换后的包围盒、循环层级拒绝、内置 GLB 元数据及加载，以及生成节点不写入快照。编辑器测试还覆盖模型渲染器的 Inspector 视图和资产删除前的依赖检查。

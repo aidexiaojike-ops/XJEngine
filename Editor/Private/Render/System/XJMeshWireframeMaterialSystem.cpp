@@ -38,7 +38,8 @@ namespace XJ
         if (lines.empty()) return nullptr;
         std::vector<XJVulkanVertex> vertices(positions.size());
         for (size_t i = 0; i < positions.size(); ++i) vertices[i].position = positions[i];
-        return mWireMeshes.emplace(source, std::make_shared<XJMesh>(vertices, lines, std::move(ranges))).first->second.get();
+        return mWireMeshes.emplace(source, std::make_shared<XJMesh>(
+            XJGetDevice(), vertices, lines, std::move(ranges))).first->second.get();
     }
 
     void XJMeshWireframeMaterialSystem::OnRender(XJVulkanCommandBuffer cmd, XJRenderTarget* target)

@@ -220,6 +220,7 @@ namespace XJ
         try
         {
             outline = std::make_shared<XJMesh>(
+                XJGetDevice(),
                 vertices,
                 indices,
                 source->GetSubmeshes());

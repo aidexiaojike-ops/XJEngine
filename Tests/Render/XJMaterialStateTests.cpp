@@ -2,6 +2,8 @@
 #include "Render/Material/XJMaterialUploadState.h"
 #include "Render/Resource/XJMaterial.h"
 #include "Render/Resource/XJMaterialFactory.h"
+#include "Render/Resource/XJRenderResourceCache.h"
+#include "Render/Resource/XJRenderResourceKey.h"
 
 #include <cstdlib>
 #include <spdlog/spdlog.h>
@@ -32,13 +34,108 @@ namespace
             OtherTestMaterial() = default;
     };
 
+    // 用 CPU 对象模拟 GPU 包装类的所有权，无需创建 Vulkan 设备。
+    struct TestRenderResource
+    {
+        int Value = 0;
+    };
+
+    auto CreateResource()
+    {
+        return std::make_shared<TestRenderResource>();
+    }
+
+    void TestRenderResourceCacheReuse()
+    {
+        XJ::XJRenderResourceCache<uint64_t, TestRenderResource> cache;
+        int creates = 0;
+        const auto create = [&]()
+        {
+            ++creates;
+            return CreateResource();
+        };
+        auto first = cache.GetOrCreate(1, create);
+        auto second = cache.GetOrCreate(1, create);
+        Check(first && first == second && creates == 1, "live cache hit skips creation");
+        Check(cache.GetHitCount() == 1 && cache.GetMissCount() == 1 &&
+              cache.GetCreateCount() == 1 && cache.GetLiveCount() == 1, "cache counters match requests");
+    }
+
+    void TestRenderResourceCacheLifetime()
+    {
+        XJ::XJRenderResourceCache<uint64_t, TestRenderResource> cache;
+        std::weak_ptr<TestRenderResource> weak;
+        {
+            auto resource = cache.GetOrCreate(100, CreateResource);
+            weak = resource;
+            Check(!weak.expired(), "caller owns the resource");
+        }
+        Check(weak.expired() && cache.GetLiveCount() == 0, "weak cache releases the last owner");
+        auto live = cache.GetOrCreate(200, CreateResource);
+        cache.CollectExpired();
+        Check(cache.GetEntryCount() == 1 && cache.Find(200) == live, "collection only removes dead entries");
+    }
+
+    void TestRenderResourceInvalidation()
+    {
+        XJ::XJRenderResourceCache<uint64_t, TestRenderResource> cache;
+        auto original = cache.GetOrCreate(10, CreateResource);
+        original->Value = 100;
+        cache.InvalidateIf([](uint64_t key) { return key == 10; });
+        auto replacement = cache.GetOrCreate(10, CreateResource);
+        Check(replacement && replacement != original, "invalidated resource is replaced");
+        Check(original->Value == 100 && cache.GetLiveCount() == 1, "old owner survives invalidation");
+    }
+
+    void TestModelMeshResourceKey()
+    {
+        XJ::XJRenderResourceCache<XJ::XJMeshResourceKey, TestRenderResource> cache;
+        XJ::XJMeshResourceKey key;
+        key.Handle = 100;
+        key.Source.SourcePath = "Car.glb";
+        auto body = cache.GetOrCreate(key, CreateResource);
+        key.MeshIndex = 1;
+        auto wheel = cache.GetOrCreate(key, CreateResource);
+        Check(body != wheel, "mesh index distinguishes geometry within a model");
+        ++key.Revision;
+        auto reimported = cache.GetOrCreate(key, CreateResource);
+        ++key.Source.SourceSize;
+        auto changed = cache.GetOrCreate(key, CreateResource);
+        Check(reimported != wheel && changed != reimported && cache.GetLiveCount() == 4,
+              "manual reimport and source changes both invalidate model mesh identity");
+    }
+
+    void TestTextureResourceKey()
+    {
+        XJ::XJRenderResourceCache<XJ::XJTextureResourceKey, TestRenderResource> cache;
+        XJ::XJTextureResourceKey key;
+        key.Handle = 100;
+        auto linear = cache.GetOrCreate(key, CreateResource);
+        key.CreateInfo.Format = VK_FORMAT_R8G8B8A8_SRGB;
+        auto srgb = cache.GetOrCreate(key, CreateResource);
+        Check(linear != srgb && cache.Find(key) == srgb, "linear and sRGB textures do not alias");
+    }
+
+    void TestResourceCreationRetry()
+    {
+        XJ::XJRenderResourceCache<XJ::XJSamplerResourceKey, TestRenderResource> cache;
+        XJ::XJSamplerResourceKey key;
+        auto failed = cache.GetOrCreate(key, [] { return std::shared_ptr<TestRenderResource>{}; });
+        Check(!failed && cache.GetEntryCount() == 0, "failed creation is not cached");
+        auto linear = cache.GetOrCreate(key, CreateResource);
+        key.Filter = VK_FILTER_NEAREST;
+        auto nearest = cache.GetOrCreate(key, CreateResource);
+        Check(linear && nearest && linear != nearest && cache.GetCreateCount() == 2,
+              "retry succeeds and sampler filters do not alias");
+    }
+
     void TestFactorySlotReuse()
     {
-        auto* factory = XJ::XJMaterialFactory::GetInstance();
+        XJ::XJMaterialFactory factory;
 
-        auto a = factory->CreateMaterial<TestMaterial>();
-        auto b = factory->CreateMaterial<TestMaterial>();
-        auto c = factory->CreateMaterial<TestMaterial>();
+        auto a = factory.CreateMaterial<TestMaterial>();
+        auto b = factory.CreateMaterial<TestMaterial>();
+        auto c = factory.CreateMaterial<TestMaterial>();
 
         Check(b->GetIndex() == a->GetIndex() + 1,
               "material indices are consecutive");
@@ -50,18 +147,18 @@ namespace
         const uint32_t lastLiveIndex = c->GetIndex();
         b.reset();
 
-        Check(factory->GetMaterialSize<TestMaterial>() == 2,
+        Check(factory.GetMaterialSize<TestMaterial>() == 2,
               "counting expired slots does not compact live indices");
-        factory->ClearExpiredMaterials();
+        factory.ClearExpiredMaterials();
         Check(c->GetIndex() == lastLiveIndex,
               "cleanup preserves indices after a middle hole");
 
-        auto replacement = factory->CreateMaterial<TestMaterial>();
+        auto replacement = factory.CreateMaterial<TestMaterial>();
         Check(replacement->GetIndex() == releasedIndex,
               "expired middle slot is reused");
         Check(replacement->GetInstanceId() != releasedOwner,
               "reused slot receives a new owner id");
-        Check(factory->GetMaterialSize<TestMaterial>() == 3,
+        Check(factory.GetMaterialSize<TestMaterial>() == 3,
               "only live materials are counted");
         Check(replacement->GetIndex() != a->GetIndex() &&
               replacement->GetIndex() != c->GetIndex(),
@@ -69,23 +166,22 @@ namespace
 
         const uint32_t trailingIndex = c->GetIndex();
         c.reset();
-        factory->ClearExpiredMaterials();
+        factory.ClearExpiredMaterials();
 
         auto trailingReplacement =
-            factory->CreateMaterial<TestMaterial>();
+            factory.CreateMaterial<TestMaterial>();
         Check(trailingReplacement->GetIndex() == trailingIndex,
               "expired trailing slot is reused");
 
-        auto other = factory->CreateMaterial<OtherTestMaterial>();
+        auto other = factory.CreateMaterial<OtherTestMaterial>();
         Check(other->GetIndex() == 0,
               "different material types use independent index spaces");
     }
 
     void TestRevisionRouting()
     {
-        auto material =
-            XJ::XJMaterialFactory::GetInstance()
-                ->CreateMaterial<TestMaterial>();
+        XJ::XJMaterialFactory factory;
+        auto material = factory.CreateMaterial<TestMaterial>();
 
         uint64_t params = material->GetParameterRevision();
         uint64_t resources = material->GetResourceRevision();
@@ -299,6 +395,12 @@ namespace
 
 int main()
 {
+    TestRenderResourceCacheReuse();
+    TestRenderResourceCacheLifetime();
+    TestRenderResourceInvalidation();
+    TestModelMeshResourceKey();
+    TestTextureResourceKey();
+    TestResourceCreationRetry();
     TestFactorySlotReuse();
     TestRevisionRouting();
     TestFrameSlotUploadState();
