@@ -94,7 +94,7 @@ namespace XJ
             XJSceneInstantiateContext& GetInstantiateContext();//获取场景实例上下文
             const XJSceneInstantiateContext& GetInstantiateContext() const;
 
-            std::shared_ptr<XJSceneAsset> GetSceneAsset() const;// 获取当前加载的场景资产（只读共享指针）
+            std::shared_ptr<const XJSceneAsset> GetSceneAsset() const;// 获取当前加载的场景资产（只读共享指针）
             const std::filesystem::path& GetCurrentScenePath() const; /// 获取当前场景文件路径
             bool IsSceneDirty() const;/// 查询当前场景是否已被修改（脏状态）
 
@@ -158,7 +158,7 @@ namespace XJ
             void ResetSceneRequestState(XJEditorUIState& uiState);// 重置场景请求状态
             void ResetSelectionForScene(XJEditorUIState& uiState, XJAssetHandle sceneHandle);// 重置与场景相关的选中状态
             bool InstantiateSceneAsset(
-                std::shared_ptr<XJSceneAsset> sceneAsset,
+                std::shared_ptr<const XJSceneAsset> sceneAsset,
                 XJAssetHandle sceneHandle,
                 bool* outSceneModified = nullptr);// 将场景资产实例化为运行时的 XJScene
             void NotifyAfterMutation();// 触发“修改后”回调（通知外部 UI 更新）
@@ -169,7 +169,7 @@ namespace XJ
             std::shared_ptr<XJTexture> mDefaultTexture;
             std::shared_ptr<XJSampler> mDefaultSampler;
 
-            std::shared_ptr<XJSceneAsset> mSceneAsset;
+            std::shared_ptr<const XJSceneAsset> mSceneAsset;
             XJSceneInstantiateContext mInstantiateContext;// 实例化上下文
 
             std::filesystem::path mCurrentScenePath = "Resource/Scenes/Default.xjscene";

@@ -23,11 +23,7 @@ namespace XJ
     struct XJPreparedModel//预加载的模型资源，包含模型资产和其 GPU 网格
     {
         std::filesystem::path SourcePath;
-        std::filesystem::file_time_type SourceTime{};
-        std::uintmax_t SourceSize = 0;
-
-
-        // Manager 主动失效版本号。
+        // 文件变化和主动失效都由项目资产管理器生成新版本。
         uint64_t Revision = 0;
 
 

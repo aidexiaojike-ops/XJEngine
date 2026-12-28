@@ -91,6 +91,7 @@ The resolved SDK must contain `Include/vulkan/vulkan.h`, `Lib/vulkan-1.lib`, `Bi
 | Setting | Purpose | Default |
 |---------|---------|---------|
 | `XJ_BUILD_TESTS` | Build and register first-party CTest tests | `OFF` |
+| `XJ_BUILD_ASSET_EXAMPLES` | Build `XJPack`, `XJPackageCheck` and `XJGameStartup`. Enable tests too for the package round trip. | `OFF` |
 | `XJ_VULKAN_SDK_LOCAL_DIR` | Local Windows SDK cache | `ThirdParty/VulkanSDK` |
 | `XJ_VULKAN_SDK_URL` | SDK installer/archive download URL | Windows SDK 1.3.283.0 installer |
 | `XJ_VULKAN_DOWNLOAD_TIMEOUT` | Download timeout in seconds | `1800` |
@@ -136,6 +137,18 @@ For the default build, UI state lives in `Saved/Config/` beside `bin/`. On first
 1. Save your work in the editor. Copy only the assets you intend to share, along with any assets they depend on, from `bin/Resource/` to the corresponding paths under the repository's `Resource/`. Keep each asset beside its `.xjmeta` file so references can retain their handles.
 2. Launch the editor with `--project` pointing to the repository root. Use **Content Browser → Refresh** to rescan that project's assets and save its registry. Open the copied scene in this project and verify that its scripts, materials and models still resolve.
 3. Commit the selected source assets, their `.xjmeta` files and any related changes to `Resource/Config/AssetRegistry.json`. Do not copy the registry wholesale from `bin/Resource/`: it can contain entries for assets that are only on your machine.
+
+### Package and check the sample project
+
+Run these commands from the repository root. The test packs the repository's `Resource/` tree into a `.xjpak`, extracts it to a fresh directory and checks the registry, six asset types and CPU caching. Edits under the default editor project's `bin/Resource/` stay outside this test.
+
+```powershell
+cmake -S . -B build -DXJ_BUILD_ASSET_EXAMPLES=ON -DXJ_BUILD_TESTS=ON
+cmake --build build --config Debug --parallel 8
+ctest --test-dir build -C Debug -R '^XJAssetPackageRoundTrip$' --output-on-failure --no-tests=error
+```
+
+See [Asset caching and packaging](Docs/AssetPackaging.md) for all three commands and format limits. Run `XJGameStartup` separately to check Vulkan initialization and default scene instantiation. It exits before running a game loop.
 
 ## Editor Workflow
 
@@ -252,7 +265,7 @@ Application -> Scene / ECS -> Camera and Material Systems
 UI View -> Request -> Controller / Service -> ECS or render state
         <- ViewModel snapshots <-----------+
 
-File -> Scanner / Importer -> Asset (CPU) -> XJRenderResourceManager -> Factory -> GPU
+File / extracted package -> XJAssetManager (CPU) -> XJRenderResourceManager -> GPU
 ```
 
 ### ECS, transforms and cameras
@@ -286,11 +299,11 @@ File -> Scanner / Importer -> Asset (CPU) -> XJRenderResourceManager -> Factory 
 
 #### Project render resources and material scopes
 
-[XJEditorRenderResources](Editor/Private/Render/XJEditorRenderResources.cpp) supplies the project registry, Vulkan device and default `Shader/Unlit.xjshader` to [XJRenderResourceManager](Core/Private/Render/Resource/XJRenderResourceManager.cpp). Acquire resources on the render thread. Edit and Play share the manager and use separate [XJMaterialScope](Core/Public/Render/Resource/XJMaterialScope.h) instances.
+[XJProjectContext](Core/Public/Runtime/XJProjectContext.h) owns the registry, [XJAssetManager](Core/Private/Asset/XJAssetManager.cpp) and [XJRenderResourceManager](Core/Private/Render/Resource/XJRenderResourceManager.cpp) for one project. The editor loads read-only CPU assets through `FromFiles()` and binds the device and default shader via `InitRender`. `XJEditorRenderResources` forwards viewport requests. Edit and Play share project services and use separate [XJMaterialScope](Core/Public/Render/Resource/XJMaterialScope.h) instances.
 
 | Resource | Reuse rules |
 | --- | --- |
-| Mesh / Model | Standalone meshes use the handle, revision and source path. Model meshes also include mesh index, file modification time and size. Nodes referencing the same mesh can share GPU buffers. |
+| Mesh / Model | Reuse depends on handle, source path, mesh index and project asset revision. File-backed lookups check modification time and size. Extracted package files are assumed stable. |
 | Texture / Sampler | Textures use the handle, revision and creation format. Samplers share by filter and address mode. The manager owns white, black and normal fallback textures and a default sampler. |
 | Surface material | A scope reuses one mutable instance per handle and revision. An empty reference selects that scope's default material. Explicit references with a missing asset or incorrect type fail resolution. |
 
@@ -349,7 +362,9 @@ XJEngine/
 ├── Core/                    # ECS, camera, input, geometry, assets, scripting, rendering, physics
 │   ├── Public/              # Public interfaces
 │   └── Private/             # Implementations
+├── Docs/                    # English and Chinese developer guides
 ├── Editor/                  # ImGui editor and MVVM application services
+├── Examples/                # Optional packaging, check and startup tools
 │   ├── Public/Controllers/  # Scene, asset, camera, transform and display controllers
 │   ├── Public/Services/     # Scene/asset/display services
 │   ├── Public/Tools/        # Transform types, grid layout, Gizmo geometry and interaction math
@@ -519,7 +534,8 @@ Status, not a release schedule:
 - [ ] BaseColor, LinearDepth, WorldNormal and Lighting viewport modes
 - [ ] PBR, shadows and post-processing
 - [ ] Animation and broader core/render integration tests
-- [ ] Standalone asset packaging and non-Windows build support
+- [x] `.xjpak` packaging, extraction checks and standalone scene startup for trusted projects
+- [ ] Standalone game loop and non-Windows build support
 - [ ] Continued ownership review, profiling and API documentation
 
 ## Development and Contributions

@@ -6,6 +6,7 @@ cmake_minimum_required(VERSION 3.10)
 project(XJEngine LANGUAGES CXX)
 
 option(XJ_BUILD_TESTS "Build XJEngine first-party tests" OFF)
+option(XJ_BUILD_ASSET_EXAMPLES "Build asset packaging and standalone startup examples" OFF)
 
 # ------------------------------------------------------------
 # 基础编译设置
@@ -146,6 +147,10 @@ copy_vulkan_runtime_dlls(
     TARGET XJEngine
     OUTPUT_DIR ${XJ_RUNTIME_DIR}
 )
+
+if(XJ_BUILD_ASSET_EXAMPLES)
+    add_subdirectory(Examples)
+endif()
 
 # ------------------------------------------------------------
 # The default project is editable; rebuilding must not reset its assets.

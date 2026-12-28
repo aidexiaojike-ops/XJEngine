@@ -1,80 +1,24 @@
 #ifndef XJ_EDITOR_RENDER_RESOURCES_H
 #define XJ_EDITOR_RENDER_RESOURCES_H
 
-#include "Render/Resource/XJRenderResourceManager.h"
-
-#include <memory>
-#include <filesystem>
+#include "Runtime/XJProjectContext.h"
 
 namespace XJ
 {
-    class XJRenderContext;
-    class XJAssetRegistry;
-
-    // Editor 层的资源管理器封装。
-    //
-    // 所有真正的 GPU 资源创建和缓存逻辑都位于 Core。
+    // 只保留视口使用的接口。注册表、CPU 和 GPU 管理器都由项目持有。
     class XJEditorRenderResources
     {
         public:
-
-            XJEditorRenderResources() = default;
-
-            ~XJEditorRenderResources();
-
-
-            XJEditorRenderResources(
-                const XJEditorRenderResources&) = delete;
-
-            XJEditorRenderResources& operator=(
-                const XJEditorRenderResources&) = delete;
-
-
-            bool Init(
-                XJRenderContext& renderContext,
-                XJAssetRegistry& registry,
-                const std::filesystem::path&
-                    defaultShaderPath);
-
-
-            void Shutdown();
-
-
-            bool IsInitialized() const
-            {
-                return mManager.IsInitialized();
-            }
-
-
-            XJRenderResourceManager& GetManager()
-            {
-                return mManager;
-            }
-
-            const XJRenderResourceManager&
-                GetManager() const
-            {
-                return mManager;
-            }
-
-
-            const std::shared_ptr<XJTexture>&
-                GetDefaultTexture() const
-            {
-                return mManager.GetDefaultTexture();
-            }
-
-
-            const std::shared_ptr<XJSampler>&
-                GetDefaultSampler() const
-            {
-                return mManager.GetDefaultSampler();
-            }
-
+            explicit XJEditorRenderResources(XJProjectContext& project) : mProject(project) {}
+            bool IsInitialized() const { return mProject.Render.IsInitialized(); }
+            XJAssetManager* GetAssetManager() const { return &mProject.Assets; }
+            XJRenderResourceManager& GetManager() { return mProject.Render; }
+            const XJRenderResourceManager& GetManager() const { return mProject.Render; }
+            const auto& GetDefaultTexture() const { return mProject.Render.GetDefaultTexture(); }
+            const auto& GetDefaultSampler() const { return mProject.Render.GetDefaultSampler(); }
 
         private:
-
-            XJRenderResourceManager mManager;
+            XJProjectContext& mProject;
     };
 }
 

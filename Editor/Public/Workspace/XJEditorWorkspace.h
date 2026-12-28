@@ -17,9 +17,11 @@ namespace XJ
     class XJTexture;
     class XJSampler;
     class XJRenderResourceManager;
+    class XJAssetRegistry;
 
     struct XJEditorWorkspaceInitInfo
     {
+        XJAssetRegistry* Registry = nullptr;
         std::filesystem::path ResourceRoot = "Resource";
         std::filesystem::path RegistryPath =
             "Resource/Config/AssetRegistry.json";

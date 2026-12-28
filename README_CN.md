@@ -91,6 +91,7 @@ cmake --build build --config Release
 | 配置项 | 用途 | 默认值 |
 |--------|------|--------|
 | `XJ_BUILD_TESTS` | 构建并注册第一方 CTest 测试 | `OFF` |
+| `XJ_BUILD_ASSET_EXAMPLES` | 构建 `XJPack`、`XJPackageCheck` 和 `XJGameStartup`，同时开启测试时注册资产包往返测试 | `OFF` |
 | `XJ_VULKAN_SDK_LOCAL_DIR` | 本地 Windows SDK 缓存 | `ThirdParty/VulkanSDK` |
 | `XJ_VULKAN_SDK_URL` | SDK 安装包/归档下载地址 | Windows SDK 1.3.283.0 安装包 |
 | `XJ_VULKAN_DOWNLOAD_TIMEOUT` | 下载超时，单位为秒 | `1800` |
@@ -136,6 +137,18 @@ Git 会忽略 `bin/`。默认启动时保存的脚本、场景和材质都留在
 1. 在编辑器里保存修改，只把准备共享的资产及其依赖从 `bin/Resource/` 复制到仓库 `Resource/` 下的对应路径。将每个资产与同目录的 `.xjmeta` 一起复制，以保留引用使用的资产句柄。
 2. 用 `--project` 指向仓库根目录启动编辑器。在 **Content Browser** 中点击 **Refresh**，重新扫描该项目并保存注册表。打开复制后的场景，确认脚本、材质和模型引用都能正常解析。
 3. 提交选定的源资产、对应的 `.xjmeta`，以及 `Resource/Config/AssetRegistry.json` 中的相关变更。不要从 `bin/Resource/` 整份覆盖注册表，因为其中可能包含仅在本机存在的资产。
+
+### 打包并检查示例项目
+
+从仓库根目录执行以下命令。测试将仓库的 `Resource/` 打包为 `.xjpak`，解包到新目录，再验证注册表、六类资产和 CPU 缓存。默认编辑器项目中的 `bin/Resource/` 改动不会自动包含在内。
+
+```powershell
+cmake -S . -B build -DXJ_BUILD_ASSET_EXAMPLES=ON -DXJ_BUILD_TESTS=ON
+cmake --build build --config Debug --parallel 8
+ctest --test-dir build -C Debug -R '^XJAssetPackageRoundTrip$' --output-on-failure --no-tests=error
+```
+
+[资产缓存与打包指南](Docs/AssetPackaging_CN.md) 包含三个工具的命令和格式限制。`XJGameStartup` 另行验证 Vulkan 初始化与默认场景实例化，成功后立即退出，尚未运行游戏主循环。
 
 ## 编辑器工作流
 
@@ -252,7 +265,7 @@ Application -> Scene / ECS -> Camera and Material Systems
 UI View -> Request -> Controller / Service -> ECS or render state
         <- ViewModel snapshots <-----------+
 
-File -> Scanner / Importer -> Asset (CPU) -> XJRenderResourceManager -> Factory -> GPU
+File / extracted package -> XJAssetManager (CPU) -> XJRenderResourceManager -> GPU
 ```
 
 ### ECS、变换与相机
@@ -286,11 +299,11 @@ File -> Scanner / Importer -> Asset (CPU) -> XJRenderResourceManager -> Factory 
 
 #### 项目级渲染资源与材质作用域
 
-[XJEditorRenderResources](Editor/Private/Render/XJEditorRenderResources.cpp) 将项目注册表、Vulkan 设备和默认的 `Shader/Unlit.xjshader` 交给 [XJRenderResourceManager](Core/Private/Render/Resource/XJRenderResourceManager.cpp)。在渲染线程上通过管理器获取资源。编辑场景与 Play 副本共用管理器，各自使用独立的 [XJMaterialScope](Core/Public/Render/Resource/XJMaterialScope.h)。
+[XJProjectContext](Core/Public/Runtime/XJProjectContext.h) 为每个项目持有注册表、[XJAssetManager](Core/Private/Asset/XJAssetManager.cpp) 和 [XJRenderResourceManager](Core/Private/Render/Resource/XJRenderResourceManager.cpp)。编辑器以 `FromFiles()` 读取只读 CPU 资产，调用 `InitRender` 绑定设备与默认着色器。`XJEditorRenderResources` 向视口转发请求。编辑场景与 Play 共用项目服务，各自使用独立的 [XJMaterialScope](Core/Public/Render/Resource/XJMaterialScope.h)。
 
 | 资源 | 复用条件 |
 | --- | --- |
-| Mesh / Model | 普通网格按句柄、修订号和源路径区分。模型还区分网格索引、文件修改时间和大小，同一网格的多个节点可以共享 GPU 缓冲区。 |
+| Mesh / Model | 句柄、源路径、网格索引和项目资产修订号决定复用。文件模式下，资产管理器在查询时检查修改时间和大小。解包模式假设文件保持不变。 |
 | Texture / Sampler | 纹理按句柄、修订号和创建格式区分。采样器按过滤方式和寻址模式共享。管理器持有白色、黑色、法线默认纹理和默认采样器。 |
 | Surface 材质 | 同一作用域中，相同句柄和修订号复用一个可变实例。空引用使用该作用域的默认材质。非空引用若类型错误或资产缺失，解析失败。 |
 
@@ -349,7 +362,9 @@ XJEngine/
 ├── Core/                    # ECS、相机、输入、几何、资产、脚本、渲染与物理
 │   ├── Public/              # 公共接口
 │   └── Private/             # 实现
+├── Docs/                    # 中英文开发指南
 ├── Editor/                  # ImGui 编辑器与 MVVM 应用服务
+├── Examples/                # 可选的资产打包、检查和启动工具
 │   ├── Public/Controllers/  # 场景、资产、相机、变换与显示控制器
 │   ├── Public/Services/     # 场景/资产/显示服务
 │   ├── Public/Tools/        # 变换类型、网格布局、Gizmo 几何与交互数学
@@ -519,7 +534,8 @@ ctest --test-dir build -C Release --output-on-failure
 - [ ] BaseColor、LinearDepth、WorldNormal 和 Lighting 视口模式
 - [ ] PBR、阴影与后处理
 - [ ] 动画与更广泛的核心/渲染集成测试
-- [ ] 独立资产打包与非 Windows 构建支持
+- [x] 可信项目的 `.xjpak` 打包、解包验证与独立场景启动示例
+- [ ] 独立游戏主循环和非 Windows 构建支持
 - [ ] 持续审查所有权、性能分析与 API 文档
 
 ## 开发与贡献

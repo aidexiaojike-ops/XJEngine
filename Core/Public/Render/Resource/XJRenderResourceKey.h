@@ -10,17 +10,13 @@
 
 namespace XJ
 {
-    // 记录从文件加载的资源版本信息。
-    //
-    // 当前先使用文件路径、修改时间、大小。
-    // 后续可以由 XJAssetManager 提供内容版本号。
+    // 文件来源由调用者提供，项目资产的内容版本统一使用 Key.Revision。
     struct XJResourceSourceStamp
     {
         std::filesystem::path SourcePath;
         std::filesystem::file_time_type SourceTime{};
         std::uintmax_t SourceSize = 0;
         auto operator<=>(const XJResourceSourceStamp&) const = default;
-
     };
 
     // GPU Mesh 的唯一缓存标识。
@@ -32,9 +28,7 @@ namespace XJ
         // 普通内置 Mesh 使用 0。
         uint32_t MeshIndex = 0;
 
-        // 主动失效时递增。
         uint64_t Revision = 0;
-
         XJResourceSourceStamp Source;
 
         auto operator<=>(

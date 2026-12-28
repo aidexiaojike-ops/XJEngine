@@ -1996,15 +1996,19 @@ namespace XJ
             return false;
 
         // 编辑器刚修改了材质，主动失效 Inspector 快照，不依赖文件系统时间戳精度。
+        resources->InvalidateAsset(materialAsset);
         InvalidateMaterialInspectorCacheEntry(materialAsset);
 
         if (auto* runtimeMaterial = InspectorMaterial(scene, *entity, slotIndex))
         {
             const auto runtimeValue = ToRuntimeMaterialParameterValue(value);
-            if (const auto* texture = std::get_if<XJAssetHandle>(&runtimeValue))
-                ApplyRuntimeMaterialTextureParameter(*runtimeMaterial, parameterName, *texture, *resources, defaultTexture, defaultSampler);
-            else
-                runtimeMaterial->SetParameterValue(parameterName, runtimeValue);
+            const auto* texture = std::get_if<XJAssetHandle>(&runtimeValue);
+            const bool applied = texture
+                ? ApplyRuntimeMaterialTextureParameter(*runtimeMaterial, parameterName, *texture, *resources, defaultTexture, defaultSampler)
+                : runtimeMaterial->SetParameterValue(parameterName, runtimeValue);
+            if (applied && resources->GetAssets()->LoadMaterial(materialAsset))
+                instantiateContext.MaterialScope.AcceptEdit(materialAsset, runtimeMaterial,
+                    resources->GetAssetRevision(materialAsset));
         }
         return true;
     }
@@ -2051,16 +2055,20 @@ namespace XJ
             return false;
 
         // Reset 也会改写 .xjmat，下一次 ViewModel 刷新必须重新生成参数快照。
+        resources->InvalidateAsset(materialAsset);
         InvalidateMaterialInspectorCacheEntry(materialAsset);
 
         auto* runtimeMaterial = InspectorMaterial(scene, *entity, slotIndex);
         const auto* def = shaderAsset ? shaderAsset->Schema.FindParameter(parameterName) : nullptr;
         if (runtimeMaterial && def)
         {
-            if (const auto* texture = std::get_if<XJAssetHandle>(&def->DefaultValue))
-                ApplyRuntimeMaterialTextureParameter(*runtimeMaterial, parameterName, *texture, *resources, defaultTexture, defaultSampler);
-            else
-                runtimeMaterial->SetParameterValue(parameterName, def->DefaultValue);
+            const auto* texture = std::get_if<XJAssetHandle>(&def->DefaultValue);
+            const bool applied = texture
+                ? ApplyRuntimeMaterialTextureParameter(*runtimeMaterial, parameterName, *texture, *resources, defaultTexture, defaultSampler)
+                : runtimeMaterial->SetParameterValue(parameterName, def->DefaultValue);
+            if (applied && resources->GetAssets()->LoadMaterial(materialAsset))
+                instantiateContext.MaterialScope.AcceptEdit(materialAsset, runtimeMaterial,
+                    resources->GetAssetRevision(materialAsset));
         }
         return true;
 

@@ -6,7 +6,7 @@
 
 ## 从模型文件追到视口
 
-1. [XJEditorRenderResources](../Editor/Private/Render/XJEditorRenderResources.cpp) 使用项目注册表、设备和默认着色器路径初始化 [XJRenderResourceManager](../Core/Private/Render/Resource/XJRenderResourceManager.cpp)。初始化和资源获取都在渲染线程执行。启动失败时先检查设备和 `Resource/Shader/Unlit.xjshader`。
+1. [XJProjectContext](../Core/Public/Runtime/XJProjectContext.h) 持有注册表、CPU 资产管理器和 [XJRenderResourceManager](../Core/Private/Render/Resource/XJRenderResourceManager.cpp)。`InitRender` 绑定设备、项目资产服务和默认着色器。[XJEditorRenderResources](../Editor/Public/Render/XJEditorRenderResources.h) 向视口转发请求。初始化与获取 GPU 资源都在渲染线程执行。启动失败时先检查设备和 `Resource/Shader/Unlit.xjshader`。
 2. [XJSceneInstantiator](../Core/Private/Asset/Instantiation/XJSceneInstantiator.cpp) 准备模型，按网格索引调用 `AcquireModelMesh`。管理器先检查注册类型和路径，再查询 GPU 网格。多个节点可以共享缓冲区，各自保留独立的变换。
 3. 材质槽通过 `ResolveMaterial` 解析。句柄为零时使用当前作用域的默认材质。非零引用必须指向已注册的材质。加载失败时，先核对句柄、类型和源文件，再检查回退纹理。
 
@@ -16,7 +16,7 @@
 
 | 获取接口 | 影响结果的因素 |
 | --- | --- |
-| `AcquireMesh` / `AcquireModelMesh` | 句柄、修订号和源路径。模型网格还使用网格索引、修改时间和文件大小。如果修改时间和大小都没有变化，仅靠文件元数据可能无法识别内容变更。 |
+| `AcquireMesh` / `AcquireModelMesh` | 句柄、源路径、项目资产修订号和网格索引。模型准备缓存与 GPU 获取使用相同的修订号。传入的模型修订号过期时，管理器拒绝上传。 |
 | `AcquireTexture` | 句柄、修订号和格式。默认格式为 `VK_FORMAT_R8G8B8A8_UNORM`。保留句柄替换文件后，应显式使缓存失效。 |
 | `AcquireSampler` | 过滤方式和寻址模式。空键请求线性过滤和重复寻址。编辑器的 `GetDefaultSampler()` 返回最近邻过滤、重复寻址的采样器。 |
 | `AcquireMaterial` | 作用域、管理器身份、资产句柄与修订号。每个作用域还持有一份默认材质。作用域交给另一个管理器使用时会清空原有引用。 |
@@ -37,6 +37,8 @@ if (!first || !again || !runtime || first != again || first == runtime)
 只要后续查询仍需共享已有实例，就要保留作用域。清空作用域会释放其中的引用，仍持有材质的 ECS 组件可以继续使用它。需要独立参数的对象应使用单独的作用域。
 
 ## 排查资产未刷新和内存增长
+
+先看[资产修订号](AssetPackaging_CN.md)，再看 GPU 缓存统计。文件模式在查询时检查源文件时间和大小。若替换文件时两者都未变，应显式使缓存失效。`CollectGarbage()` 还会调用 `TrimUnused()` 释放闲置的 CPU 定义，保留修订号。
 
 - **撤销后颜色不对**。[场景历史恢复](../Editor/Private/Controllers/XJEditorSceneController.cpp) 先写回 `.xjmat`，再更新管理器修订号、使作用域条目和 Inspector 缓存失效，最后重建场景。按顺序检查这些步骤。`InvalidateAsset` 影响后续请求，已有组件在替换引用前仍持有原对象。
 - **重复获取仍未命中**。[XJRenderResourceCache](../Core/Public/Render/Resource/XJRenderResourceCache.h) 使用弱引用。验证复用时，两次请求之间要保留强引用。条目过期计为未命中。创建失败不会写入缓存，下次可以重试。

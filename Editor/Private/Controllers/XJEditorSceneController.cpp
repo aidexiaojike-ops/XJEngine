@@ -5,6 +5,8 @@
 #include "Asset/Serialization/XJMaterialAssetSerializer.h"
 #include "Asset/Serialization/XJSceneAssetSerializer.h"
 #include "Asset/XJAssetRegistry.h"
+#include "Asset/XJAssetManager.h"
+#include "Asset/XJAssetPathUtils.h"
 #include "ECS/XJScene.h"
 #include "Render/Resource/XJRenderResourceManager.h"
 #include "Services/XJEditorSceneService.h"
@@ -403,8 +405,23 @@ namespace XJ
 
         if (!mScene || !mAssetRegistry)
             return false;
-        //读取场景
-        auto sceneAsset = XJSceneAssetSerializer::LoadFromFile(scenePath);
+        // 正式场景共享项目内的只读定义。无项目服务的工具仍可按路径打开。
+        auto* resources = mInstantiateContext.Resources;
+        auto* assets = resources ? resources->GetAssets() : nullptr;
+        std::shared_ptr<const XJSceneAsset> sceneAsset;
+        if (assets && sceneHandle)
+        {
+            const auto meta = mAssetRegistry->GetMeta(sceneHandle);
+            if (&assets->GetRegistry() != mAssetRegistry || !meta ||
+                !AreSameAssetPath(meta->SourcePath, scenePath))
+            {
+                spdlog::error("Scene request no longer matches registry: {}", scenePath.string());
+                return false;
+            }
+            sceneAsset = assets->LoadScene(sceneHandle);
+        }
+        else
+            sceneAsset = XJSceneAssetSerializer::LoadFromFile(scenePath);
         if (!sceneAsset)
         {
             spdlog::error("Failed to load scene: {}", scenePath.string());
@@ -412,7 +429,7 @@ namespace XJ
         }
 
         // 正式资产记录保存 Handle/Name/Path；运行时快照只用于失败回滚。
-        std::shared_ptr<XJSceneAsset> previousSceneAssetRecord = mSceneAsset;
+        auto previousSceneAssetRecord = mSceneAsset;
         std::shared_ptr<XJSceneAsset> previousRuntimeSnapshot =
             XJSceneAssetSerializer::BuildFromScene(*mScene);
 
@@ -492,6 +509,9 @@ namespace XJ
         bool saved = XJSceneAssetSerializer::SaveToFile(*sceneAsset, mCurrentScenePath);
         if(saved)
         {
+            // 同一时间戳内连续保存也必须让下一次打开看到新内容。
+            if (mInstantiateContext.Resources && sceneAsset->mHandle)
+                mInstantiateContext.Resources->InvalidateAsset(sceneAsset->mHandle);
             mSceneAsset = sceneAsset;
             mSceneDirty = false;
         }
@@ -1265,7 +1285,7 @@ namespace XJ
         return mInstantiateContext;
     }
 
-    std::shared_ptr<XJSceneAsset> XJEditorSceneController::GetSceneAsset() const
+    std::shared_ptr<const XJSceneAsset> XJEditorSceneController::GetSceneAsset() const
     {
         return mSceneAsset;
     }
@@ -1350,7 +1370,7 @@ namespace XJ
     }
     
     bool XJEditorSceneController::InstantiateSceneAsset(
-        std::shared_ptr<XJSceneAsset> sceneAsset,
+        std::shared_ptr<const XJSceneAsset> sceneAsset,
         XJAssetHandle sceneHandle,
         bool* outSceneModified)
     {

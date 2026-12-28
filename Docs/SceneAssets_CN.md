@@ -21,6 +21,8 @@
 
 [默认项目同步脚本](../cmake/SeedDefaultProject.cmake) 会补入新文件。模板更新时，只有副本仍与上一版模板一致才会被替换。首次同步保留已有文件，模板删除也不会镜像删除本地文件。清理 `bin/` 前请先备份创作内容。
 
+**打包前先核对输入目录。** 编辑器默认写入 `bin/Resource/`，自动化往返测试使用仓库 `Resource/`。两者的注册表可能不同。按[资产缓存与打包指南](AssetPackaging_CN.md)选择目录，确认其中的源文件、元数据和注册表属于同一项目。
+
 ## 项目物理配置
 
 [Physics.json](../Resource/Config/Physics.json) 位于当前项目的 `Resource/Config/`。编辑器初始化时由 [XJPhysicsSettingsService](../Editor/Private/Services/XJPhysicsSettingsService.cpp) 加载。手工编辑前关闭编辑器，防止后续保存碰撞矩阵时用内存中的配置覆盖改动。共享设置时提交模板里的配置文件。

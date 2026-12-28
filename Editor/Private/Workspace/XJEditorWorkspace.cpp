@@ -38,7 +38,7 @@ namespace XJ
             // UIState 必须先于持有其引用的 UI Layer 创建，
             // 并晚于 UI Layer 销毁。
             XJEditorUIState UIState;
-            XJAssetRegistry AssetRegistry;
+            XJAssetRegistry* AssetRegistry = nullptr; // 由宿主的 ProjectContext 持有。
         
             XJEditorAssetController AssetController;
             XJEditorSceneController SceneController;
@@ -130,7 +130,7 @@ namespace XJ
     {
         Shutdown();
 
-        if (info.ResourceRoot.empty() ||
+        if (!info.Registry || info.ResourceRoot.empty() ||
             info.RegistryPath.empty() ||
             info.DefaultScenePath.empty() ||
             info.DefaultSceneHandle == 0 ||
@@ -142,6 +142,7 @@ namespace XJ
             return false;
         }
 
+        mImpl->AssetRegistry = info.Registry;
         mImpl->ResourceRoot = info.ResourceRoot;
         mImpl->RegistryPath = info.RegistryPath;
         mImpl->DefaultScenePath = info.DefaultScenePath;
@@ -163,7 +164,7 @@ namespace XJ
             return false;
         }
 
-        if (registryExists && !mImpl->AssetRegistry.Load(mImpl->RegistryPath))
+        if (registryExists && !mImpl->AssetRegistry->Load(mImpl->RegistryPath))
         {
             spdlog::error(
                 "Editor workspace failed to load existing asset registry '{}'.",
@@ -171,13 +172,13 @@ namespace XJ
             return false;
         }
 
-        mImpl->UIState.AssetRegistry = &mImpl->AssetRegistry;
+        mImpl->UIState.AssetRegistry = mImpl->AssetRegistry;
 
-        mImpl->AssetController.SetAssetRegistry(&mImpl->AssetRegistry);
+        mImpl->AssetController.SetAssetRegistry(mImpl->AssetRegistry);
         mImpl->AssetController.SetRegistryPath(mImpl->RegistryPath);
         mImpl->AssetController.SetRootPath(mImpl->ResourceRoot);
         
-        mImpl->SceneController.SetAssetRegistry(&mImpl->AssetRegistry);
+        mImpl->SceneController.SetAssetRegistry(mImpl->AssetRegistry);
         
         mImpl->Initialized = true;
 
@@ -486,6 +487,9 @@ namespace XJ
         mImpl->Resources = nullptr;
         mImpl->SceneController.SetDefaultResources(nullptr, nullptr);
         mImpl->UIState.AssetRegistry = nullptr;
+        mImpl->SceneController.SetAssetRegistry(nullptr);
+        mImpl->AssetController.SetAssetRegistry(nullptr);
+        mImpl->AssetRegistry = nullptr;
         mImpl->ResourceRoot.clear();
         mImpl->RegistryPath.clear();
         mImpl->DefaultScenePath.clear();
@@ -503,7 +507,7 @@ namespace XJ
     void XJEditorWorkspace::SetRenderResources(XJRenderResourceManager& resources)
     {
         if (!mImpl ||
-            !resources.IsInitialized())
+            !resources.IsInitialized() || resources.GetRegistry() != mImpl->AssetRegistry)
         {
             return;
         }
@@ -530,7 +534,7 @@ namespace XJ
 
 
         context.Registry =
-            &mImpl->AssetRegistry;
+            mImpl->AssetRegistry;
 
         context.Resources =
             &resources;
@@ -587,7 +591,7 @@ namespace XJ
                         .CreateEntityFromDroppedAsset(
                         *mImpl->Scene,
                         payload,
-                        mImpl->AssetRegistry,
+                        *mImpl->AssetRegistry,
                         mImpl->SceneController
                             .GetInstantiateContext(),
                         mImpl->UIState);

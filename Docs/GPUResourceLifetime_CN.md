@@ -6,7 +6,7 @@
 
 ## 所有权和完成点
 
-[项目渲染资源管理器](RenderResources_CN.md)的 `CollectGarbage()` 清理失效的弱引用和材质槽。这里的设备级 `CollectGarbage()` 查询 GPU 完成进度。即使项目缓存已清空，先前提交的绘制也可能仍在使用底层句柄。
+[项目渲染资源管理器](RenderResources_CN.md)的 `CollectGarbage()` 清理过期弱引用、材质槽和闲置的 CPU 资产定义。这里的设备级 `CollectGarbage()` 查询 GPU 完成进度。即使项目缓存已清空，先前提交的绘制也可能仍在使用底层句柄。
 
 `XJVulkanDevice` 持有 `XJGPUResourceLifetimeManager`。它在设备初始化线程上管理第一条 Graphics Queue 的 Timeline Semaphore。序号只在这个设备实例内有效，设备重建后从零开始。句柄、序号和统计快照都不写入场景或项目配置。
 

@@ -2,7 +2,7 @@
 #include "Asset/XJAssetRegistry.h"
 #include "Asset/Loader/XJScriptAssetLoader.h"
 #include "Asset/XJScriptAsset.h"
-#include "Asset/Loader/XJModelAssetLoader.h"
+#include "Asset/XJAssetManager.h"
 #include "Asset/XJModelAsset.h"
 
 #include "ECS/Component/Material/XJSurfaceMaterialComponent.h"
@@ -124,28 +124,18 @@ namespace XJ
             const auto meta = ctx.Registry->GetMeta(ref.Handle);
             if (!meta || meta->Type != XJAssetType::Model)
                 return nullptr;
-            std::error_code ec;
-            const auto sourceTime = std::filesystem::last_write_time(meta->SourcePath, ec);
-            const auto sourceSize = ec ? 0 : std::filesystem::file_size(meta->SourcePath, ec);
-            if (ec)
-            {
-                spdlog::error("Cannot inspect model '{}': {}", meta->SourcePath.string(), ec.message());
-                return nullptr;
-            }
-            // 手动重导入即使文件时间和大小未变，也必须绕过旧的准备缓存。
-            const auto revision = ctx.Resources->GetAssetRevision(ref.Handle);
+            auto* assets = ctx.Resources->GetAssets();
+            if (!assets) return nullptr;
+            const auto revision = assets->GetRevision(ref.Handle);
             const auto cached = ctx.ModelCache.find(ref.Handle);
             if (cached != ctx.ModelCache.end() && cached->second.SourcePath == meta->SourcePath &&
-                cached->second.SourceTime == sourceTime && cached->second.SourceSize == sourceSize &&
                 cached->second.Revision == revision)
                 return &cached->second;
-        
+
             XJPreparedModel prepared;
             prepared.SourcePath = meta->SourcePath;
-            prepared.SourceTime = sourceTime;
-            prepared.SourceSize = sourceSize;
             prepared.Revision = revision;
-            prepared.Asset = XJModelAssetLoader::Load(ref.Handle, *ctx.Registry);
+            prepared.Asset = assets->LoadModel(ref.Handle);
             if (!prepared.Asset)
                 return nullptr;
         
@@ -162,14 +152,16 @@ namespace XJ
                 }
             }
         
-            const XJResourceSourceStamp source{meta->SourcePath, sourceTime, sourceSize};
+            // 文件时间和大小由 CPU 层检查，GPU 键使用同一版本。
+            const XJResourceSourceStamp source{meta->SourcePath};
             prepared.Meshes.reserve(prepared.Asset->Meshes.size());
             for (const auto& geometry : prepared.Asset->Meshes)
             {
                 if (!geometry)
                     return nullptr;
                 const auto meshIndex = static_cast<uint32_t>(prepared.Meshes.size());
-                auto mesh = ctx.Resources->AcquireModelMesh(ref.Handle, meshIndex, *geometry, source);
+                auto mesh = ctx.Resources->AcquireModelMesh(
+                    ref.Handle, meshIndex, *geometry, source, prepared.Revision);
                 if (!mesh || !mesh->IsValid() ||
                     mesh->GetSubmeshCount() == 0 || mesh->GetMaterialSlotCount() == 0)
                 {
@@ -473,6 +465,8 @@ namespace XJ
                 return false;
             }
 
+            auto* assets = ctx.Resources ? ctx.Resources->GetAssets() : nullptr;
+            if (assets && &assets->GetRegistry() != ctx.Registry) return false;
             XJScriptAssetLoadContext scriptContext{ctx.Registry, &ctx.ScriptCache};
             for (const auto& entityData : asset.Entities)
             {
@@ -481,7 +475,9 @@ namespace XJ
 
                 for (const auto& slot : entityData.Script.Slots)
                 {
-                    auto script = XJScriptAssetLoader::LoadScript(slot.Script.Handle, scriptContext);
+                    // 保留只有 Registry 的无渲染测试入口。Play 与 Game 共用项目缓存。
+                    auto script = assets ? assets->LoadScript(slot.Script.Handle)
+                                         : XJScriptAssetLoader::LoadScript(slot.Script.Handle, scriptContext);
                     if (!script || !script->IsCompiled())
                     {
                         spdlog::error("Scene validation failed: script handle={} did not compile.",

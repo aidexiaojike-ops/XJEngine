@@ -21,6 +21,8 @@
 | 选择相机 | 优先使用主相机，未找到时在副本中创建 `GameCamera` | 如果视角意外变化，检查主相机是否进入快照 |
 | 注册系统 | 依次准备物理、脚本和扩展系统，调度器负责启动与停止 | 检查系统工厂是否返回空对象以及注册是否成功 |
 
+Play 使用项目的 `XJAssetManager` 读取脚本定义。多个场景可以共享编译结果，运行时脚本实例仍归各自的世界所有。`LoadScript` 返回非空指针时也要检查 `IsCompiled()` 和诊断。独立的 [XJGameStartup 示例](AssetPackaging_CN.md) 只构造脚本系统，不会执行下面的更新阶段。
+
 ## 一帧里脚本何时能读到物理结果
 
 [调度器](../Core/Private/ECS/System/XJSystemScheduler.cpp) 先执行一轮 `OnUpdate`，再按累计时间执行零到多轮 `OnFixedUpdate`。每轮都按阶段排序。固定步内可以按下表设置断点。

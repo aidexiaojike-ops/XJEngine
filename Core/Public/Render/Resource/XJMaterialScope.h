@@ -45,6 +45,14 @@ namespace XJ
             }
 
 
+            // Inspector 已就地修改同一个实例。只同步此对象的版本，避免后续查找分裂成两个实例。
+            void AcceptEdit(XJAssetHandle h, const XJSurfaceMaterial* instance, uint64_t revision)
+            {
+                auto it = mMaterials.find(h);
+                if (revision && it != mMaterials.end() && it->second.Material.get() == instance)
+                    it->second.Revision = revision;
+            }
+
             size_t GetMaterialCount() const
             {
                 return mMaterials.size() + (mDefaultMaterial ? 1u : 0u);

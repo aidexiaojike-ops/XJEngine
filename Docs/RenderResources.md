@@ -6,7 +6,7 @@
 
 ## Trace a model from disk to the viewport
 
-1. [XJEditorRenderResources](../Editor/Private/Render/XJEditorRenderResources.cpp) initializes one [XJRenderResourceManager](../Core/Private/Render/Resource/XJRenderResourceManager.cpp) with the project registry, device and default shader path. Initialize and acquire on the render thread. Check the device and `Resource/Shader/Unlit.xjshader` if startup fails.
+1. [XJProjectContext](../Core/Public/Runtime/XJProjectContext.h) owns the registry, CPU asset manager and [XJRenderResourceManager](../Core/Private/Render/Resource/XJRenderResourceManager.cpp). `InitRender` binds the device, project asset services and default shader. [XJEditorRenderResources](../Editor/Public/Render/XJEditorRenderResources.h) forwards viewport requests. Initialize and acquire GPU resources on the render thread. Check the device and `Resource/Shader/Unlit.xjshader` if startup fails.
 2. [XJSceneInstantiator](../Core/Private/Asset/Instantiation/XJSceneInstantiator.cpp) prepares the model and requests each indexed mesh through `AcquireModelMesh`. The manager checks the registered type and path before looking up the GPU mesh. Nodes can share buffers while keeping distinct transforms.
 3. Material slots resolve through `ResolveMaterial`. A zero handle selects the scope's default material. A nonzero reference must identify a registered material. If loading fails, check the handle, type and source file before investigating the fallback textures.
 
@@ -16,7 +16,7 @@
 
 | Lookup | What changes the result |
 | --- | --- |
-| `AcquireMesh` / `AcquireModelMesh` | Handle, revision and source path. Model meshes also use mesh index, modification time and file size. The stamp is a metadata check, so equal size and time can hide a content change. |
+| `AcquireMesh` / `AcquireModelMesh` | Handle, source path, project asset revision and mesh index. The model preparation cache and GPU lookup share a revision. The manager rejects uploads with a stale model revision. |
 | `AcquireTexture` | Handle, revision and format. The default format is `VK_FORMAT_R8G8B8A8_UNORM`. Explicitly invalidate after replacing a file under the same handle. |
 | `AcquireSampler` | Filter and address mode. An empty key requests linear filtering with repeat addressing. `GetDefaultSampler()` returns the editor's nearest-filtered repeat sampler. |
 | `AcquireMaterial` | Scope, manager identity, asset handle and revision. A scope also owns one default material. Reusing a scope with a different manager clears its old references. |
@@ -37,6 +37,8 @@ if (!first || !again || !runtime || first != again || first == runtime)
 Keep a scope alive for as long as new lookups should share its instances. Clearing a scope releases its references. ECS components that hold a material can continue using it. Use a dedicated scope for an object that needs independent parameters.
 
 ## Diagnose stale assets and memory growth
+
+Check the [asset revision](AssetPackaging.md) before GPU cache statistics. File mode checks source timestamps and sizes at lookup. Explicitly invalidate replacements that preserve both. `CollectGarbage()` also calls `TrimUnused()` to release unused CPU definitions while preserving revisions.
 
 - **Undo shows the wrong color.** [Scene history restoration](../Editor/Private/Controllers/XJEditorSceneController.cpp) writes the saved `.xjmat` first, invalidates the manager revision, scope entry and Inspector cache, then rebuilds the scene. Check those steps in order. `InvalidateAsset` affects future requests. Existing component references retain the previous object until replaced.
 - **A lookup keeps missing.** [XJRenderResourceCache](../Core/Public/Render/Resource/XJRenderResourceCache.h) holds weak references. Keep a strong reference across requests when testing reuse. An expired entry counts as a miss. A failed creation leaves no cached result, allowing a retry.

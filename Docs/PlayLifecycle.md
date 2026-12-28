@@ -21,6 +21,8 @@ For issues specific to Play, inspect the runtime copy in [XJEditorPlayController
 | Camera selection | Uses the primary camera or creates a fallback `GameCamera` in the copy | If the view changes unexpectedly, verify that the primary camera survived the snapshot. |
 | System registration | Prepares physics, scripts and extension systems in order. The scheduler starts and stops them. | Look for a factory returning null or a failed registration. |
 
+Play reads script definitions through the project’s `XJAssetManager`. Worlds can share compilation results while keeping their own script instances. Check `IsCompiled()` and diagnostics even when `LoadScript` returns an asset. The standalone [XJGameStartup example](AssetPackaging.md) only constructs the script system and skips the update phases below.
+
 ## When scripts can observe physics results
 
 The [scheduler](../Core/Private/ECS/System/XJSystemScheduler.cpp) runs one `OnUpdate` pass followed by zero or more `OnFixedUpdate` passes as accumulated time allows. Each pass follows phase order. Use these checkpoints during a fixed step.

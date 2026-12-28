@@ -14,9 +14,7 @@
 
 #include "Asset/XJAssetRegistry.h"
 
-#include "Asset/Importer/XJTextureImporter.h"
-
-#include "Asset/Importer/XJMaterialImporter.h"
+#include "Asset/XJAssetManager.h"
 
 #include "Graphic/XJVulkanDevice.h"
 
@@ -242,29 +240,10 @@ namespace XJ
             key,
             [&]() -> std::shared_ptr<XJMesh>
             {
-                const std::string source = meta->SourcePath.generic_string();
-
-                // 保留当前工程已有的内置 Mesh 路径。
-                if (source == "builtin://mesh/TJCube" ||
-                    source == "builtin:/mesh/TJCube")
-                {
-                    auto mesh = XJMeshFactory::CreateCubeMesh(
-                            mContext.Device);
-
-                    if (!mesh ||
-                        !mesh->IsValid())
-                    {
-                        return nullptr;
-                    }
-
-                    return mesh;
-                }
-
-                spdlog::error(
-                    "Unsupported mesh source: {}",
-                    source);
-
-                return nullptr;
+                auto cpu = mContext.Assets->LoadMesh(handle);
+                if (!cpu) return nullptr;
+                auto mesh = XJMeshFactory::CreateFromAsset(mContext.Device, *cpu);
+                return mesh && mesh->IsValid() ? mesh : nullptr;
             });
     }
 
@@ -273,7 +252,8 @@ namespace XJ
         XJAssetHandle modelHandle,
         uint32_t meshIndex,
         const XJMeshAsset& asset,
-        const XJResourceSourceStamp& source)
+        const XJResourceSourceStamp& source,
+        uint64_t modelRevision)
     {
         if (!CheckAccess() ||
             modelHandle == 0)
@@ -283,9 +263,11 @@ namespace XJ
 
         const auto meta = mContext.Registry->GetMeta(modelHandle);
 
+        // 模型导入与上传之间源文件可能已变化，旧几何不能写到新版本下。
         if (!meta ||
             meta->Type != XJAssetType::Model ||
-            meta->SourcePath != source.SourcePath)
+            meta->SourcePath != source.SourcePath ||
+            modelRevision != GetAssetRevision(modelHandle))
         {
             spdlog::error(
                 "Invalid model mesh source. Handle={}",
@@ -300,8 +282,7 @@ namespace XJ
 
         key.MeshIndex = meshIndex;
 
-        key.Revision = GetAssetRevision(modelHandle);
-
+        key.Revision = modelRevision;
         key.Source = source;
 
         return mMeshCache.GetOrCreate(
@@ -367,25 +348,14 @@ namespace XJ
             {
                 try
                 {
-                    // 从磁盘读取并解码 CPU TextureAsset。
-                    auto textureAsset = XJTextureImporter::ImportTexture(
-                            meta->SourcePath.string());
-
+                    // 只有 GPU 缓存未命中时，才向资产管理器请求 CPU 像素。
+                    const auto textureAsset = mContext.Assets->LoadTexture(handle);
                     if (!textureAsset)
-                    {
-                        spdlog::warn(
-                            "Texture import failed: {}",
-                            meta->SourcePath.string());
-
                         return nullptr;
-                    }
 
                     // 根据创建参数上传到 GPU。
-                    auto texture = XJTextureFactory::
-                            CreateTextureFromAsset(
-                                mContext.Device,
-                                *textureAsset,
-                                createInfo);
+                    auto texture = XJTextureFactory::CreateTextureFromAsset(
+                        mContext.Device, *textureAsset, createInfo);
 
                     if (!texture)
                     {
@@ -473,31 +443,13 @@ namespace XJ
 
         try
         {
-            // 读取材质资产。
-            auto materialAsset = XJMaterialImporter::ImportMaterial(
-                    meta->SourcePath.string());
-
+            // 资产管理器已补齐元数据。只读定义与作用域内可写的材质实例分开。
+            const auto materialAsset = mContext.Assets->LoadMaterial(handle);
             if (!materialAsset)
-            {
-                spdlog::error(
-                    "Material import failed: {}",
-                    meta->SourcePath.string());
-
                 return nullptr;
-            }
 
-            // Importer 加载后补齐资产元数据。
-            materialAsset->mHandle = meta->Handle;
-
-            materialAsset->mName = meta->Name;
-
-            materialAsset->mPath = meta->SourcePath;
-
-            // 创建可修改的独立材质对象。
             auto material = mMaterialFactory.CreateFromAsset(
-                    *materialAsset,
-                    mWhiteTexture,
-                    mDefaultSampler);
+                *materialAsset, mWhiteTexture, mDefaultSampler);
 
             if (!material ||
                 !material->HasRuntimeParameterBlock())
@@ -596,12 +548,8 @@ namespace XJ
     uint64_t XJRenderResourceManager::GetAssetRevision(
         XJAssetHandle handle) const
     {
-        const auto it = mAssetRevisions.find(handle);
-
-        if (it == mAssetRevisions.end())
-            return 0;
-
-        return it->second;
+        // CPU 和 GPU 只认同一个版本，避免一边重新导入、另一边仍命中旧数据。
+        return mContext.Assets ? mContext.Assets->GetRevision(handle) : 0;
     }
 
     void XJRenderResourceManager::InvalidateAsset(
@@ -613,11 +561,7 @@ namespace XJ
             return;
         }
 
-        // 递增资源版本。
-        //
-        // 已经存在的 MaterialScope 可以通过版本号判断
-        // 自己缓存的材质是否仍然有效。
-        ++mAssetRevisions[handle];
+        mContext.Assets->Invalidate(handle);
 
         // 同一个 Model 可能有多个 GPU Mesh。
         // 需要删除该 Handle 对应的全部子 Mesh 缓存。
@@ -646,6 +590,7 @@ namespace XJ
         if (!CheckAccess())
             return;
 
+        mContext.Assets->TrimUnused();
         mMeshCache.CollectExpired();
 
         mTextureCache.CollectExpired();
@@ -710,8 +655,6 @@ namespace XJ
         mTextureCache.Clear();
 
         mSamplerCache.Clear();
-
-        mAssetRevisions.clear();
 
         // 释放默认资源的强引用。
         mDefaultSampler.reset();

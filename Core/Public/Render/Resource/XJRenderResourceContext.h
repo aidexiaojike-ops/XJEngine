@@ -1,6 +1,8 @@
 #ifndef XJ_RENDER_RESOURCE_CONTEXT_H
 #define XJ_RENDER_RESOURCE_CONTEXT_H
 
+#include "Asset/XJAssetManager.h"
+
 #include <filesystem>
 
 namespace XJ
@@ -10,7 +12,7 @@ namespace XJ
 
     // 渲染资源管理器初始化所需要的外部依赖。
     //
-    // 这里只保存借用指针，不负责销毁 Device 和 Registry。
+    // Device、Registry 和 Assets 均由宿主持有，渲染层只借用。
     // 它们必须比 RenderResourceManager 活得更久。
     struct XJRenderResourceContext
     {
@@ -20,6 +22,9 @@ namespace XJ
         // 当前项目的资产注册表。
         XJAssetRegistry* Registry = nullptr;
 
+        // 借用项目缓存，加载只读定义，并将主动失效通知 CPU 层。
+        XJAssetManager* Assets = nullptr;
+
         // 默认材质使用的 Shader Asset。
         // 由 Runtime 或 Editor 宿主传入。
         std::filesystem::path DefaultShaderPath = "Resource/Shader/Unlit.xjshader";
@@ -28,6 +33,9 @@ namespace XJ
         {
             return Device != nullptr &&
                    Registry != nullptr &&
+                   Assets != nullptr &&
+                   Assets->IsValid() &&
+                   &Assets->GetRegistry() == Registry &&
                    !DefaultShaderPath.empty();
         }
     };

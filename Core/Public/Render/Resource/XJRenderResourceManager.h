@@ -62,6 +62,8 @@ namespace XJ
             }
 
 
+            XJAssetManager* GetAssets() const noexcept { return mContext.Assets; }
+
             XJAssetRegistry* GetRegistry() const
             {
                 return mContext.Registry;
@@ -85,7 +87,8 @@ namespace XJ
                     XJAssetHandle modelHandle,
                     uint32_t meshIndex,
                     const XJMeshAsset& asset,
-                    const XJResourceSourceStamp& source);
+                    const XJResourceSourceStamp& source,
+                    uint64_t modelRevision);
 
 
             // -----------------------------
@@ -236,13 +239,6 @@ namespace XJ
                 XJSamplerResourceKey,
                 XJSampler
             > mSamplerCache;
-
-
-            // 主动失效版本号。
-            std::unordered_map<
-                XJAssetHandle,
-                uint64_t
-            > mAssetRevisions;
 
 
             // 默认资源由管理器强持有。

@@ -6,7 +6,7 @@
 
 ## Ownership and completion
 
-The [project render resource manager](RenderResources.md) uses `CollectGarbage()` to prune expired weak references and material slots. The device-level `CollectGarbage()` described here checks GPU progress. Previously submitted draws may still use handles after the project cache is empty.
+The [project render resource manager](RenderResources.md) uses `CollectGarbage()` to prune expired weak references, material slots and unused CPU asset definitions. The device-level `CollectGarbage()` described here checks GPU progress. Previously submitted draws may still use handles after the project cache is empty.
 
 `XJVulkanDevice` owns `XJGPUResourceLifetimeManager`. On the thread that initialized the device, the manager tracks a timeline semaphore on the first graphics queue. Serials are local to the device instance and restart at zero after recreation. Handles, serials and statistics stay out of scenes and project configuration.
 

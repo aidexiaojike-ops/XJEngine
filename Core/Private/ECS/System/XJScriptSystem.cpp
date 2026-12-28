@@ -1,6 +1,7 @@
 #include "ECS/System/XJScriptSystem.h"
 
 #include "Asset/XJAssetRegistry.h"
+#include "Asset/XJAssetManager.h"
 #include "Asset/XJScriptAsset.h"
 #include "ECS/Component/XJScriptComponent.h"
 #include "ECS/XJEntity.h"
@@ -30,7 +31,7 @@ namespace XJ
             XJAssetHandle ScriptHandle = 0;
             uint64_t LifecycleRevision = 0;
 
-            std::shared_ptr<XJScriptAsset> Asset;
+            std::shared_ptr<const XJScriptAsset> Asset;
             XJScriptInstance Instance;
             XJScriptTimers Timers;
 
@@ -99,6 +100,7 @@ namespace XJ
 
             XJScene* Scene = nullptr;
             XJAssetRegistry* Registry = nullptr;
+            XJAssetManager* Assets = nullptr;
             std::weak_ptr<void> SceneLifetime;
 
             std::unordered_map<XJAssetHandle, XJScriptAssetCacheEntry> ScriptCache;
@@ -324,8 +326,8 @@ namespace XJ
                     }
 
                     XJScriptAssetLoadContext context{Registry, &ScriptCache};
-                    runtime.Asset = XJScriptAssetLoader::LoadScript(
-                        source.Script.Handle, context);
+                    runtime.Asset = Assets ? Assets->LoadScript(source.Script.Handle)
+                                           : XJScriptAssetLoader::LoadScript(source.Script.Handle, context);
 
                     if (runtime.Asset && !runtime.Asset->IsCompiled() &&
                         !runtime.Asset->Diagnostics.empty())
@@ -543,6 +545,14 @@ namespace XJ
 
         if (nativeInvoker)
             mImpl->Invoker = nativeInvoker;
+    }
+
+    XJScriptSystem::XJScriptSystem(
+        XJScene& scene, XJAssetManager& assets, XJScriptExecutionLimits limits,
+        XJScriptNativeInvoker* nativeInvoker, std::shared_ptr<IXJScriptPhysicsService> physicsService)
+        : XJScriptSystem(scene, assets.GetRegistry(), {}, limits, nativeInvoker, std::move(physicsService))
+    {
+        mImpl->Assets = &assets;
     }
 
     XJScriptSystem::~XJScriptSystem()

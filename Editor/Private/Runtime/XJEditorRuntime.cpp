@@ -11,6 +11,7 @@
 #include "Render/XJEditorFrameRenderer.h"
 #include "Workspace/XJEditorWorkspace.h"
 #include "Render/XJEditorRenderResources.h"
+#include "Runtime/XJProjectContext.h"
 
 #include "Edit/XJGlfwWindow.h"
 #include "Graphic/XJVulkanDevice.h"
@@ -187,6 +188,7 @@ namespace XJ
             XJEditorProjectConfig Config;
             XJPhysicsSettings PhysicsSettings;
             // Runtime 按初始化依赖顺序拥有顶层子系统。
+            std::unique_ptr<XJProjectContext> Project;
             std::unique_ptr<XJEditorRenderResources> Resources;
             uint32_t ResourceCollectFrame = 0;
             std::unique_ptr<XJEditorFrameRenderer> FrameRenderer;
@@ -442,9 +444,11 @@ namespace XJ
             Shutdown();
             return false;
         }
-        //
+        // 编辑器和 Play 共用一个项目，Workspace 只借用注册表。
+        mImpl->Project = std::make_unique<XJProjectContext>(XJAssetSource::FromFiles());
         mImpl->Workspace = std::make_unique<XJEditorWorkspace>();
         XJEditorWorkspaceInitInfo workspaceInfo{
+            .Registry = &mImpl->Project->Registry,
             .ResourceRoot = mImpl->Config.Paths.ProjectResourceRoot,
             .RegistryPath = mImpl->Config.Paths.RegistryPath,
             .DefaultScenePath = mImpl->Config.Paths.DefaultScenePath,
@@ -460,17 +464,15 @@ namespace XJ
             return false;
         }
 
-        // 注册表由 Workspace 持有，资源管理器只能在 Workspace 初始化后绑定它。
-        auto* registry = mImpl->Workspace->GetUIState().AssetRegistry;
-        mImpl->Resources = std::make_unique<XJEditorRenderResources>();
         const auto defaultShader = mImpl->Config.Paths.ProjectResourceRoot / "Shader" / "Unlit.xjshader";
-        if (!registry || !mImpl->Resources->Init(*mImpl->RenderContext, *registry, defaultShader))
+        if (!mImpl->Project->InitRender(mImpl->RenderContext->XJGetDevice(), defaultShader))
         {
             spdlog::error("Editor render resources initialization failed.");
             Shutdown();
             return false;
         }
-        mImpl->Workspace->SetRenderResources(mImpl->Resources->GetManager());
+        mImpl->Resources = std::make_unique<XJEditorRenderResources>(*mImpl->Project);
+        mImpl->Workspace->SetRenderResources(mImpl->Project->Render);
 
         // Migrate the default project's old layout before falling back to templates.
         {
@@ -971,7 +973,6 @@ namespace XJ
         if (mImpl->Workspace)
         {
             mImpl->Workspace->Shutdown();
-            // Workspace 对象保留到资源管理器解除对注册表的引用。
         }
 
         if (mImpl->FrameRenderer)
@@ -980,12 +981,12 @@ namespace XJ
             mImpl->FrameRenderer.reset();
         }
 
-        if (mImpl->Resources)
-        {
-            mImpl->Resources->Shutdown();
-            mImpl->Resources.reset();
-        }
+        // 所有借用者先退出，最后释放项目。此时 Vulkan Device 仍存活。
         mImpl->Workspace.reset();
+        mImpl->Resources.reset();
+        if (mImpl->Project)
+            mImpl->Project->ShutdownRender();
+        mImpl->Project.reset();
         mImpl->ResourceCollectFrame = 0;
 
         mImpl->Window = nullptr;

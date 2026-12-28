@@ -21,6 +21,8 @@ The editor checks `--project`, then `XJ_PROJECT_ROOT`, then the executable direc
 
 The [default project seeding script](../cmake/SeedDefaultProject.cmake) adds new files. It replaces an existing copy only if it still matches the previous template. The initial sync preserves existing files, and removing a template file leaves the local copy intact. Back up your work before cleaning `bin/`.
 
+**Check the input directory before packaging.** The editor writes to `bin/Resource/` by default. The automated round trip uses the repository’s `Resource/`. Their registries can differ. Follow [Asset caching and packaging](AssetPackaging.md) to select a directory and verify that its sources, sidecars and registry belong to the same project.
+
 ## Project physics settings
 
 [Physics.json](../Resource/Config/Physics.json) lives in the active project's `Resource/Config/`. [XJPhysicsSettingsService](../Editor/Private/Services/XJPhysicsSettingsService.cpp) loads it during editor initialization. Close the editor before manual edits so a later matrix save cannot overwrite them with cached settings. Commit the template configuration to share the settings.

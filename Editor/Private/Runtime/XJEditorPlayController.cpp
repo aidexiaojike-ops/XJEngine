@@ -126,8 +126,7 @@ namespace XJ
 
         auto scriptSystem = std::make_shared<XJScriptSystem>(
             *candidateScene,
-            registry,
-            std::move(context.ScriptCache),
+            *resources.GetAssets(),
             XJScriptExecutionLimits{},
             nullptr,
             physicsService);
