@@ -10,7 +10,9 @@
 #include "ECS/XJEntity.h"
 #include "ECS/XJReservedUUID.h"
 #include "Geometry/XJBoundingBox.h"
-#include "Render/XJLightSceneUtils.h"
+#include "ECS/Component/XJLightComponent.h"
+#include "Render/System/XJLightSystem.h"
+#include "Render/XJLightUbo.h"
 #include "Services/XJEditorSceneService.h"
 
 #include <nlohmann/json.hpp>
@@ -388,25 +390,36 @@ namespace
         Success(t.ReadWorldPosition(position), "light world read");
         Check(Near(glm::dvec3{position}, {10, 2, 0}), "light inherits position");
         XJLightUbo ubo;
-        XJLightSceneUtils::BuildLightUboFromScene(scene, ubo);
+        std::vector<XJRenderLight> lights;
+        const auto collect = [&]()
+        {
+            XJLightSystem::Collect(scene, lights);
+            XJLightSystem::BuildLightUbo(lights, ubo);
+        };
+        collect();
         Check(ubo.PointCount == 1 && Near(glm::dvec3{ubo.Points[0].PositionIntensity}, {10, 2, 0}),
               "light GPU data uses world position");
         entity->SetActiveSelf(false);
-        XJLightSceneUtils::BuildLightUboFromScene(scene, ubo);
+        collect();
         Check(ubo.PointCount == 0, "inactive light excluded from GPU data");
         entity->SetActiveSelf(true);
         parent->SetActiveSelf(false);
-        XJLightSceneUtils::BuildLightUboFromScene(scene, ubo);
+        collect();
         Check(ubo.PointCount == 0, "inactive parent excludes light from GPU data");
         parent->SetActiveSelf(true);
-        XJLightSceneUtils::BuildLightUboFromScene(scene, ubo);
+        collect();
         Check(ubo.PointCount == 1, "reactivated light returns to GPU data");
-        Check(Near(glm::dvec3{XJLightSceneUtils::BuildDirection(t)}, {0, 1, 0}),
+        light.XJSetLightType(XJLightType::Spot);
+        collect();
+        Check(ubo.SpotCount == 1 && Near(glm::dvec3{ubo.Spots[0].DirectionAngle}, {0, 1, 0}),
               "light direction inherits rotation and retains local +X convention");
+        light.XJSetLightType(XJLightType::Point);
+        light.XJSetEnable(false);
         XJEditorSceneRaycastHit hit;
         Check(XJEditorSceneService::RaycastClosestSceneEntity(scene, {10, 2, 5}, {0, 0, -1}, 20, hit) &&
               hit.Entity == static_cast<XJEditorEntityId>(entity->XJGetUUID()),
-              "light gizmo picking uses rendered world position");
+              "disabled light gizmo remains pickable at its world position");
+        light.XJSetEnable(true);
         Check(!XJEditorSceneService::RaycastClosestSceneEntity(scene, {1, 0, 5}, {0, 0, -1}, 20, hit),
               "light is not picked at its old local position");
 

@@ -4,6 +4,22 @@
 
 [Documentation](README.md)
 
+## Creation and initial upload
+
+[XJGPUResourceFactory](../Platform/Private/Graphic/XJGPUResourceFactory.cpp) creates resources on the render thread. The caller owns the returned objects and the [project resource manager](RenderResources.md) handles reuse. A swapchain wrapper borrows the image handle without allocating memory for it.
+
+| Data | Creation and write path |
+| --- | --- |
+| Static vertices and indices | `CreateVertexBuffer` / `CreateIndexBuffer` require nonempty initial data and a nonzero size. [Buffer construction](../Platform/Private/Graphic/XJVulkanBuffer.cpp) submits the upload automatically. Avoid a second copy. |
+| Dynamic vertices and uniform buffers | `CreateDynamicVertexBuffer` / `CreateUniformBuffer` create CPU-writable buffers. Write only to a reusable frame slot so the GPU can finish reading earlier data. |
+| Sampled textures | [XJTexture](../Core/Private/Render/Resource/XJTexture.cpp) creates an image and color view locally and publishes both only after upload submission succeeds. |
+
+[XJGPUUploadManager](../Platform/Private/Graphic/XJGPUUploadManager.cpp) copies CPU data into staging memory before recording and submitting commands. After a successful return, the caller can release the source data. The GPU may still be copying. The command buffer and staging resources retire with the end-of-frame batch.
+
+- `UploadBuffer` requires a non-host-visible destination and a byte count equal to the entire buffer size. A barrier makes the transfer write visible to later commands.
+- `UploadTexture` initializes owned, single-sample 2D RGBA8 images in UNORM or SRGB format with both `TRANSFER_DST` and `SAMPLED` usage. Supply exactly `width × height × 4` tightly packed bytes. Layouts progress through `UNDEFINED → TRANSFER_DST_OPTIMAL → SHADER_READ_ONLY_OPTIMAL`. Avoid this path for partial updates of existing sampled images.
+- **Failure checks.** Verify the render thread and device, then size, format and usage. Invalid buffer factory arguments throw. Image creation and upload validation can return null and false respectively. Recording failures discard the unsubmitted command. Callers must still handle exceptions from lower layers.
+
 ## Ownership and completion
 
 The [project render resource manager](RenderResources.md) uses `CollectGarbage()` to prune expired weak references, material slots and unused CPU asset definitions. The device-level `CollectGarbage()` described here checks GPU progress. Previously submitted draws may still use handles after the project cache is empty.

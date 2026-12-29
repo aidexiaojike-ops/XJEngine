@@ -6,12 +6,10 @@
 #include "Graphic/XJVulkanRenderPass.h"
 #include "Graphic/VulkanCommon.h"
 #include "Render/Material/XJMaterialRuntimeUploader.h"
-#include "Render/Material/XJSurfaceMaterialRenderItemBuilder.h"
 #include "Render/Resource/XJMaterial.h"
 #include "Render/Resource/XJMaterialFactory.h"
 #include "Render/Resource/XJMesh.h"
 #include "Render/XJRenderTarget.h"
-#include "Render/XJLightSceneUtils.h"
 
 #include <glm/gtc/matrix_inverse.hpp>
 #include "Edit\FileUtil.h"
@@ -49,10 +47,12 @@ namespace XJ
     }
     void XJSurfaceMaterialSystem::OnRender(XJVulkanCommandBuffer cmdBuffer, XJRenderTarget* renderTarget) 
     {
-        if (renderTarget && renderTarget->GetViewOptions().Mode == XJRenderViewMode::Wireframe) return;
-        XJScene *scene = XJGetScene();
+        if (!renderTarget || renderTarget->GetViewOptions().Mode == XJRenderViewMode::Wireframe)
+            return;
 
-        if(!scene){return;}//如果场景不存在，直接返回
+        const auto& items = renderTarget->XJGetRenderWorld().GetSurfaceItems();
+        if (items.empty())
+            return;
 
         XJMaterialPipelineRuntime* defaultRuntime = GetDefaultMaterialRuntime();
         if (!defaultRuntime  || !defaultRuntime->IsValid())
@@ -61,14 +61,7 @@ namespace XJ
             return;
         }
 
-        XJSurfaceMaterialRenderItemBuilder::Build(*scene, mRenderItems);
-        if (mRenderItems.empty())
-            return;// 视图确实为空
-      
-         //bind pipeline
-        //runtime->Pipeline->BindPipeline(cmdBuffer);//绑定管线
-        //vkCmdBindDescriptorSets(cmdBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, mPipelineLayout->XJGetPipelineLayout(), 0, 1,  mDescriptorSets.data(), 0, nullptr);
-        XJVulkanFrameBuffer* frameBuffer = renderTarget ? renderTarget->XJGetCurrentFrameBuffer() : nullptr;
+        XJVulkanFrameBuffer* frameBuffer = renderTarget->XJGetCurrentFrameBuffer();
         if (!frameBuffer) 
         {
             spdlog::error("FrameBuffer is null, skipping render");
@@ -92,19 +85,14 @@ namespace XJ
         XJMaterialRuntimeUploadContext uploadContext = BuildUploadContext(renderTarget);
         const uint32_t frameSlot = uploadContext.FrameSlot % RENDERER_NUM_BUFFER;
 
-        // 收集本帧灯光数据（Unlit 无 Light set 会自动跳过上传，Lit 会消费）。
-        XJLightUbo lightUbo{};
-        XJLightSceneUtils::BuildLightUboFromScene(*scene, lightUbo);
-        uploadContext.LightData = &lightUbo;
-
         mUpdatedFrameRuntimes.clear();
         mRequiredDescriptorCountByRuntime.clear();
 
         // 只统计当前 scene 本帧实际要画的材质。仍然用 material index 做 descriptor 下标，
     // 因此 requiredCount 必须是 max(materialIndex)+1，而不是材质个数。
-        for (const XJMaterialRenderItem& item : mRenderItems)
+        for (const XJMaterialRenderItem& item : items)
         {
-            XJMaterial* material = item.Material;
+            XJMaterial* material = item.Material.get();
             if (!material || material->XJGetIndex() < 0)
                 continue;
         
@@ -150,9 +138,9 @@ namespace XJ
 
         std::unordered_map<XJMaterialPipelineRuntime*, std::unordered_set<uint32_t>> preparedMaterialIndicesByRuntime;
 
-        for (const XJMaterialRenderItem& item : mRenderItems)
+        for (const XJMaterialRenderItem& item : items)
         {
-            XJMaterial* material = item.Material;
+            XJMaterial* material = item.Material.get();
             if (!material || material->XJGetIndex() < 0 || !item.Mesh)
                 continue;
 
@@ -235,9 +223,9 @@ namespace XJ
         XJMaterialPipelineRuntime* boundRuntime = nullptr;
         mUpdatedFrameRuntimes.clear();
         
-        for (const XJMaterialRenderItem& item : mRenderItems)
+        for (const XJMaterialRenderItem& item : items)
         {
-            XJMaterial* material = item.Material;
+            XJMaterial* material = item.Material.get();
             if (!material || material->XJGetIndex() < 0 || !item.Mesh)
                 continue;
 
@@ -334,7 +322,6 @@ namespace XJ
 
     void XJSurfaceMaterialSystem::OnDestroy() 
     {
-        mRenderItems.clear();
         mUpdatedFrameRuntimes.clear();
         mRequiredDescriptorCountByRuntime.clear();
         mUploadStates.clear();

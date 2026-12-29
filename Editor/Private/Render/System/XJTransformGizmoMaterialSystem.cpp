@@ -1,7 +1,5 @@
 #include "Render/System/XJTransformGizmoMaterialSystem.h"
 
-#include "ECS/Component/XJCameraComponent.h"
-#include "ECS/XJEntity.h"
 #include "Graphic/XJVulkanFrameBuffer.h"
 #include "Graphic/XJVulkanPipeline.h"
 #include "Graphic/XJVulkanVertex.h"
@@ -165,19 +163,7 @@ namespace XJ
             return;
         }
 
-        auto* cameraEntity =
-            renderTarget->XJGetCamera();
-
-        if (!cameraEntity ||
-            !cameraEntity->HasComponent<XJCameraComponent>())
-        {
-            return;
-        }
-
-        auto& camera =
-            cameraEntity->GetComponent<XJCameraComponent>();
-
-        if (!camera.XJGetEnabled())
+        if (!renderTarget->XJGetRenderWorld().HasValidCamera())
             return;
 
         auto* frameBuffer =

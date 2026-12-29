@@ -1,6 +1,7 @@
 #include "Render/Material/XJMaterialRuntimeUploader.h"
 
 #include "ECS/Component/Material/XJSurfaceMaterialComponent.h"
+#include "Graphic/XJGPUResourceFactory.h"
 #include "Graphic/XJVulkanBuffer.h"
 #include "Graphic/XJVulkanDescriptorSet.h"
 #include "Graphic/XJVulkanDevice.h"
@@ -144,12 +145,7 @@ namespace XJ
                 runtime.MaterialUboBufferSizes[bufferIndex] != block->GetSize())
             {
                 runtime.MaterialUboBuffers[bufferIndex] =
-                    std::make_shared<XJVulkanBuffer>(
-                        device,
-                        VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
-                        block->GetSize(),
-                        nullptr,
-                        true);
+                    XJGPUResourceFactory::CreateUniformBuffer(device, block->GetSize());
                 runtime.MaterialUboBufferSizes[bufferIndex] = block->GetSize();
             }
 

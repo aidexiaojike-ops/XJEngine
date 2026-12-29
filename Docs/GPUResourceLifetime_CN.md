@@ -4,6 +4,22 @@
 
 [文档首页](README_CN.md)
 
+## 创建与首次上传
+
+[XJGPUResourceFactory](../Platform/Private/Graphic/XJGPUResourceFactory.cpp) 在渲染线程创建资源，调用方持有返回的对象。复用由[项目资源管理器](RenderResources_CN.md)处理。包装交换链图像时只借用句柄，不为它分配显存。
+
+| 数据 | 创建和写入路径 |
+| --- | --- |
+| 静态顶点和索引 | `CreateVertexBuffer` / `CreateIndexBuffer` 要求非空初始数据和非零大小。[缓冲区构造](../Platform/Private/Graphic/XJVulkanBuffer.cpp) 会自动提交上传，无需再复制一次。 |
+| 动态顶点和 Uniform Buffer | `CreateDynamicVertexBuffer` / `CreateUniformBuffer` 创建 CPU 可写缓冲区。只更新已经可复用的帧槽，避免覆盖 GPU 正在读取的数据。 |
+| 采样纹理 | [XJTexture](../Core/Private/Render/Resource/XJTexture.cpp) 先创建图像和颜色视图，上传成功提交后才将两者写入对象成员。 |
+
+[XJGPUUploadManager](../Platform/Private/Graphic/XJGPUUploadManager.cpp) 先将 CPU 数据复制到暂存缓冲区，再录制和提交命令。成功返回后可以释放源数据。此时 GPU 可能仍在执行复制，命令缓冲区和暂存资源随帧末批次回收。
+
+- `UploadBuffer` 要求目标缓冲区不对主机可见，字节数等于整个缓冲区大小。传输写入后通过屏障保证后续命令可见。
+- `UploadTexture` 用于首次上传自有的单采样二维 RGBA8 图像，支持 UNORM 和 SRGB，要求 `TRANSFER_DST` 与 `SAMPLED` 用途。像素必须紧密排列，共 `width × height × 4` 字节。布局按 `UNDEFINED → TRANSFER_DST_OPTIMAL → SHADER_READ_ONLY_OPTIMAL` 转换。不要把它用于已采样图像的局部更新。
+- **失败排查**。先核对渲染线程和设备，再查大小、格式和用途。缓冲区工厂遇到非法参数会抛异常，图像创建或上传参数校验失败可分别返回空指针或 false。录制失败时丢弃未提交命令，调用方仍须处理底层异常。
+
 ## 所有权和完成点
 
 [项目渲染资源管理器](RenderResources_CN.md)的 `CollectGarbage()` 清理过期弱引用、材质槽和闲置的 CPU 资产定义。这里的设备级 `CollectGarbage()` 查询 GPU 完成进度。即使项目缓存已清空，先前提交的绘制也可能仍在使用底层句柄。

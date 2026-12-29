@@ -1,7 +1,6 @@
 #include "Graphic/XJVulkanBuffer.h"
 #include "Graphic/XJVulkanDevice.h"
-#include "Graphic/XJVulkanQueue.h"
-#include "Graphic/XJVulkanCommandBuffer.h"
+#include "Graphic/XJGPUUploadManager.h"
 #include <stdexcept>
 
 namespace XJ
@@ -87,131 +86,37 @@ namespace XJ
             *allocationSize = allocInfo.allocationSize;
     }
 
-    void XJVulkanBuffer::CopyToBuffer(XJVulkanDevice* device, VkBuffer srcBuffer, VkBuffer dstBuffer, size_t size)
-    {
-        if (!device || !device->IsValid())
-        {
-            spdlog::error("CopyToBuffer failed: device is invalid");
-            return;
-        }
-
-        if (srcBuffer == VK_NULL_HANDLE || dstBuffer == VK_NULL_HANDLE || size == 0)
-        {
-            spdlog::error(
-                "CopyToBuffer failed: invalid argument, src={}, dst={}, size={}",
-                static_cast<void*>(srcBuffer),
-                static_cast<void*>(dstBuffer),
-                size);
-            return;
-        }
-
-        VkCommandBuffer commandBuffer = device->CreateAndBeginOneDefaultCommandBuffer();
-
-        if (commandBuffer == VK_NULL_HANDLE)
-        {
-            spdlog::error("CopyToBuffer failed: command buffer is null");
-            throw std::runtime_error("Buffer upload requires a command buffer");
-        }
-
-        VkBufferCopy bufferCopy{};
-        bufferCopy.srcOffset = 0;
-        bufferCopy.dstOffset = 0;
-        bufferCopy.size = size;
-        
-        vkCmdCopyBuffer(commandBuffer, srcBuffer, dstBuffer, 1, &bufferCopy);
-        // 同一图形队列上的后续顶点、索引、着色器或复制命令需要看到传输结果。
-        VkBufferMemoryBarrier barrier{};
-        barrier.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
-        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-        barrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
-        barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        barrier.buffer = dstBuffer;
-        barrier.size = size;
-        vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
-            VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 1, &barrier, 0, nullptr);
-        device->SubmitAndEndOneDefaultCommandBuffer(commandBuffer);
-
-    }
     void XJVulkanBuffer::CreateBuffer(VkBufferUsageFlags usage, const void* data)
     {
-        if(bHostVisible)
+        const VkMemoryPropertyFlags properties = bHostVisible
+            ? VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
+            : VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+        usage |= bHostVisible ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        CreateBufferInternal(mDevice, properties, usage, mSize, &mBuffer, &mBufferMemory, &mAllocationSize);
+
+        if (!data)
+            return;
+
+        try
         {
-             //创建临时缓冲区
-            CreateBufferInternal(mDevice, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                                  usage | VK_BUFFER_USAGE_TRANSFER_SRC_BIT, mSize, &mBuffer, &mBufferMemory, &mAllocationSize);
-    
-            if (data && WriteData(data) != VK_SUCCESS)
+            // 暂存缓冲区可直接映射，只有设备本地缓冲区需要提交复制命令。
+            const bool initialized = bHostVisible
+                ? WriteData(data) == VK_SUCCESS
+                : XJGPUUploadManager::UploadBuffer(*this, data, mSize);
+            if (!initialized)
             {
-                // A failed constructor has no destructor. This buffer has not been submitted.
-                vkDestroyBuffer(mDevice->XJGetDevice(), mBuffer, nullptr);
-                vkFreeMemory(mDevice->XJGetDevice(), mBufferMemory, nullptr);
-                throw std::runtime_error("Initial buffer mapping failed");
+                spdlog::error("Failed to initialize GPU buffer, size={}", mSize);
+                throw std::runtime_error("GPU buffer initialization failed");
             }
         }
-        else
+        catch (...)
         {
-            if(!data)
-            {
-                CreateBufferInternal(
-                    mDevice,
-                    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-                    usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                    mSize,
-                    &mBuffer,
-                    &mBufferMemory, &mAllocationSize);
-                return;
-            }
-
-            //创建临时缓冲区用于数据传输
-            VkBuffer stagingBuffer = VK_NULL_HANDLE;
-            VkDeviceMemory stagingBufferMemory = VK_NULL_HANDLE;
-            VkDeviceSize stagingBytes = 0;
-             //创建临时缓冲区
-            try
-            {
-                //创建临时缓冲区用于数据传输
-                CreateBufferInternal(mDevice, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                      VK_BUFFER_USAGE_TRANSFER_SRC_BIT, mSize, &stagingBuffer, &stagingBufferMemory, &stagingBytes);
-    
-                //将数据复制到临时缓冲区
-                void *mapping = nullptr;
-                const auto mapped = vkMapMemory(mDevice->XJGetDevice(), stagingBufferMemory, 0, mSize, 0, &mapping);
-                if (mapped != VK_SUCCESS)
-                {
-                    spdlog::error("Map staging memory failed: {}", vk_result_string(mapped));
-                    throw std::runtime_error("Staging buffer mapping failed");
-                }
-                memcpy(mapping, data, mSize);
-                vkUnmapMemory(mDevice->XJGetDevice(), stagingBufferMemory);
-
-                //创建实际使用的缓冲区
-                CreateBufferInternal(
-                    mDevice,
-                    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-                    usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                    mSize,
-                    &mBuffer,
-                    &mBufferMemory, &mAllocationSize);
-                
-                //只有存在初始数据时，才从 staging 拷贝到 device buffer
-                CopyToBuffer(mDevice, stagingBuffer, mBuffer, mSize);
-                
-                mDevice->XJGetLifetimeManager().RetireBuffer(
-                    stagingBuffer, stagingBufferMemory, stagingBytes);
-            }
-            catch (...)
-            {
-                // 构造失败时对象本身不会运行析构函数。
-                auto& lifetime = mDevice->XJGetLifetimeManager();
-                lifetime.RetireBuffer(stagingBuffer, stagingBufferMemory, stagingBytes);
-                lifetime.RetireBuffer(mBuffer, mBufferMemory, mAllocationSize);
-                throw;
-            }
-
+            // 构造失败时不会执行析构函数，仍需移交已经分配的句柄。
+            mDevice->XJGetLifetimeManager().RetireBuffer(mBuffer, mBufferMemory, mAllocationSize);
+            throw;
         }
-
     }
+
     VkResult XJVulkanBuffer::WriteData(const void *data)
     {
         if (!data)

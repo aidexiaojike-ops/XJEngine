@@ -24,17 +24,15 @@ namespace XJ
             virtual void OnRender(XJVulkanCommandBuffer cmdBuffer, XJRenderTarget* renderTarget) = 0;
             virtual void OnDestroy() = 0;
 
-            // 注入渲染场景：ScenePreview 用编辑器场景，GamePreview 在 Play 时用运行时克隆。
-            void SetScene(XJScene* scene){mScene = scene;}
-
         protected:
-            XJScene* XJGetScene() const { return mScene; }
+            // 编辑器选中轮廓和辅助图标仍需要查询实体，场景有效性由 RenderTarget 检查。
+            XJScene* XJGetScene() const;
             XJVulkanDevice *XJGetDevice() const;
             const glm::mat4 XJGetProjMat(XJRenderTarget *renderTarget) const;
             const glm::mat4 XJGetViewMat(XJRenderTarget *renderTarget) const;
 
             XJRenderContext* mRenderContext = nullptr; // 由所属 RenderTarget 在 OnInit 前绑定。
-            XJScene* mScene = nullptr;
+            const XJRenderTarget* mRenderTarget = nullptr;
 
     };
 }

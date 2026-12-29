@@ -1,4 +1,5 @@
 #include "Render/XJRenderTarget.h"
+#include "Graphic/XJGPUResourceFactory.h"
 #include "Graphic/XJVulkanFrameBuffer.h"
 #include "Graphic/XJVulkanRenderPass.h"
 #include "Graphic/XJVulkanImage.h"
@@ -147,9 +148,11 @@ namespace XJ
  
 
 
-        if (!mRenderContext.XJGetDevice())
+        XJVulkanDevice* kDevice = mRenderContext.XJGetDevice();
+        XJVulkanSwapchain* kSwapchain = mRenderContext.XJGetSwapchain();
+        if (!kDevice || !kDevice->IsValid() || !kDevice->IsOnRenderThread())
         {
-            spdlog::error("Render context or device is null in ReCreate");
+            spdlog::error("Render target creation requires a valid render-thread device.");
             return false;
         }
 
@@ -157,7 +160,13 @@ namespace XJ
         // 离屏 RenderTarget 通过 Timeline 延迟回收。
         if (bSwapchainTarget)
         {
-            VkResult idleResult = vkDeviceWaitIdle(mRenderContext.XJGetDevice()->XJGetDevice());
+            if (!kSwapchain || kSwapchain->XJGetSwapchainImages().size() < mBufferCount)
+            {
+                spdlog::error("Swapchain has too few images for the render target.");
+                return false;
+            }
+
+            VkResult idleResult = vkDeviceWaitIdle(kDevice->XJGetDevice());
             if (idleResult != VK_SUCCESS)
             {
                 spdlog::error("Swapchain render target wait idle failed: {}", vk_result_string(idleResult));
@@ -165,24 +174,10 @@ namespace XJ
             }
         }
 
-
-        XJVulkanDevice* kDevice = mRenderContext.XJGetDevice();
-        XJVulkanSwapchain* kSwapchain = mRenderContext.XJGetSwapchain();
-
-        auto oldFrameBuffers = std::move(mFrameBuffers);
-        auto oldDepthImages = std::move(mDepthImages);
-     
-        mFrameBuffers.clear();
-        mDepthImages.clear();
-        mFrameBuffers.reserve(mBufferCount);
-
-        //vkDeviceWaitIdle(mRenderContext.XJGetDevice()->XJGetDevice());//// 等待设备空闲，确保无命令缓冲区使用旧资源
-        std::vector<Attachment> kAttachments = mRenderPass->XJGetAttachments();
+        const auto& kAttachments = mRenderPass->XJGetAttachments();
         if(kAttachments.empty())
         {
             spdlog::error("Render pass has no attachments. ReCreate aborted.");
-            mFrameBuffers = std::move(oldFrameBuffers);
-            mDepthImages = std::move(oldDepthImages);
             return false;
         }
         // 改为：分析所有附件
@@ -253,191 +248,84 @@ namespace XJ
         // 验证附件数量与渲染通道匹配
         if (colorAttachmentIndices.empty()) {
             spdlog::error("没有找到颜色附件");
-            mFrameBuffers = std::move(oldFrameBuffers);
-            mDepthImages = std::move(oldDepthImages);
             return false;
         }
 
-        std::vector<VkImage> kSwapchainImages = kSwapchain->XJGetSwapchainImages();
-        for(int i = 0; i < mBufferCount; i++)
+        // 全部帧槽创建成功后再替换，任何一个附件失败都保留原有资源。
+        std::vector<std::shared_ptr<XJVulkanFrameBuffer>> newFrameBuffers;
+        std::vector<std::shared_ptr<XJVulkanDepthImage>> newDepthImages;
+        newFrameBuffers.reserve(mBufferCount);
+        for (uint32_t i = 0; i < mBufferCount; ++i)
         {
             std::vector<std::shared_ptr<XJVulkanImage>> frameColorImages;
-            std::shared_ptr<XJVulkanDepthImage> depthImage = nullptr;
-            std::shared_ptr<XJVulkanImage> resolveImage = nullptr;
-        
-            // 1. 创建颜色附件
-            for (int colorIdx : colorAttachmentIndices) 
-            {
-                const Attachment& colorAttach = kAttachments[colorIdx];
-                std::shared_ptr<XJVulkanImage> colorImg;
+            std::shared_ptr<XJVulkanDepthImage> depthImage;
+            std::shared_ptr<XJVulkanImage> resolveImage;
 
-                // 判断是否为多重采样颜色附件
-                if (colorAttach.samples > VK_SAMPLE_COUNT_1_BIT) 
-                {
-                    // 多重采样颜色附件：创建新图像（不能使用交换链图像）
-                    colorImg = std::make_shared<XJVulkanImage>(
-                        kDevice,
-                        VkExtent3D{mExtent.width, mExtent.height, 1},
-                        colorAttach.format,
-                        colorAttach.usage,
-                        colorAttach.samples
-                    );
-                    spdlog::debug("多重采样颜色附件[{}]: 创建新图像，采样数={}",
-                                  colorIdx, static_cast<int>(colorAttach.samples));
-                }
-                else 
-                {
-                    // 单采样颜色附件：检查是否为交换链目标
-                    if (bSwapchainTarget && i < kSwapchainImages.size() && 
-                        colorAttach.finalLayout == VK_IMAGE_LAYOUT_PRESENT_SRC_KHR) 
-                    {
-                        // 交换链图像作为颜色附件
-                        colorImg = std::make_shared<XJVulkanImage>(
-                            kDevice,
-                            kSwapchainImages[i],
-                            VkExtent3D{mExtent.width, mExtent.height, 1},
-                            colorAttach.format,
-                            colorAttach.usage,
-                            colorAttach.samples
-                        );
-                        spdlog::debug("单采样颜色附件[{}]: 使用交换链图像", colorIdx);
-                    }
-                    else 
-                    {
-                        // 非交换链目标：创建新图像
-                        colorImg = std::make_shared<XJVulkanImage>(
-                            kDevice,
-                            VkExtent3D{mExtent.width, mExtent.height, 1},
-                            colorAttach.format,
-                            colorAttach.usage,
-                            colorAttach.samples
-                        );
-                        spdlog::debug("单采样颜色附件[{}]: 创建新图像", colorIdx);
-                    }
-                }
-                
-                if (!colorImg->IsValid()) {
-                    spdlog::error("颜色附件创建失败: 索引{}", colorIdx);
-                    mFrameBuffers = std::move(oldFrameBuffers);
-                    mDepthImages = std::move(oldDepthImages);
-                    return false;
-                }
-                frameColorImages.push_back(colorImg);
-            }
-        
-            // 2. 创建深度附件（如果有）
-            if (!depthAttachmentIndices.empty()) 
+            // 只有最终用于呈现的单采样附件才借用交换链图像。
+            for (int colorIdx : colorAttachmentIndices)
             {
-                int depthIdx = depthAttachmentIndices[0];
-                const Attachment& depthAttach = kAttachments[depthIdx];
-                
-                XJVulkanPhysicalDevices* physicalDevices = mRenderContext.XJGetPhysicalDevices();
-                if (!physicalDevices) {
-                    spdlog::error("获取物理设备失败");
-                    mFrameBuffers = std::move(oldFrameBuffers);
-                    mDepthImages = std::move(oldDepthImages);
+                const Attachment& color = kAttachments[colorIdx];
+                const bool present = bSwapchainTarget &&
+                    color.samples == VK_SAMPLE_COUNT_1_BIT &&
+                    color.finalLayout == VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+
+                auto image = present
+                    ? XJGPUResourceFactory::WrapSwapchainImage(
+                        kDevice, kSwapchain->XJGetSwapchainImages()[i], mExtent, color)
+                    : XJGPUResourceFactory::CreateAttachmentImage(kDevice, mExtent, color);
+                if (!image)
+                {
+                    spdlog::error("颜色附件创建失败: 索引{}", colorIdx);
                     return false;
                 }
-                
-                depthImage = std::make_shared<XJVulkanDepthImage>(
-                    kDevice,
-                    physicalDevices,
-                    mExtent.width,
-                    mExtent.height,
-                    depthAttach.samples  // 使用渲染通道指定的采样数
-                );
-                if (!depthImage->Create() || !depthImage->IsValid()) {
-                    spdlog::error("深度图像创建失败，格式: {}, 采样数: {}",
-                                 vk_format_string(depthAttach.format), static_cast<int>(depthAttach.samples));
-                    mFrameBuffers = std::move(oldFrameBuffers);
-                    mDepthImages = std::move(oldDepthImages);
-                    return false;
-                }
-                spdlog::debug("深度附件创建成功，采样数: {}, 函数:{}", static_cast<int>(depthAttach.samples), __FILE__);
-                mDepthImages.push_back(depthImage);
+                frameColorImages.push_back(std::move(image));
             }
-            
-        
-            // 3. 创建解析附件（如果有）
+
+            if (!depthAttachmentIndices.empty())
+            {
+                const Attachment& depth = kAttachments[depthAttachmentIndices.front()];
+                depthImage = XJGPUResourceFactory::CreateDepthImage(
+                    kDevice, mRenderContext.XJGetPhysicalDevices(), mExtent, depth.samples);
+                if (!depthImage)
+                {
+                    spdlog::error("深度图像创建失败，格式: {}, 采样数: {}",
+                        vk_format_string(depth.format), static_cast<int>(depth.samples));
+                    return false;
+                }
+                newDepthImages.push_back(depthImage);
+            }
+
+            // 离屏 MSAA 解析到自己的单采样图像，窗口则解析到当前交换链图像。
             if (!resolveAttachmentIndices.empty())
             {
-                int resolveIdx = resolveAttachmentIndices[0]; // 当前 framebuffer API 只支持一个 resolve image
-                const Attachment& resolveAttach = kAttachments[resolveIdx];
-            
-                if (bSwapchainTarget)
-                {
-                    // 交换链目标：MSAA resolve 最终写入当前 swapchain image。
-                    if (i >= kSwapchainImages.size())
-                    {
-                        spdlog::error("Swapchain image count is smaller than render target buffer count.");
-                        mFrameBuffers = std::move(oldFrameBuffers);
-                        mDepthImages = std::move(oldDepthImages);
-                        return false;
-                    }
-                
-                    resolveImage = std::make_shared<XJVulkanImage>(
-                        kDevice,
-                        kSwapchainImages[i],
-                        VkExtent3D{mExtent.width, mExtent.height, 1},
-                        resolveAttach.format,
-                        resolveAttach.usage,
-                        resolveAttach.samples);
-                }
-                else
-                {
-                    // 离屏目标不能使用 swapchain image。resolve attachment 必须是自己的单采样图像，
-                    // 否则预览/离屏 framebuffer 会错误绑定窗口后备图像。
-                    resolveImage = std::make_shared<XJVulkanImage>(
-                        kDevice,
-                        VkExtent3D{mExtent.width, mExtent.height, 1},
-                        resolveAttach.format,
-                        resolveAttach.usage,
-                        resolveAttach.samples);
-                }
-            
-                if (!resolveImage || !resolveImage->IsValid())
+                const int resolveIdx = resolveAttachmentIndices.front();
+                const Attachment& resolve = kAttachments[resolveIdx];
+                resolveImage = bSwapchainTarget
+                    ? XJGPUResourceFactory::WrapSwapchainImage(
+                        kDevice, kSwapchain->XJGetSwapchainImages()[i], mExtent, resolve)
+                    : XJGPUResourceFactory::CreateAttachmentImage(kDevice, mExtent, resolve);
+                if (!resolveImage)
                 {
                     spdlog::error("Resolve attachment image creation failed: index={}", resolveIdx);
-                    mFrameBuffers = std::move(oldFrameBuffers);
-                    mDepthImages = std::move(oldDepthImages);
                     return false;
                 }
             }
-        
-            // 创建帧缓冲
-            auto framebuffer = std::make_shared<XJVulkanFrameBuffer>(
-                kDevice,
-                mRenderPass,
-                frameColorImages,  // 按索引顺序的颜色附件
-                depthImage,        // 可能为nullptr
-                resolveImage,      // 可能为nullptr
-                mExtent.width,
-                mExtent.height
-            );
 
-            if (!framebuffer->IsValid()) {
-                spdlog::error("帧缓冲创建失败");
-                mFrameBuffers.clear();  // 清理已创建的部分
-                break; // 退出循环，避免继续创建无效帧缓冲
-            }
-
-            mFrameBuffers.push_back(framebuffer);
-        }
-         // 如果创建失败，恢复原有帧缓冲区
-        if (mFrameBuffers.empty()) 
-        {
-            if (!oldFrameBuffers.empty()) 
+            auto framebuffer = XJGPUResourceFactory::CreateFrameBuffer(
+                kDevice, mRenderPass, mExtent, frameColorImages, depthImage, resolveImage);
+            if (!framebuffer)
             {
-                mFrameBuffers = std::move(oldFrameBuffers);
-                mDepthImages = std::move(oldDepthImages);
-                spdlog::warn("帧缓冲重建失败，使用旧缓冲区");
-            } else {
-                spdlog::error("帧缓冲创建失败且无旧缓冲区可恢复");
+                spdlog::error("帧缓冲创建失败: 索引{}", i);
+                return false;
             }
-            return false;
+            newFrameBuffers.push_back(std::move(framebuffer));
         }
+
+        mFrameBuffers = std::move(newFrameBuffers);
+        mDepthImages = std::move(newDepthImages);
         return true;
     }
+
     bool XJRenderTarget::BeginRenderTarget(VkCommandBuffer commandBuffer)
     {
         if (!commandBuffer)
@@ -521,14 +409,9 @@ namespace XJ
     {
         if(bBeginRenderTarget)
         {
-            mRenderPass->EndRenderPass(commandBuffer);//结束渲染通道
-            // 对于交换链目标，确保图像布局正确
-            if (bSwapchainTarget) {
-                // 如果需要，可以在这里添加图像布局转换命令
-                // 但渲染通道的finalLayout应该已经处理了这个转换
-                //spdlog::trace("交换链目标渲染结束，图像布局应由渲染通道管理");
-            }
-            
+            mRenderPass->EndRenderPass(commandBuffer);
+            // 录制完成即可放开 CPU 引用，GPU 句柄仍由 Timeline 延迟回收。
+            mRenderWorld.Clear();
             bBeginRenderTarget = false;
         }
         
@@ -656,16 +539,21 @@ namespace XJ
 
     void XJRenderTarget::SetScene(XJScene* scene, XJScene* cameraSource)
     {
+        mRenderWorld.Clear();
         mScene = scene;
+        mSceneLifetime = scene ? scene->GetLifetimeToken() : std::weak_ptr<void>{};
         mCameraSource = cameraSource ? cameraSource : scene;
         mCameraSourceLifetime = mCameraSource ? mCameraSource->GetLifetimeToken() : std::weak_ptr<void>{};
-
-        for(auto& system : mMaterialSystemList)
-        {
-            if (system)
-                system->SetScene(scene);
-        }
     }
+
+    void XJRenderTarget::RenderMaterialSystem(VkCommandBuffer cmdBuffer)
+    {
+        // BeginRenderTarget 已更新相机宽高比，本次绘制的所有系统共享同一份数据。
+        mRenderWorld.Build(XJGetScene(), XJGetCamera(), mViewOptions.Mode);
+        for (const auto& system : mMaterialSystemList)
+            system->OnRender(cmdBuffer, this);
+    }
+
     bool XJRenderTarget::TryResizeOffscreen(VkExtent2D extent)
     {
         if (bSwapchainTarget)

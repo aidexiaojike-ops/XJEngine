@@ -1,5 +1,6 @@
 #include "Render/System/XJDebugLineMaterialSystem.h"
 #include "Render/XJRenderTarget.h"
+#include "Graphic/XJGPUResourceFactory.h"
 #include "Graphic/XJVulkanBuffer.h"
 #include "Graphic/XJVulkanFrameBuffer.h"
 #include "Graphic/XJVulkanPipeline.h"
@@ -41,8 +42,9 @@ void XJDebugLineMaterialSystem::OnRender(XJVulkanCommandBuffer cmd,XJRenderTarge
     }
     // A command buffer is not recorded again until its submission has completed.
     auto& buffer=mBuffers[cmd];
-    if (!buffer) buffer=std::make_shared<XJVulkanBuffer>(XJGetDevice(),VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-        XJPhysicsDebugFrame::MaxLines*2*sizeof(Vertex),nullptr,true);
+    if (!buffer)
+        buffer = XJGPUResourceFactory::CreateDynamicVertexBuffer(
+            XJGetDevice(), XJPhysicsDebugFrame::MaxLines * 2 * sizeof(Vertex));
     if (buffer->WriteDataOffset(mVertices.data(),0,mVertices.size()*sizeof(Vertex))!=VK_SUCCESS) return;
     mPipeline->BindPipeline(cmd);
     VkViewport viewport{0,0,float(fb->XJGetWidth()),float(fb->XJGetHeight()),0,1};

@@ -16,6 +16,8 @@
 
 每次[追加 Prefab](Prefabs_CN.md) 都使用独立的临时材质作用域。实例可以共享项目缓存中的 GPU 网格和纹理。作用域隔离内存中的材质实例，保存同一份 `.xjmat` 仍会影响后续资产加载。
 
+项目管理器负责复用资源，底层 [GPU 工厂与上传管理器](GPUResourceLifetime_CN.md#创建与首次上传) 负责分配和传输。每个目标在录制时构建独立的[视口渲染快照](RenderWorld_CN.md)，其中的绘制项在录制结束前持有网格和材质。
+
 ## 如何选择共享范围
 
 [资源键](../Core/Public/Render/Resource/XJRenderResourceKey.h)记录一次缓存查询的输入。[材质作用域](../Core/Public/Render/Resource/XJMaterialScope.h)决定哪些对象能看到同一次参数修改。

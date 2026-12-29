@@ -1,6 +1,7 @@
 #include "Render/XJSampler.h"
 
 
+#include "Graphic/XJGPUResourceFactory.h"
 #include "Graphic/XJVulkanTextureSampler.h"
 #include "Graphic/XJVulkanDevice.h"
 
@@ -23,11 +24,7 @@ namespace XJ
 
         try
         {
-            mTextureSampler =
-                std::make_shared<XJVulkanTextureSampler>(
-                    device,
-                    filter,
-                    addressMode);
+            mTextureSampler = XJGPUResourceFactory::CreateSampler(device, filter, addressMode);
         }
         catch (const std::exception& e)
         {

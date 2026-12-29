@@ -16,6 +16,8 @@ The host passes an explicit `XJRenderContext&` to [XJRenderer](../Core/Public/Re
 
 Each [prefab append](Prefabs.md) uses a fresh temporary material scope. Instances can share project-cached GPU meshes and textures. Scopes isolate in-memory materials, while edits saved to the same `.xjmat` still affect later loads.
 
+The project manager handles reuse. The [GPU factory and upload manager](GPUResourceLifetime.md#creation-and-initial-upload) allocate and transfer resources. Each target builds its own [render snapshot](RenderWorld.md) whose items hold mesh and material references until recording ends.
+
 ## Choose what to share
 
 [Resource keys](../Core/Public/Render/Resource/XJRenderResourceKey.h) describe immutable inputs to a cache lookup. A [material scope](../Core/Public/Render/Resource/XJMaterialScope.h) controls who can observe changes to mutable parameters.

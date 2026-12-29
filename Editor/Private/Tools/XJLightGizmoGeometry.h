@@ -7,8 +7,7 @@
 
 namespace XJ
 {
-    class XJLightComponent;
-    class XJTransformComponent;
+    struct XJRenderLight;
 }
 
 namespace XJ::LightGizmoGeometry
@@ -23,5 +22,5 @@ namespace XJ::LightGizmoGeometry
     LineGeometry BuildDirectionalGeometry();
     LineGeometry BuildSpotGeometry();
 
-    bool TryBuildModel(const XJTransformComponent& transform, const XJLightComponent& light, glm::mat4& model);
+    glm::mat4 BuildModel(const XJRenderLight& light);
 }

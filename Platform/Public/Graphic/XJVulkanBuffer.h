@@ -10,7 +10,7 @@ namespace XJ
     class XJVulkanBuffer
     {
         private:
-            /* data */
+            friend class XJGPUUploadManager;
             XJVulkanDevice* mDevice = nullptr;
             size_t mSize = 0;
             
@@ -28,7 +28,6 @@ namespace XJ
             XJVulkanBuffer& operator=(const XJVulkanBuffer&) = delete;
             
             static void CreateBufferInternal(XJVulkanDevice* device, VkMemoryPropertyFlags memoryPropertyFlags, VkBufferUsageFlags usage, size_t size, VkBuffer* outBuffer, VkDeviceMemory* outBufferMemory, VkDeviceSize* allocationSize = nullptr);
-            static void CopyToBuffer(XJVulkanDevice* device, VkBuffer srcBuffer, VkBuffer dstBuffer, size_t size);
             
             VkResult WriteData(const void* data);//写入数据到缓冲区
 

@@ -1,3 +1,8 @@
+#include "ECS/XJEntity.h"
+#include "ECS/Component/XJCameraComponent.h"
+#include "ECS/Component/XJLightComponent.h"
+#include "ECS/Component/XJTransformComponent.h"
+#include "Render/XJRenderWorld.h"
 #include "Render/Material/XJMaterialPipelineRuntimeDescriptor.h"
 #include "Render/Material/XJMaterialUploadState.h"
 #include "Render/Resource/XJMaterial.h"
@@ -5,6 +10,7 @@
 #include "Render/Resource/XJRenderResourceCache.h"
 #include "Render/Resource/XJRenderResourceKey.h"
 
+#include <cmath>
 #include <cstdlib>
 #include <spdlog/spdlog.h>
 #include <limits>
@@ -43,6 +49,85 @@ namespace
     auto CreateResource()
     {
         return std::make_shared<TestRenderResource>();
+    }
+
+    void TestRenderWorldCameraIsolation()
+    {
+        using namespace XJ;
+        XJScene editor;
+        XJScene runtime;
+        auto* preview = editor.CreateEntityWithUUIDAndTransform(XJUUID{42}, "Preview");
+        auto* game = runtime.CreateEntityWithUUIDAndTransform(XJUUID{42}, "Game");
+        auto& camera = preview->AddComponent<XJCameraComponent>();
+        camera.XJSetPosition({1, 2, 3});
+        game->AddComponent<XJCameraComponent>().XJSetPosition({4, 5, 6});
+
+        // 两个视口绘制同一运行时场景，相机 UUID 相同但所属场景不同。
+        XJRenderWorld sceneView;
+        XJRenderWorld gameView;
+        sceneView.Build(&runtime, preview, XJRenderViewMode::Final);
+        gameView.Build(&runtime, game, XJRenderViewMode::Final);
+        Check(sceneView.HasValidCamera() && gameView.HasValidCamera(), "both cameras are valid");
+        Check(sceneView.GetCameraPosition() == glm::vec3(1, 2, 3) &&
+              gameView.GetCameraPosition() == glm::vec3(4, 5, 6), "each view uses its own camera");
+
+        camera.XJSetEnabled(false);
+        sceneView.Build(&runtime, preview, XJRenderViewMode::Final);
+        Check(!sceneView.HasValidCamera() && sceneView.GetViewMatrix() == glm::mat4(1.0f) &&
+              sceneView.GetCameraPosition() == glm::vec3(0), "disabled camera resets previous view");
+        Check(gameView.HasValidCamera(), "resetting one view leaves the other intact");
+        gameView.Clear();
+        Check(!gameView.HasValidCamera() && gameView.GetProjectionMatrix() == glm::mat4(1.0f),
+              "clearing the world resets camera data");
+    }
+
+    void TestRenderLights()
+    {
+        using namespace XJ;
+        XJScene scene;
+        auto* entity = scene.CreateEntityWithTransform("Spot");
+        auto& spot = entity->AddComponent<XJLightComponent>();
+        spot.XJSetLightType(XJLightType::Spot);
+        spot.XJSetInnerAngleDegrees(15.0f);
+        spot.XJSetOuterAngleDegrees(45.0f);
+        spot.XJSetRange(12.0f);
+        spot.XJSetEnable(false);
+
+        XJRenderWorld world;
+        world.Build(&scene, nullptr, XJRenderViewMode::Wireframe);
+        const auto& lights = world.GetLights();
+        Check(lights.size() == 1 && !lights.front().Enabled, "disabled light remains visible to gizmos");
+        XJLightUbo data{};
+        XJLightSystem::BuildLightUbo(lights, data);
+        Check(!data.SpotCount, "disabled spot does not occupy a GPU slot");
+
+        spot.XJSetEnable(true);
+        Check(!lights.front().Enabled, "scene edits do not change the current light snapshot");
+        world.Build(&scene, nullptr, XJRenderViewMode::Final);
+        XJLightSystem::BuildLightUbo(lights, data);
+        Check(data.SpotCount == 1 && data.Spots[0].RangeOuter.x == 12.0f &&
+              std::abs(data.Spots[0].DirectionAngle.w - std::cos(glm::radians(15.0f))) < 1e-6f &&
+              std::abs(data.Spots[0].RangeOuter.y - std::cos(glm::radians(45.0f))) < 1e-6f,
+              "spot range and cone cosines match the shader");
+
+        const auto addLights = [&](XJLightType type, uint32_t count)
+        {
+            for (uint32_t i = 0; i < count; ++i)
+                scene.CreateEntityWithTransform("Light")->AddComponent<XJLightComponent>().XJSetLightType(type);
+        };
+        addLights(XJLightType::Directional, 2);
+        addLights(XJLightType::Point, XJ_MAX_POINT_LIGHTS + 1);
+        addLights(XJLightType::Spot, XJ_MAX_SPOT_LIGHTS);
+        world.Build(&scene, nullptr, XJRenderViewMode::Final);
+        XJLightSystem::BuildLightUbo(lights, data);
+        Check(lights.size() == XJ_MAX_POINT_LIGHTS + XJ_MAX_SPOT_LIGHTS + 4 &&
+              data.DirectionalCount == 1 && data.PointCount == XJ_MAX_POINT_LIGHTS &&
+              data.SpotCount == XJ_MAX_SPOT_LIGHTS, "only GPU data is capped");
+
+        world.Clear();
+        XJLightSystem::BuildLightUbo(lights, data);
+        Check(lights.empty() && !data.DirectionalCount && !data.PointCount && !data.SpotCount,
+              "clear removes all lights from the previous view");
     }
 
     void TestRenderResourceCacheReuse()
@@ -395,6 +480,8 @@ namespace
 
 int main()
 {
+    TestRenderWorldCameraIsolation();
+    TestRenderLights();
     TestRenderResourceCacheReuse();
     TestRenderResourceCacheLifetime();
     TestRenderResourceInvalidation();

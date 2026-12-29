@@ -1,14 +1,13 @@
 #include "Render/Resource/XJTexture.h"
-#include "Graphic/XJVulkanBuffer.h"
+#include "Graphic/XJGPUResourceFactory.h"
+#include "Graphic/XJGPUUploadManager.h"
 #include "Graphic/XJVulkanImage.h"
 #include "Graphic/XJVulkanImageView.h"
 #include "Graphic/XJVulkanDevice.h"
 
 #include <spdlog/spdlog.h>
-#include "Asset/Importer/XJTextureImporter.h"
-
-#include <thread>
 #include <limits>
+#include <utility>
 
 namespace XJ
 {
@@ -92,98 +91,28 @@ namespace XJ
 
     void XJTexture::CreateImage(XJVulkanDevice* kDevice, size_t size, const void* data)
     {
-        if (!kDevice ||
-            !kDevice->IsValid() ||
-            !kDevice->IsOnRenderThread() ||
-            size == 0 ||
-            !data)
-        {
-            spdlog::error(
-                "XJTexture::CreateImage invalid input.");
-
-            return;
-        }
-
-        // 后面继续使用现有的图像创建代码。
-        if (size == 0 || !data)
-        {
-            spdlog::error("XJTexture::CreateImage failed: invalid pixel data.");
-            return;
-        }
-
-        if (!kDevice || !kDevice->IsValid())
-        {
-            spdlog::error("XJTexture::CreateImage failed: device is invalid");
-            return;
-        }
-        // 创建 Vulkan 图像（大小为 mWidth x mHeight，格式为 mFormat，包含两种用途：传输目标和可采样）
-        mImage = std::make_shared<XJVulkanImage>(kDevice, VkExtent3D{ mWidth, mHeight, 1 }, 
-                 mFormat, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, 
-                 VK_SAMPLE_COUNT_1_BIT);
-                 
-        if (!mImage || !mImage->IsValid())
+        auto image = XJGPUResourceFactory::CreateTextureImage(kDevice, {mWidth, mHeight}, mFormat);
+        if (!image)
         {
             spdlog::error("XJTexture::CreateImage failed: image creation failed.");
-            mImage.reset();
             return;
         }
-        // 创建图像视图
-        mImageView = std::make_shared<XJVulkanImageView>(kDevice, mImage->XJGetImage(), mFormat, VK_IMAGE_ASPECT_COLOR_BIT);
-        if (!mImageView || mImageView->XJGetImageView() == VK_NULL_HANDLE)
+
+        auto view = XJGPUResourceFactory::CreateColorView(kDevice, *image);
+        if (!view)
         {
             spdlog::error("XJTexture::CreateImage failed: image view creation failed.");
-            mImageView.reset();
-            mImage.reset();
             return;
         }
 
-        // copy data to buffer
-        std::shared_ptr<XJVulkanBuffer> kStageBuffer = std::make_shared<XJVulkanBuffer>(kDevice, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, size, data, true);
+        // 上传成功提交后再发布资源，失败时局部对象按视图、图像的顺序释放。
+        if (!XJGPUUploadManager::UploadTexture(*image, data, size))
+        {
+            spdlog::error("XJTexture::CreateImage failed: texture upload failed.");
+            return;
+        }
 
-        // copy buffer to image
-         // UNDEFINED -> TRANSFER_DST -> copy -> SHADER_READ_ONLY_OPTIMAL
-        // 将图像的布局转换为可进行传输的状态
-        VkCommandBuffer cmdBuffer = kDevice->CreateAndBeginOneDefaultCommandBuffer();
-
-        if (cmdBuffer == VK_NULL_HANDLE)
-        {
-            spdlog::error("XJTexture::CreateImage failed: command buffer is null.");
-            mImageView.reset();
-            mImage.reset();
-            return;
-        }
-        if (!XJVulkanImage::TransitionLayout(
-            cmdBuffer,
-            mImage->XJGetImage(),
-            mImage->XJGetFormat(),
-            VK_IMAGE_LAYOUT_UNDEFINED,
-            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL))
-        {
-            spdlog::error("XJTexture::CreateImage failed: transition to transfer layout failed.");
-            kDevice->DiscardDefaultCommandBuffer(cmdBuffer);
-            mImageView.reset();
-            mImage.reset();
-            return;
-        }
-        // 将缓冲区中的数据拷贝到 Vulkan 图像
-        mImage->CopyFromBuffer(cmdBuffer, kStageBuffer.get());
-          // 将图像的布局转换为着色器只读状态
-        if (!XJVulkanImage::TransitionLayout(
-            cmdBuffer,
-            mImage->XJGetImage(),
-            mImage->XJGetFormat(),
-            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL))
-        {
-            spdlog::error("XJTexture::CreateImage failed: transition to shader-read layout failed.");
-            kDevice->DiscardDefaultCommandBuffer(cmdBuffer);
-            mImageView.reset();
-            mImage.reset();
-            return;
-        }
-         // 提交命令缓冲区
-        kDevice->SubmitAndEndOneDefaultCommandBuffer(cmdBuffer);
-        // CPU 释放引用，暂存缓冲区由 Timeline 在上传完成后回收。
-        kStageBuffer.reset();
+        mImage = std::move(image);
+        mImageView = std::move(view);
     }
 }

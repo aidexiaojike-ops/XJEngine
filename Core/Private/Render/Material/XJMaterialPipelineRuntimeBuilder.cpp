@@ -1,5 +1,6 @@
 #include "Render/Material/XJMaterialPipelineRuntimeBuilder.h"
 
+#include "Graphic/XJGPUResourceFactory.h"
 #include "Graphic/XJVulkanDescriptorSet.h"
 #include "Graphic/XJVulkanBuffer.h"
 #include "Graphic/XJVulkanPipeline.h"
@@ -140,8 +141,8 @@ namespace XJ
             for (uint32_t slot = 0; slot < RENDERER_NUM_BUFFER; ++slot)
             {
                 runtime.LightDescSets[slot] = lightDescSets[slot];
-                runtime.LightUboBuffers[slot] = std::make_shared<XJVulkanBuffer>(
-                    device, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, sizeof(XJLightUbo), nullptr, true);
+                runtime.LightUboBuffers[slot] =
+                    XJGPUResourceFactory::CreateUniformBuffer(device, sizeof(XJLightUbo));
 
                 lightBufferInfos[slot] = DescriptorSetWriter::BuildBufferInfo(
                     runtime.LightUboBuffers[slot]->XJGetBuffer(), 0, sizeof(XJLightUbo));
@@ -195,12 +196,7 @@ namespace XJ
 
             runtime.FrameUboDescSets[frameSlot] = frameDescSets[frameSlot];
             runtime.FrameUboBuffers[frameSlot] =
-                std::make_shared<XJ::XJVulkanBuffer>(
-                    device,
-                    VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
-                    sizeof(XJFrameUbo),
-                    nullptr,
-                    true);
+                XJGPUResourceFactory::CreateUniformBuffer(device, sizeof(XJFrameUbo));
 
             if (!runtime.FrameUboBuffers[frameSlot])
             {

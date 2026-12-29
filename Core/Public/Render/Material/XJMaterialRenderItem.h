@@ -12,8 +12,8 @@ namespace XJ
 
     struct XJMaterialRenderItem
     {
-        XJMaterial* Material = nullptr;
-        // RenderItem 持有 shared_ptr，保证命令录制期间 Mesh 不会因为组件或缓存变化而释放。
+        // 录制期间持有资源，避免场景组件替换后留下悬空指针。线框允许材质为空。
+        std::shared_ptr<XJMaterial> Material;
         std::shared_ptr<XJMesh> Mesh;
         // 指向 Mesh 内部真正需要绘制的 submesh。
         uint32_t SubmeshIndex = 0;

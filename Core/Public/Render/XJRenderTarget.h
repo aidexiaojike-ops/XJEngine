@@ -6,7 +6,7 @@
 #include "ECS/XJUUID.h"
 #include "Diagnostics/XJPerformanceData.h"
 #include "Render/System/XJMaterialSystem.h"
-#include "Render/XJRenderViewOptions.h"
+#include "Render/XJRenderWorld.h"
 
 
 #include "spdlog/spdlog.h"
@@ -42,7 +42,9 @@ namespace XJ
             bool bBeginRenderTarget = false; // 标志是否已开始渲染目标
 
             // Render content and camera may belong to different scenes.
+            XJRenderWorld mRenderWorld;
             XJScene* mScene = nullptr;
+            std::weak_ptr<void> mSceneLifetime;
             XJScene* mCameraSource = nullptr;
             std::weak_ptr<void> mCameraSourceLifetime;
 
@@ -99,21 +101,16 @@ namespace XJ
 
                 std::shared_ptr<XJMaterialSystem> system = std::make_shared<T>(std::forward<Args>(args)...);//实例化材质系统
                 system->mRenderContext = &mRenderContext;
-                system->SetScene(mScene);
+                system->mRenderTarget = this;
                 system->OnInit(mRenderPass);
                 mMaterialSystemList.push_back(system);//添加
             }
 
-            void RenderMaterialSystem(VkCommandBuffer cmdBuffer)
-            {
-                for(auto &item: mMaterialSystemList)//便利所有的材质系统
-                {
-                    item->OnRender(cmdBuffer, this);//渲染
-                }
-            }
-            
-            //把 scene 注入该 RenderTarget 挂载的所有材质系统。
+            void RenderMaterialSystem(VkCommandBuffer cmdBuffer);
+            const XJRenderWorld& XJGetRenderWorld() const { return mRenderWorld; }
+
             void SetScene(XJScene* scene, XJScene* cameraSource = nullptr);
+            XJScene* XJGetScene() const { return mSceneLifetime.expired() ? nullptr : mScene; }
 
             bool IsValid() const
             {

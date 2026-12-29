@@ -308,6 +308,8 @@ File / extracted package -> XJAssetManager (CPU) -> XJRenderResourceManager -> G
 - JSON `.schema` / `.xjshader` assets define parameters and bindings. Validation, cross-stage SPIR-V reflection and descriptor-layout builders connect assets to runtime parameter blocks and texture bindings.
 - `Unlit.schema` and `Lit.schema` share the surface runtime. Lit supports base color/albedo texture, specular strength and shininess with forward directional/point/spot lighting; this is not a full PBR renderer.
 - Shared `XJFrameUbo` and `XJLightUbo` carry camera/frame data and **one directional, up to eight point and eight spot lights**. Lights persist type, enabled state, color, intensity, range and cone angles.
+- Each target builds a separate [XJRenderWorld](Core/Private/Render/XJRenderWorld.cpp) before recording material draws. Scene and Game can use different cameras and modes. Material systems read the camera, draw lists and lights from the snapshot. Recording completion releases the item references.
+- [XJLightSystem](Core/Private/Render/System/XJLightSystem.cpp) keeps disabled lights on active entities available to editor tools. Shading uses the last enabled directional light encountered and the first eight enabled points and spots of each type. See [Viewport rendering and lighting](Docs/RenderWorld.md).
 - Material instance IDs and parameter/resource revisions drive per-frame-slot uploads. Descriptor pools grow on demand. The material factory reuses expired instance slots.
 
 #### Project render resources and material scopes
@@ -324,6 +326,8 @@ Mesh, texture and sampler caches hold weak references. `InvalidateAsset(handle)`
 
 #### GPU resource lifetime
 
+[XJGPUResourceFactory](Platform/Public/Graphic/XJGPUResourceFactory.h) creates buffers, images, samplers and framebuffers on the render thread. [XJGPUUploadManager](Platform/Private/Graphic/XJGPUUploadManager.cpp) stages initial uploads of static geometry and RGBA8 textures. The caller can release CPU source data after successful submission. The timeline tracks GPU completion. See [upload requirements and troubleshooting](Docs/GPUResourceLifetime.md#creation-and-initial-upload).
+
 The device owns an [XJGPUResourceLifetimeManager](Platform/Public/Graphic/XJGPUResourceLifetimeManager.h). A texture or buffer can go out of scope while submitted draws still use it. The manager keeps the Vulkan handles alive until the graphics queue reaches a completion marker.
 
 1. **Hand off ownership.** Workers can enqueue cleanup callbacks. Capture the handles by value and keep callbacks `noexcept` and independent of the original C++ object. The manager takes ownership of an upload command buffer only after submission succeeds.
@@ -335,7 +339,7 @@ Presentation has a separate lifetime. [XJRenderer](Core/Private/Render/XJRendere
 #### Mesh Wireframe render path
 
 1. The Display menu submits a viewport request. [`XJEditorViewportDisplayController`](Editor/Private/Controllers/XJEditorViewportDisplayController.cpp) checks the target's capabilities and applies the mode through `XJRenderViewOptions`; Scene and Game advertise Wireframe independently.
-2. The Base and Surface material systems skip their normal draws for a Wireframe target. [`XJMeshWireframeMaterialSystem`](Editor/Private/Render/System/XJMeshWireframeMaterialSystem.cpp) visits active entities with a valid world Transform and draws the mesh submeshes referenced by their Base/Surface slots.
+2. Base and Surface skip filled draws for a Wireframe target. [XJMeshWireframeMaterialSystem](Editor/Private/Render/System/XJMeshWireframeMaterialSystem.cpp) reads meshes, submesh indices and world matrices from both target draw lists. Wireframe extraction accepts a missing material, so mesh edges may still appear when a material is invalid.
 3. The first draw for a source mesh in a viewport builds indexed line geometry from CPU positions and triangle indices. It removes self-edges and deduplicates undirected edges **within each submesh** (not across submesh boundaries or between distinct vertex indices at the same position). The viewport's wireframe system caches the generated mesh without keeping the source mesh alive.
 4. [`XJEditorLineMaterialSystem`](Editor/Private/Render/System/XJEditorLineMaterialSystem.cpp) supplies the shared Vulkan `LINE_LIST` pipeline for mesh edges and Scene light/camera gizmos, using the existing `EditorLightGizmo` shaders. It passes the per-draw MVP and line color as push constants. This path does not switch polygon rasterization to `LINE` or require `fillModeNonSolid` for the wireframe.
 
@@ -479,6 +483,7 @@ Coverage includes:
 - Local/World acceptance behavior, field isolation, reflected/lossy scale, rejection feedback and Undo/Redo preservation.
 - [XJPrefabTests](Tests/Asset/XJPrefabTests.cpp) covers subtree export, repeated placement, joint remapping, script slot isolation, partial rollback and multi-root grouping.
 - [XJMaterialStateTests](Tests/Render/XJMaterialStateTests.cpp) checks material uploads, cache hits, weak-reference expiry, invalidation, distinct model mesh and texture keys, and retries after sampler creation fails.
+- Rendering regressions also cover distinct cameras sharing a UUID across views, reset after camera disablement, light limits and spot cone conversion. Editor `XJTransformIntegrationTests` checks world-space light direction and picking a disabled light.
 - [XJGPUResourceLifetimeTests](Tests/Render/XJGPUResourceLifetimeTests.cpp) holds back GPU completion to check for premature release, then verifies release order, upload ownership, concurrent producers and final cleanup. It enables the Khronos validation layer when available. CTest reports exit code 77 as skipped if no suitable Vulkan environment is available.
 - `XJViewportDisplayTests` checks that both viewports receive the same device counters and that a Game Wireframe request leaves the Scene mode unchanged.
 - `XJGltfImporterTests` covers accessor buffer boundaries and overflow, hierarchy and mesh sharing, transformed bounds, cyclic graph rejection, bundled GLB metadata/loading and omission of generated nodes from snapshots. Editor tests also cover the model renderer Inspector view and dependency checks before deleting assets.

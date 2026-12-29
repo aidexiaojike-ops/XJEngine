@@ -1,5 +1,6 @@
 #include "Render/Resource/XJMesh.h"
 
+#include "Graphic/XJGPUResourceFactory.h"
 #include "Graphic/XJVulkanDevice.h"
 
 #include <spdlog/spdlog.h>
@@ -128,11 +129,8 @@ namespace XJ
         }
 
 
-        mVertexBuffer = std::make_shared<XJVulkanBuffer>(
-            device,
-            VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-            sizeof(vertices[0]) * vertices.size(),
-            vertices.data());
+        mVertexBuffer = XJGPUResourceFactory::CreateVertexBuffer(
+            device, sizeof(vertices[0]) * vertices.size(), vertices.data());
 
         if (!mVertexBuffer || mVertexBuffer->XJGetBuffer() == VK_NULL_HANDLE)
         {
@@ -142,11 +140,8 @@ namespace XJ
 
         if (mIndexCount > 0)
         {
-            mIndexBuffer = std::make_shared<XJVulkanBuffer>(
-                device,
-                VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                sizeof(indices[0]) * indices.size(),
-                indices.data());
+            mIndexBuffer = XJGPUResourceFactory::CreateIndexBuffer(
+                device, sizeof(indices[0]) * indices.size(), indices.data());
 
             if (!mIndexBuffer || mIndexBuffer->XJGetBuffer() == VK_NULL_HANDLE)
             {

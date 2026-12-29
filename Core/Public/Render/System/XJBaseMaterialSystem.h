@@ -2,8 +2,6 @@
 #define XJ_BASEMATERIALSYSTEM_H
 
 #include "Render/System/XJMaterialSystem.h"
-#include "ECS/Component/Material/XJBaseMaterialComponent.h"
-#include "ECS/Component/XJTransformComponent.h"
 #include "Render/XJRenderer.h"
 #include <array>
 #include <cstddef>

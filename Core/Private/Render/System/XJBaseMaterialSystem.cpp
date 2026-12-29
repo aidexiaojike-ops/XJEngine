@@ -1,4 +1,5 @@
 #include "Render/System/XJBaseMaterialSystem.h"//获取基础材质系统信息
+#include "Graphic/XJGPUResourceFactory.h"
 #include "Graphic/XJVulkanPipeline.h"//获取管线信息
 #include "Edit/FileUtil.h"//获取文件工具类
 #include "Graphic/XJVulkanVertex.h"//获取几何体工具类
@@ -7,11 +8,11 @@
 #include "Graphic/XJVulkanFrameBuffer.h"//获取帧缓冲信息
 #include "Render/XJRenderTarget.h"//获取渲染目标信息
 
-#include "ECS/XJEntity.h"//获取实体信息
+#include "Render/Resource/XJMesh.h"
+#include "Render/XJSampler.h"
 
 #include "Graphic/XJVulkanImageView.h"//获取图像视图信息
 #include "Graphic/XJVulkanPhysicalDevices.h"//获取物理设备信息
-#include "ECS/Component/XJCameraComponent.h"//获取摄像机组件信息
 
 #include "Asset/Importer/XJTextureImporter.h"
 #include "Render/Resource/XJTextureFactory.h"
@@ -106,23 +107,13 @@ namespace XJ
             spdlog::error("XJBaseMaterialSystem descriptor set allocation failed");//如果默认会用 mDescriptorSets[0]，这里马上检查
             return;
         }
-        //buffer的资源准备
-       for (uint32_t frameSlot = 0; frameSlot < RENDERER_NUM_BUFFER; ++frameSlot)
+        // 每个帧槽位使用独立 UBO，避免覆盖 GPU 仍在读取的数据。
+        for (uint32_t frameSlot = 0; frameSlot < RENDERER_NUM_BUFFER; ++frameSlot)
         {
-            // 每个帧槽位一套 UBO buffer，防止当前帧 WriteData 覆盖 GPU 正在读的上一帧。
-            mGlobalBuffers[frameSlot] = std::make_shared<XJ::XJVulkanBuffer>(
-                kDevice,
-                VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                sizeof(GlobalUbo),
-                nullptr,
-                true);
-            
-            mInstanceBuffers[frameSlot] = std::make_shared<XJ::XJVulkanBuffer>(
-                kDevice,
-                VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                MAX_ENTITIES * mDynamicAlignment,
-                nullptr,
-                true);
+            mGlobalBuffers[frameSlot] = XJGPUResourceFactory::CreateUniformBuffer(
+                kDevice, sizeof(GlobalUbo), VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+            mInstanceBuffers[frameSlot] = XJGPUResourceFactory::CreateUniformBuffer(
+                kDevice, MAX_ENTITIES * mDynamicAlignment, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
         }
         //贴图
         auto kAssetA = XJTextureImporter::ImportTexture(XJ_RES_TEXTURE_DIR"R.png");
@@ -214,24 +205,14 @@ namespace XJ
 
     void XJBaseMaterialSystem::OnRender(XJVulkanCommandBuffer cmdBuffer, XJRenderTarget *renderTarget)
     {
-        if (renderTarget && renderTarget->GetViewOptions().Mode == XJRenderViewMode::Wireframe) return;
-        //entt::each
-        XJScene *scene = XJGetScene();
+        if (!renderTarget || renderTarget->GetViewOptions().Mode == XJRenderViewMode::Wireframe)
+            return;
 
-        if(!scene){return;}//如果场景不存在，直接返回
+        const auto& items = renderTarget->XJGetRenderWorld().GetBaseItems();
+        if (items.empty())
+            return;
 
-        const entt::registry& kReg = scene->XJGetEcsRegistry();//拿到注射器
-        auto kView = kReg.view<XJTransformComponent, XJBaseMaterialComponent>();//获取视图，包含有变换组件、网格组件和基础材质组件的实体
-
-        if (kView.end() == kView.begin()) 
-        {
-           return;   // 视图确实为空
-        }
-      
-
-         //bind pipeline
-        mPipeline->BindPipeline(cmdBuffer);//绑定管线
-        //vkCmdBindDescriptorSets(cmdBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, mPipelineLayout->XJGetPipelineLayout(), 0, 1,  mDescriptorSets.data(), 0, nullptr);
+        mPipeline->BindPipeline(cmdBuffer);
         XJ::XJVulkanFrameBuffer *kFrameBuffer = renderTarget->XJGetCurrentFrameBuffer();
         if (!kFrameBuffer) 
         {
@@ -271,52 +252,34 @@ namespace XJ
      
         // descriptor set 在 OnInit 写入一次；每帧只更新 UBO buffer 内容。
 
-        uint32_t drawIndex = 0; // 实体索引，用于动态UBO偏移计算
-        //setup custiom params
-        kView.each([this, &cmdBuffer, &drawIndex, frameSlot,renderTarget](const auto &entity, const XJTransformComponent& transComp, const XJBaseMaterialComponent& matComp)
+        uint32_t drawIndex = 0;
+        for (const auto& item : items)
         {
-            (void)entity;
-            if (!transComp.XJGetOwner()->IsActiveInHierarchy()) return;
-
-            for (const auto& slot : matComp.XJGetSlots())//要是没有材质酒放弃渲染
+            if (drawIndex >= MAX_ENTITIES)
             {
-                if(drawIndex >= MAX_ENTITIES)
-                {
-                    spdlog::warn("XJBaseMaterialSystem reached the " "maximum draw count {}.",MAX_ENTITIES);
-                    return;
-                }
-
-                XJMesh* mesh = slot.Mesh ? slot.Mesh.get() : nullptr;
-
-                XJBaseMaterial* material = slot.Material ? slot.Material.get() : nullptr;
-                if (!mesh || !material)
-                    continue;
-
-                const XJSubmesh* submesh = mesh->GetSubmesh(slot.SubmeshIndex);
-                if (!submesh || !submesh->IsValid(mesh->GetIndexCount()))
-                {
-                    spdlog::warn(
-                        "Base material draw skipped: "
-                        "invalid submesh index {}.",
-                        slot.SubmeshIndex);
-                    continue;
-                }
-
-                if (transComp.ReadWorldMatrix(mInstanceUbo[frameSlot].modelMat) != XJTransformStatus::Success)
-                    continue;
-                const uint32_t dynamicOffset = drawIndex * mDynamicAlignment;//计算动态偏移
-                mInstanceBuffers[frameSlot]->WriteDataOffset(&mInstanceUbo[frameSlot], dynamicOffset, sizeof(InstanceUbo));//UBO写入数据偏移
-                VkDescriptorSet descriptorSet = mDescriptorSets[frameSlot];
-                vkCmdBindDescriptorSets(cmdBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, mPipelineLayout->XJGetPipelineLayout(), 0, 1, &descriptorSet, 1, &dynamicOffset);
-                if (mesh->DrawSubmesh(cmdBuffer, slot.SubmeshIndex))
-                    renderTarget->RecordDrawCall();
-
-                ++drawIndex;
+                spdlog::warn("XJBaseMaterialSystem reached the maximum draw count {}.", MAX_ENTITIES);
+                break;
             }
-           
-        });
 
+            const XJSubmesh* submesh = item.Mesh->GetSubmesh(item.SubmeshIndex);
+            if (!submesh || !submesh->IsValid(item.Mesh->GetIndexCount()))
+            {
+                spdlog::warn("Base material draw skipped: invalid submesh index {}.", item.SubmeshIndex);
+                continue;
+            }
 
+            mInstanceUbo[frameSlot].modelMat = item.ModelMatrix;
+            const uint32_t dynamicOffset = drawIndex * mDynamicAlignment;
+            mInstanceBuffers[frameSlot]->WriteDataOffset(
+                &mInstanceUbo[frameSlot], dynamicOffset, sizeof(InstanceUbo));
+            VkDescriptorSet descriptorSet = mDescriptorSets[frameSlot];
+            vkCmdBindDescriptorSets(cmdBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                mPipelineLayout->XJGetPipelineLayout(), 0, 1, &descriptorSet, 1, &dynamicOffset);
+            if (item.Mesh->DrawSubmesh(cmdBuffer, item.SubmeshIndex))
+                renderTarget->RecordDrawCall();
+
+            ++drawIndex;
+        }
     }
 
     void XJBaseMaterialSystem::OnDestroy()

@@ -14,6 +14,7 @@ Start with the [Windows quick start](../README.md#quick-start) to build the edit
 | How do I change gravity and the timestep? | [Project physics settings](SceneAssets.md#project-physics-settings) | Compare the active project’s `Physics.json` with the scheduler settings |
 | Why won't the door swing? How does a joint find its other endpoint? | [Physics worlds and joints](Physics.md) | Inspect Door, DoorFrame and their collision wireframes |
 | Why does a color edit affect another object? Why did a cache lookup miss? | [Render resources and material scopes](RenderResources.md) | Compare instances across two material scopes |
+| Why is a light selectable but dark, or a mesh visible only in Wireframe? | [Viewport rendering and lighting](RenderWorld.md) | Compare cameras, draw items and light slots across views |
 | When can the renderer release an old viewport texture? | [Vulkan resource retirement](GPUResourceLifetime.md) | Compare timeline serials with queued memory |
 
 ## Follow one Play session

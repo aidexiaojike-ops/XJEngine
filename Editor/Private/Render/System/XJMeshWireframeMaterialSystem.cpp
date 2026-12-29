@@ -1,10 +1,7 @@
 #include "Render/System/XJMeshWireframeMaterialSystem.h"
-#include "ECS/Component/Material/XJBaseMaterialComponent.h"
-#include "ECS/Component/Material/XJSurfaceMaterialComponent.h"
+#include "Render/Resource/XJMesh.h"
 #include <unordered_set>
 #include <limits>
-#include "ECS/Component/XJTransformComponent.h"
-#include "ECS/XJScene.h"
 #include "Render/XJRenderTarget.h"
 #include <algorithm>
 
@@ -45,20 +42,20 @@ namespace XJ
     void XJMeshWireframeMaterialSystem::OnRender(XJVulkanCommandBuffer cmd, XJRenderTarget* target)
     {
         if (!target || target->GetViewOptions().Mode != XJRenderViewMode::Wireframe) return;
-        auto* scene = XJGetScene();
-        glm::mat4 vp;
-        if (!scene || !BeginLines(cmd, target, vp)) return;
-        const auto& registry = scene->XJGetEcsRegistry();
+        const auto& world = target->XJGetRenderWorld();
         std::erase_if(mWireMeshes, [](const auto& item) { return item.first.expired(); });
-        const auto renderSlots = [&](const XJTransformComponent& transform, const auto& material)
+
+        glm::mat4 vp;
+        if (!BeginLines(cmd, target, vp)) return;
+
+        const auto drawItems = [&](const std::vector<XJMaterialRenderItem>& items)
         {
-            glm::mat4 model;
-            if (!transform.XJGetOwner()->IsActiveInHierarchy() || transform.ReadWorldMatrix(model) != XJTransformStatus::Success) return;
-            for (const auto& slot : material.XJGetSlots())
-                DrawLines(cmd, target, WireMesh(slot.Mesh), vp * model, glm::vec4(0.85f, 0.9f, 0.95f, 1.f), slot.SubmeshIndex);
+            for (const auto& item : items)
+                DrawLines(cmd, target, WireMesh(item.Mesh), vp * item.ModelMatrix,
+                    glm::vec4(0.85f, 0.9f, 0.95f, 1.f), item.SubmeshIndex);
         };
-        registry.view<XJTransformComponent, XJSurfaceMaterialComponent>().each([&](const XJTransformComponent& t, const XJSurfaceMaterialComponent& m){ renderSlots(t,m); });
-        registry.view<XJTransformComponent, XJBaseMaterialComponent>().each([&](const XJTransformComponent& t, const XJBaseMaterialComponent& m){ renderSlots(t,m); });
+        drawItems(world.GetSurfaceItems());
+        drawItems(world.GetBaseItems());
     }
 
     void XJMeshWireframeMaterialSystem::OnDestroy()

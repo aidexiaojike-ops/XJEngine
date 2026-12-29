@@ -1,8 +1,7 @@
 #include "Tools/XJLightGizmoGeometry.h"
 
 #include "ECS/Component/XJLightComponent.h"
-#include "ECS/Component/XJTransformComponent.h"
-#include "Render/XJLightSceneUtils.h"
+#include "Render/System/XJLightSystem.h"
 
 #include <algorithm>
 #include <cmath>
@@ -116,26 +115,20 @@ namespace XJ::LightGizmoGeometry
         return geometry;
     }
 
-    bool TryBuildModel(const XJTransformComponent& transform, const XJLightComponent& light, glm::mat4& model)
+    glm::mat4 BuildModel(const XJRenderLight& light)
     {
-        glm::vec3 position;
-        if (transform.ReadWorldPosition(position) != XJTransformStatus::Success)
-            return false;
-
-        const XJLightType type = light.XJGetLightType();
-        model = glm::translate(glm::mat4(1.0f), position);
-        if (type != XJLightType::Point)
-            model *= BuildDirectionRotation(XJLightSceneUtils::BuildDirection(transform));
+        glm::mat4 model = glm::translate(glm::mat4(1.0f), light.Position);
+        if (light.Type != XJLightType::Point)
+            model *= BuildDirectionRotation(light.Direction);
 
         glm::vec3 scale(1.0f);
-        if (type == XJLightType::Spot)
+        if (light.Type == XJLightType::Spot)
         {
             const float coneRadius = std::min(
-                std::tan(glm::radians(light.XJGetOuterAngleDegrees())) * kSpotLength, 1.0f);
+                std::tan(glm::radians(light.OuterAngleDegrees)) * kSpotLength, 1.0f);
             scale.y = coneRadius;
             scale.z = coneRadius;
         }
-        model = glm::scale(model, scale);
-        return true;
+        return glm::scale(model, scale);
     }
 }

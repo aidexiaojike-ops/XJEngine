@@ -2,7 +2,6 @@
 
 #include "ECS/Component/XJCameraComponent.h"
 #include "ECS/Component/XJLightComponent.h"
-#include "ECS/Component/XJTransformComponent.h"
 #include "ECS/XJScene.h"
 #include "Graphic/XJVulkanVertex.h"
 #include "Render/Resource/XJMesh.h"
@@ -55,18 +54,17 @@ namespace XJ
         XJScene* scene = XJGetScene();
         if (!scene || !renderTarget) return;
         const auto& registry = scene->XJGetEcsRegistry();
-        auto lights = registry.view<XJTransformComponent, XJLightComponent>();
+        const auto& lights = renderTarget->XJGetRenderWorld().GetLights();
         auto cameras = registry.view<XJCameraComponent>();
-        if (lights.begin() == lights.end() && cameras.begin() == cameras.end()) return;
+        if (lights.empty() && cameras.begin() == cameras.end()) return;
         glm::mat4 vp;
         if (!BeginLines(cmdBuffer, renderTarget, vp)) return;
 
-        lights.each([&](auto, const XJTransformComponent& transform, const XJLightComponent& light)
+        for (const auto& light : lights)
         {
-            if (!transform.XJGetOwner()->IsActiveInHierarchy()) return;
             XJMesh* mesh = nullptr;
 
-            switch (light.XJGetLightType())
+            switch (light.Type)
             {
                 case XJLightType::Directional:
                     mesh = mDirectionalMesh.get();
@@ -79,16 +77,13 @@ namespace XJ
                     break;
             }
 
-            glm::mat4 model;
-            if (!LightGizmoGeometry::TryBuildModel(transform, light, model))
-                return;
-
-            const glm::vec4 color = light.XJGetEnable()
-                ? glm::vec4(glm::clamp(light.XJGetColor(), glm::vec3(0.0f), glm::vec3(1.0f)), 1.0f)
+            const glm::mat4 model = LightGizmoGeometry::BuildModel(light);
+            const glm::vec4 color = light.Enabled
+                ? glm::vec4(glm::clamp(light.Color, glm::vec3(0.0f), glm::vec3(1.0f)), 1.0f)
                 : glm::vec4(0.35f, 0.35f, 0.35f, 1.0f);
 
             DrawLines(cmdBuffer, renderTarget, mesh, vp * model, color);
-        });
+        }
 
         cameras.each([&](const XJCameraComponent& camera)
         {

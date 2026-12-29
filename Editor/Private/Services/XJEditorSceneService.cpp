@@ -29,7 +29,7 @@
 #include "Asset/Serialization/XJShaderAssetSerializer.h"
 #include "Render/Shader/XJShaderParameter.h"
 #include "Render/Material/XJSurfaceMaterialBindingUtils.h"
-#include "Render/XJLightSceneUtils.h"
+#include "Render/System/XJLightSystem.h"
 #include "Tools/XJCameraGizmoGeometry.h"
 
 #include <algorithm>
@@ -841,34 +841,35 @@ namespace XJ
 
         // Light gizmo 没有普通 MeshRenderer，按其可见线框范围构造拾取包围盒。
         auto lightView = registry.view<XJTransformComponent, XJLightComponent>();
-        lightView.each([&](auto enttEntity, const XJTransformComponent& transform, const XJLightComponent& light)
+        lightView.each([&](auto enttEntity, const XJTransformComponent& transform, const XJLightComponent& component)
         {
-            if (!transform.XJGetOwner()->IsActiveInHierarchy()) return;
-            glm::vec3 position;
-            if (transform.ReadWorldPosition(position) != XJTransformStatus::Success) return;
+            // 拾取发生在绘制之外，按同一规则读取最新的灯光姿态。
+            XJRenderLight light;
+            if (!XJLightSystem::TryExtract(transform, component, light))
+                return;
+            const glm::vec3& position = light.Position;
             XJBoundingBox bounds;
             constexpr float pointRadius = 0.3f;
             constexpr float directionalLength = 0.8f;
             constexpr float directionalHeadRadius = 0.2f;
             constexpr float spotLength = 0.8f;
 
-            if (light.XJGetLightType() == XJLightType::Point)
+            if (light.Type == XJLightType::Point)
             {
                 bounds.Min = position - glm::vec3(pointRadius);
                 bounds.Max = position + glm::vec3(pointRadius);
             }
             else
             {
-                const glm::vec3 direction = XJLightSceneUtils::BuildDirection(transform);
-                const float radius = light.XJGetLightType() == XJLightType::Spot
+                const float radius = light.Type == XJLightType::Spot
                     ? std::min(
-                        std::tan(glm::radians(light.XJGetOuterAngleDegrees())) * spotLength,
+                        std::tan(glm::radians(light.OuterAngleDegrees)) * spotLength,
                         1.0f)
                     : directionalHeadRadius;
-                const float length = light.XJGetLightType() == XJLightType::Spot
+                const float length = light.Type == XJLightType::Spot
                     ? spotLength
                     : directionalLength;
-                const glm::vec3 end = position + direction * length;
+                const glm::vec3 end = position + light.Direction * length;
                 bounds.Expand(position - glm::vec3(0.08f));
                 bounds.Expand(position + glm::vec3(0.08f));
                 bounds.Expand(end - glm::vec3(radius));

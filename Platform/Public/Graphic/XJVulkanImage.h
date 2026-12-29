@@ -30,6 +30,8 @@ namespace XJ
 
             bool IsValid() const { return mImage != VK_NULL_HANDLE; }
         private:
+            friend class XJGPUUploadManager;
+
             VkImage mImage = VK_NULL_HANDLE;
             VkDeviceMemory mDeviceMemory = VK_NULL_HANDLE;
             VkDeviceSize mAllocationSize = 0;

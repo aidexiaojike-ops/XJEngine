@@ -1,4 +1,5 @@
 #include "Graphic/XJVulkanFrameBuffer.h"
+#include "Graphic/XJGPUResourceFactory.h"
 #include "Graphic/XJVulkanDevice.h"
 #include "Graphic/XJVulkanRenderPass.h"
 #include "Graphic/XJVulkanImageView.h"
@@ -84,13 +85,9 @@ namespace XJ
                 return false;
             }
 
-            auto colorView = std::make_shared<XJVulkanImageView>(
-                mDevice,
-                colorImages[i]->XJGetImage(),
-                colorImages[i]->XJGetFormat(),
-                VK_IMAGE_ASPECT_COLOR_BIT);
+            auto colorView = XJGPUResourceFactory::CreateColorView(mDevice, *colorImages[i]);
 
-            if (!colorView || colorView->XJGetImageView() == VK_NULL_HANDLE)
+            if (!colorView)
             {
                 spdlog::error("FrameBuffer ReCreate failed: color image view {} create failed", i);
                 return false;
@@ -99,42 +96,35 @@ namespace XJ
             attachments.push_back(colorView->XJGetImageView());
             newColorViews.push_back(colorView);
         }
-         // 2. 添加深度附件（如果存在）
-        if (depthImage && depthImage->IsValid())
+        // 纯颜色渲染通道允许省略深度附件。
+        if (depthImage)
         {
+            if (!depthImage->IsValid())
+            {
+                spdlog::error("FrameBuffer ReCreate failed: invalid depth image");
+                return false;
+            }
             attachments.push_back(depthImage->XJGetImageView());
         }
-        else
-        {
-            spdlog::warn(
-                "FrameBuffer ReCreate/深度图像无效或缺失: depth image is invalid or missing, ptr={}, IsValid={}, image={}, view={}",
-                (void*)depthImage.get(),
-                depthImage ? static_cast<int>(depthImage->IsValid()) : -1,
-                depthImage ? (void*)depthImage->XJGetImage() : nullptr,
-                depthImage ? (void*)depthImage->XJGetImageView() : nullptr);
-        }
-        // 3. 添加解析附件（对应索引2）
-        if (resolveImage && resolveImage->IsValid())
-        {
-            auto resolveView = std::make_shared<XJVulkanImageView>(
-                mDevice,
-                resolveImage->XJGetImage(),
-                resolveImage->XJGetFormat(),
-                VK_IMAGE_ASPECT_COLOR_BIT);
 
-            if (!resolveView || resolveView->XJGetImageView() == VK_NULL_HANDLE)
+        // 3. 添加解析附件（对应索引2）
+        if (resolveImage)
+        {
+            auto resolveView = XJGPUResourceFactory::CreateColorView(mDevice, *resolveImage);
+
+            if (!resolveView)
             {
                 spdlog::error("FrameBuffer ReCreate failed: resolve image view create failed");
                 return false;
             }
-            spdlog::debug("帧缓冲添加深度附件: {}", static_cast<void*>(resolveView->XJGetImageView()));
             attachments.push_back(resolveView->XJGetImageView());
             newResolveViews.push_back(resolveView);
         }
 
-        if (attachments.empty())
+        if (attachments.empty() || attachments.size() != mRenderPass->XJGetAttachmentSize())
         {
-            spdlog::error("FrameBuffer ReCreate failed: no attachments");
+            spdlog::error("FrameBuffer ReCreate failed: expected {} attachments, got {}",
+                mRenderPass->XJGetAttachmentSize(), attachments.size());
             return false;
         }
 

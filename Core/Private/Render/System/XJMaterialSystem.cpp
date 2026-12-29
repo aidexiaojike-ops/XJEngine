@@ -1,8 +1,6 @@
 #include "Render/System/XJMaterialSystem.h"
 #include "Render/XJRenderTarget.h"
 #include "Render/XJRenderContext.h"
-#include "ECS/Component/XJCameraComponent.h"
-#include "ECS/XJEntity.h"
 
 namespace XJ
 {
@@ -11,42 +9,18 @@ namespace XJ
         return mRenderContext ? mRenderContext->XJGetDevice() : nullptr;
     }
 
-    const glm::mat4 XJMaterialSystem::XJGetProjMat(XJRenderTarget *renderTarget) const
+    XJScene* XJMaterialSystem::XJGetScene() const
     {
-        glm::mat4 projMat{1.f};
-
-        if(!renderTarget)
-            return projMat;
-
-        XJEntity *kCamera = renderTarget->XJGetCamera();
-        if(XJEntity::HasComponent<XJCameraComponent>(kCamera))
-        {
-            auto &kCameraComp = kCamera->GetComponent<XJCameraComponent>();
-            if (!kCameraComp.XJGetEnabled())
-                return projMat;
-
-            projMat = kCameraComp.XJGetProjectionMatrix();
-        }
-        return projMat;
-
+        return mRenderTarget ? mRenderTarget->XJGetScene() : nullptr;
     }
-    const glm::mat4 XJMaterialSystem::XJGetViewMat(XJRenderTarget *renderTarget) const
+
+    const glm::mat4 XJMaterialSystem::XJGetProjMat(XJRenderTarget* renderTarget) const
     {
-        glm::mat4 viewMat{1.f};
+        return renderTarget ? renderTarget->XJGetRenderWorld().GetProjectionMatrix() : glm::mat4{1.0f};
+    }
 
-        if (!renderTarget)
-            return viewMat;
-        XJEntity *kCamera = renderTarget->XJGetCamera();
-        if(XJEntity::HasComponent<XJCameraComponent>(kCamera))
-        {
-            auto &kCameraComp = kCamera->GetComponent<XJCameraComponent>();
-            if (!kCameraComp.XJGetEnabled())
-                return viewMat;
-
-            viewMat = kCameraComp.XJGetViewMatrix();
-        }
-        return viewMat;
-
+    const glm::mat4 XJMaterialSystem::XJGetViewMat(XJRenderTarget* renderTarget) const
+    {
+        return renderTarget ? renderTarget->XJGetRenderWorld().GetViewMatrix() : glm::mat4{1.0f};
     }
 }
-

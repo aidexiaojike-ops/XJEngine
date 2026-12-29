@@ -308,6 +308,8 @@ File / extracted package -> XJAssetManager (CPU) -> XJRenderResourceManager -> G
 - JSON `.schema` / `.xjshader` 资产定义参数与绑定；验证、跨阶段 SPIR-V 反射和描述符布局构建将资产连接到运行时参数块与纹理绑定。
 - `Unlit.schema` 与 `Lit.schema` 共用 Surface 运行时。Lit 支持基础颜色/Albedo 纹理、高光强度、光泽度与方向光/点光/聚光灯前向光照，尚不是完整 PBR 渲染器。
 - 共享 `XJFrameUbo`、`XJLightUbo` 提供相机/帧数据及 **1 个方向光、最多 8 个点光和 8 个聚光灯**。灯光持久化类型、启用状态、颜色、强度、范围和锥角。
+- 每个渲染目标在录制前构建独立的 [XJRenderWorld](Core/Private/Render/XJRenderWorld.cpp)，供材质系统读取相机、绘制列表和灯光快照。Scene 与 Game 可以使用不同的相机和显示模式。录制结束后释放绘制项持有的资源引用。
+- [XJLightSystem](Core/Private/Render/System/XJLightSystem.cpp) 为编辑器保留活动实体上的已关闭灯光，着色只使用启用的灯。方向光取遍历到的最后一盏，点光和聚光灯各取前 8 盏。参见[视口渲染与灯光](Docs/RenderWorld_CN.md)。
 - 材质实例 ID 与参数、资源修订号控制各帧槽的上传。描述符池按需扩容，材质工厂可复用已过期的实例槽。
 
 #### 项目级渲染资源与材质作用域
@@ -324,6 +326,8 @@ File / extracted package -> XJAssetManager (CPU) -> XJRenderResourceManager -> G
 
 #### GPU 资源生命周期
 
+[XJGPUResourceFactory](Platform/Public/Graphic/XJGPUResourceFactory.h) 在渲染线程创建缓冲区、图像、采样器和帧缓冲。[XJGPUUploadManager](Platform/Private/Graphic/XJGPUUploadManager.cpp) 通过暂存缓冲区提交静态几何和 RGBA8 纹理的首次上传。成功返回后可释放 CPU 源数据，GPU 完成进度由时间线跟踪。详见[上传约束与失败排查](Docs/GPUResourceLifetime_CN.md#创建与首次上传)。
+
 纹理或缓冲区的 C++ 对象析构时，GPU 可能还在执行引用它的绘制命令。设备持有的 [XJGPUResourceLifetimeManager](Platform/Public/Graphic/XJGPUResourceLifetimeManager.h) 会保留 Vulkan 句柄，直到图形队列执行到对应的完成标记。
 
 1. **移交所有权**。工作线程可以将销毁回调加入队列。回调应按值捕获句柄，声明为 `noexcept`，并且不依赖原 C++ 对象。上传命令缓冲区只有在提交成功后才由管理器接管。
@@ -335,7 +339,7 @@ File / extracted package -> XJAssetManager (CPU) -> XJRenderResourceManager -> G
 #### 网格线框渲染流程
 
 1. Display 菜单提交视口请求；[`XJEditorViewportDisplayController`](Editor/Private/Controllers/XJEditorViewportDisplayController.cpp) 校验目标能力，再通过 `XJRenderViewOptions` 应用模式。Scene 和 Game 各自声明对 Wireframe 的支持。
-2. 当目标是 Wireframe 时，Base 和 Surface 材质系统跳过常规绘制。[`XJMeshWireframeMaterialSystem`](Editor/Private/Render/System/XJMeshWireframeMaterialSystem.cpp) 遍历启用且世界 Transform 有效的实体，绘制 Base/Surface 材质槽引用的子网格。
+2. Base 和 Surface 系统跳过线框目标的填充绘制。[XJMeshWireframeMaterialSystem](Editor/Private/Render/System/XJMeshWireframeMaterialSystem.cpp) 从当前目标的两份绘制列表中读取网格、子网格索引和世界矩阵。线框提取允许材质为空，因此即使材质无效，仍可能看到网格边。
 3. 某个源网格在视口首次绘制时，从 CPU 顶点位置和三角形索引生成线段索引。跳过两个端点索引相同的边，并在**同一子网格内**对无向边去重；不跨子网格去重，也不合并位置相同但索引不同的顶点。线框系统缓存生成的网格，但不会延长源网格的生命周期。
 4. [`XJEditorLineMaterialSystem`](Editor/Private/Render/System/XJEditorLineMaterialSystem.cpp) 为网格边和 Scene 的灯光/相机辅助线提供共用的 Vulkan `LINE_LIST` 管线，复用 `EditorLightGizmo` Shader，并通过 Push Constants 传入每次绘制的 MVP 和颜色。线框不通过 `LINE` 多边形光栅化，也不依赖 `fillModeNonSolid`。
 
@@ -479,6 +483,7 @@ ctest --test-dir build -C Release --output-on-failure
 - Local/World 验收行为、字段隔离、反射/有损缩放、拒绝反馈与 Undo/Redo 保留。
 - [XJPrefabTests](Tests/Asset/XJPrefabTests.cpp) 覆盖子树导出、重复追加、关节重映射、脚本槽隔离、中途失败回滚与多根场景分组。
 - [XJMaterialStateTests](Tests/Render/XJMaterialStateTests.cpp) 验证材质上传、缓存命中、弱引用过期、失效后重新获取、模型网格与纹理键区分，以及采样器创建失败后的重试。
+- 渲染回归还覆盖两个视口使用同 UUID 的不同相机、禁用相机后重置快照、灯光数量上限和聚光灯半角换算。编辑器的 `XJTransformIntegrationTests` 验证灯光世界方向和关闭灯光后的图标拾取。
 - [XJGPUResourceLifetimeTests](Tests/Render/XJGPUResourceLifetimeTests.cpp) 先阻止 GPU 完成提交，检查资源是否被提前释放，再验证回收顺序、上传命令所有权、多线程入队和退出清理。测试会在可用时启用 Khronos 验证层。缺少合适的 Vulkan 环境时，CTest 将返回码 77 标记为跳过。
 - `XJViewportDisplayTests` 验证两个视口收到相同的设备统计快照，并检查 Game 的 Wireframe 请求不会改变 Scene 模式。
 - `XJGltfImporterTests` 覆盖 accessor 缓冲区边界与溢出、节点层级和网格共享、变换后的包围盒、循环层级拒绝、内置 GLB 元数据及加载，以及生成节点不写入快照。编辑器测试还覆盖模型渲染器的 Inspector 视图和资产删除前的依赖检查。

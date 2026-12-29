@@ -1,7 +1,5 @@
 #include "Render/System/XJWorldGridMaterialSystem.h"
 
-#include "ECS/Component/XJCameraComponent.h"
-#include "ECS/XJEntity.h"
 #include "Graphic/XJVulkanFrameBuffer.h"
 #include "Graphic/XJVulkanPipeline.h"
 #include "Render/XJRenderTarget.h"
@@ -136,21 +134,7 @@ namespace XJ
             return;
         }
 
-        auto* cameraEntity = renderTarget->XJGetCamera();
-
-        if (!cameraEntity || !cameraEntity->HasComponent<XJCameraComponent>())
-        {
-            return;
-        }
-
-        auto& camera = cameraEntity->GetComponent<XJCameraComponent>();
-
-        if (!camera.XJGetEnabled())
-            return;
-
-        // 不能用旧视图或单位矩阵掩盖相机 Transform 缺失、世界姿态求值失败。
-        glm::mat4 view;
-        if (!camera.TryGetViewMatrix(view))
+        if (!renderTarget->XJGetRenderWorld().HasValidCamera())
             return;
 
         auto* frameBuffer = renderTarget->XJGetCurrentFrameBuffer();
@@ -161,8 +145,8 @@ namespace XJ
         const uint32_t width = frameBuffer->XJGetWidth();
         const uint32_t height = frameBuffer->XJGetHeight();
 
-        const glm::mat4 projection =
-            camera.XJGetProjectionMatrix();
+        const glm::mat4 view = XJGetViewMat(renderTarget);
+        const glm::mat4 projection = XJGetProjMat(renderTarget);
 
         const auto layout =
             XJEditorWorldGridLayoutBuilder::Build(

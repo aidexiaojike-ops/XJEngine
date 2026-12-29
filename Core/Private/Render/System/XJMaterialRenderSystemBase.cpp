@@ -4,8 +4,6 @@
 #include "Render/Material/XJMaterialPipelineRuntimeDescriptor.h"
 #include "Render/Resource/XJMaterial.h"
 #include "Render/XJRenderTarget.h"
-#include "ECS/Component/XJTransformComponent.h"
-#include "ECS/XJEntity.h"
 
 namespace XJ
 {
@@ -80,9 +78,9 @@ namespace XJ
                 };
             }
 
-            XJEntity* camera = renderTarget->XJGetCamera();
-            if (camera && camera->HasComponent<XJTransformComponent>())
-                camera->GetComponent<XJTransformComponent>().ReadWorldPosition(context.CameraPosition);
+            const auto& world = renderTarget->XJGetRenderWorld();
+            context.CameraPosition = world.GetCameraPosition();
+            context.LightData = &world.GetLightData();
         }
 
         if (mRenderContext)
