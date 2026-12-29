@@ -57,6 +57,8 @@ Descriptor validation and backend creation are separate operations. Check the cr
 
 ## Regression checks
 
+In Debug builds, GCC and Clang outside MSVC mode compile Jolt with `-O2` by default. Debug symbols and assertions remain available, but the debugger may skip lines or hide local variables. To step through Jolt, run `cmake -S . -B build -DXJ_JOLT_OPTIMIZE_DEBUG=OFF` and rebuild with `cmake --build build --config Debug`. Set the option back to `ON` and rebuild to restore the default. This option leaves Core and Editor compiler flags unchanged.
+
 ```powershell
 ctest --test-dir build -C Debug -R 'XJPhysics(Settings|World|System|Serialization|Query|Contact)Tests' --output-on-failure --no-tests=error
 ```

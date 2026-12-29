@@ -57,6 +57,8 @@
 
 ## 回归检查
 
+在 Debug 构建中，非 MSVC 模式的 GCC 和 Clang 默认使用 `-O2` 编译 Jolt。调试符号和断言仍保留，但单步调试时可能跳行，部分局部变量也可能不可见。需要逐行跟踪 Jolt 时，先运行 `cmake -S . -B build -DXJ_JOLT_OPTIMIZE_DEBUG=OFF`，再运行 `cmake --build build --config Debug`。将选项改回 `ON` 并重新构建即可恢复默认设置。此选项不改变 Core 和 Editor 的编译参数。
+
 ```powershell
 ctest --test-dir build -C Debug -R 'XJPhysics(Settings|World|System|Serialization|Query|Contact)Tests' --output-on-failure --no-tests=error
 ```

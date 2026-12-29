@@ -92,6 +92,7 @@ cmake --build build --config Release
 | 配置项 | 用途 | 默认值 |
 |--------|------|--------|
 | `XJ_BUILD_EDITOR` | 构建 Editor、ImGui 和 XJEngine，准备可编辑的默认项目 | `ON` |
+| `XJ_JOLT_OPTIMIZE_DEBUG` | 使用非 MSVC 模式的 GCC 或 Clang 时，仅为 Debug 构建中的 Jolt 启用 `-O2`。[逐行调试 Jolt](Docs/Physics_CN.md#回归检查) 时可关闭。 | `ON` |
 | `XJ_BUILD_TESTS` | 构建并注册第一方 CTest 测试 | `OFF` |
 | `XJ_BUILD_ASSET_EXAMPLES` | 构建 `XJPack`、`XJPackageCheck` 和 `XJGameStartup`，同时开启测试时注册资产包往返测试 | `OFF` |
 | `XJ_VULKAN_SDK_LOCAL_DIR` | 本地 Windows SDK 缓存 | `ThirdParty/VulkanSDK` |

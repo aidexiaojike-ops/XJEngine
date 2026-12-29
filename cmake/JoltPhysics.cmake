@@ -233,6 +233,14 @@ else()
     target_compile_options(Jolt PRIVATE -Wno-unused-parameter)
 endif()
 
+# 保留 Debug 断言和调试符号。逐行调试 Jolt 源码时可关闭优化。
+if(NOT MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    option(XJ_JOLT_OPTIMIZE_DEBUG "Optimize Jolt in Debug builds" ON)
+    if(XJ_JOLT_OPTIMIZE_DEBUG)
+        target_compile_options(Jolt PRIVATE $<$<CONFIG:Debug>:-O2>)
+    endif()
+endif()
+
 # Jolt 至少需要 C++17。用 PRIVATE，避免修改引擎全局的 C++20 设置。
 target_compile_features(Jolt PRIVATE cxx_std_17)
 

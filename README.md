@@ -92,6 +92,7 @@ The resolved SDK must contain `Include/vulkan/vulkan.h`, `Lib/vulkan-1.lib`, `Bi
 | Setting | Purpose | Default |
 |---------|---------|---------|
 | `XJ_BUILD_EDITOR` | Build Editor, ImGui and XJEngine and seed the editable default project | `ON` |
+| `XJ_JOLT_OPTIMIZE_DEBUG` | Apply `-O2` only to Jolt in Debug builds with GCC or Clang outside MSVC mode. Turn off to [step through Jolt](Docs/Physics.md#regression-checks). | `ON` |
 | `XJ_BUILD_TESTS` | Build and register first-party CTest tests | `OFF` |
 | `XJ_BUILD_ASSET_EXAMPLES` | Build `XJPack`, `XJPackageCheck` and `XJGameStartup`. Enable tests too for the package round trip. | `OFF` |
 | `XJ_VULKAN_SDK_LOCAL_DIR` | Local Windows SDK cache | `ThirdParty/VulkanSDK` |
