@@ -1,35 +1,34 @@
 #include "Runtime/XJProjectContext.h"
 #include "Asset/XJPackagedAssetSource.h"
-#include "Asset/Instantiation/XJSceneInstantiator.h"
+#include "Runtime/XJSceneManager.h"
 #include "Edit/XJGlfwWindow.h"
+#include "Input/XJInput.h"
 #include "Render/XJRenderContext.h"
 #include "Graphic/XJVulkanDevice.h"
 #include "ECS/XJScene.h"
-#include "ECS/XJEntity.h"
-#include "ECS/System/XJScriptSystem.h"
 #include <spdlog/spdlog.h>
 
 using namespace XJ;
 namespace fs = std::filesystem;
 
-static bool OpenWorld(XJProjectContext& project)
+static bool OpenWorld(XJProjectContext& project, XJGlfwWindow& window)
 {
     constexpr XJAssetHandle sceneId = 268435457;
-    auto asset = project.Assets.LoadScene(sceneId);
-    if (!asset) return false;
+    XJSceneManager scenes;
+    if (!scenes.LoadScene(sceneId, project.Render))
+        return false;
 
-    // 每个世界单独创建上下文，避免共享可写的材质和 VM。
-    XJSceneInstantiateContext ctx;
-    ctx.SourceScene = {sceneId, XJAssetType::Scene};
-    ctx.Registry = &project.Registry;
-    ctx.Resources = &project.Render;
-    ctx.RequireCompiledScripts = true;
-    XJScene world;
-    if (!XJSceneInstantiator::Instantiate(*asset, world, &ctx)) return false;
-
-    XJScriptSystem scripts(world, project.Assets);
-    // 启动验证只创建系统。正式游戏在这里接入 Scheduler、物理和主循环。
-    spdlog::info("Opened scene {} with {} source entities", sceneId, asset->Entities.size());
+    // 启动示例只推进一帧，验证与 Play 共用的脚本和物理调度。
+    constexpr float deltaTime = 1.0f / 60.0f;
+    XJInput input;
+    input.SetWindow(&window);
+    window.PollEvents();
+    input.Update(deltaTime);
+    scenes.BeginStatisticsFrame(1);
+    scenes.PublishScriptInput(input.GetInputState(), true);
+    scenes.Update(deltaTime);
+    spdlog::info("Opened scene {} with {} runtime entities", sceneId, scenes.GetScene()->GetEntities().size());
+    scenes.UnloadScene();
     return true;
 }
 
@@ -52,7 +51,7 @@ int main(int argc, char** argv)
         if (!project.InitRender(render.XJGetDevice(), fs::absolute("Resource/Shader/Unlit.xjshader")))
             return 1;
 
-        const bool ok = OpenWorld(project);
+        const bool ok = OpenWorld(project, window);
         render.XJGetDevice()->WaitIdle(); // 只在关停边界等待。
         project.ShutdownRender();
         return ok ? 0 : 1;

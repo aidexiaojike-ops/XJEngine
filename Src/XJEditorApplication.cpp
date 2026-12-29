@@ -159,7 +159,7 @@ namespace XJ
 
     void XJEditorApplication::OnUpdate(float deltaTime)
     {
-        mEditor.Update(deltaTime);
+        mEditor.Update(deltaTime, XJGetInputState());
     }
 
     void XJEditorApplication::OnUIEnd()

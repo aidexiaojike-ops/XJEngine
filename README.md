@@ -148,7 +148,7 @@ cmake --build build --config Debug --parallel 8
 ctest --test-dir build -C Debug -R '^XJAssetPackageRoundTrip$' --output-on-failure --no-tests=error
 ```
 
-See [Asset caching and packaging](Docs/AssetPackaging.md) for all three commands and format limits. Run `XJGameStartup` separately to check Vulkan initialization and default scene instantiation. It exits before running a game loop.
+See [Asset caching and packaging](Docs/AssetPackaging.md) for commands and format limits. Run `XJGameStartup` separately to verify Vulkan initialization, scene loading and one frame of script and physics updates. It logs the runtime entity count and unloads the scene without starting a continuous game loop.
 
 ## Editor Workflow
 
@@ -275,7 +275,10 @@ File / extracted package -> XJAssetManager (CPU) -> XJRenderResourceManager -> G
 - World evaluation checks parent chains for cycles and non-finite values. GPU and picking consumers check float representability after double-precision evaluation.
 - Cameras use world position/rotation, local forward `-Z` and up `+Y`. View-matrix reads do not mutate ECS or orbit settings; Free/Orbit controllers submit checked world-pose changes.
 - The scene writer emits **v5**, including model instance references. The reader accepts v2–v5; v2/v3 camera migration still converts legacy yaw/pitch poses to parent-relative transforms. Reading an older scene version does not convert old GLB Mesh references to Model instances.
+- [XJSceneManager](Core/Private/Runtime/XJSceneManager.cpp) manages runtime worlds for Play and standalone startup. `CloneScene` includes unsaved edits. `LoadScene` resolves an asset handle. Both replace the active world only after successful startup. The editor uses `InstantiateInto` for in-place reconstruction. See [Runtime scenes, scripts and input](Docs/SceneRuntime.md).
+- `XJEntityFactory` creates empty entities or entities with a Transform. `XJCameraFactory` separates new camera creation, attachment to an existing entity and restoration from scene data.
 - `XJSystemScheduler` provides transactional Start/Stop, fixed-step updates with a per-frame cap, and safe-point callbacks for deferred runtime mutations. `XJInput` exposes keyboard/mouse held/pressed/released snapshots and axis queries.
+- Each application owns its `XJInput` collector. Losing focus clears the snapshot and consumes pending scroll. The first sample after focus returns treats held keys as a baseline without generating fresh presses.
 - The scheduler runs updates in `PrePhysics → Physics → PostPhysics → Default` order, preserving registration order within each phase. Creation still follows registration order and teardown reverses it.
 
 ### Physics
@@ -346,7 +349,7 @@ Presentation has a separate lifetime. [XJRenderer](Core/Private/Render/XJRendere
 
 - Pipeline: lexer -> parser -> semantic analyzer -> compiler -> bytecode verifier -> runtime. Execution uses instruction budgets, call-depth limits, type/overflow checks, fault isolation, stack traces and re-entrancy protection.
 - `XJScriptValue` supports bool/int/float/string, `Vec3` and `EntityRef`. Vectors support arithmetic, scalar multiplication/division, writable components, compound assignment and prefix/postfix updates.
-- `XJScriptSystem` dispatches `OnCreate`, `OnUpdate`, `OnFixedUpdate` and `OnDestroy`. Entities can hold multiple enabled/disabled slots with stable UUIDs and `[[FieldId("...")]]` field overrides.
+- `XJScriptSystem` forwards scheduler callbacks to a scene-local `XJScriptManager`. `XJScriptFactory` creates a separate instance per slot, initializes bytecode defaults and applies overrides by stable public `[[FieldId("...")]]`. Scripts support `OnCreate`, `OnUpdate`, `OnFixedUpdate` and `OnDestroy`.
 - `XJScriptHostNativeInvoker` injects entity, transform, input, physics and logging services with owner/slot/frame/phase context. Scripts can raycast with `Physics.Raycast`, enumerate sphere overlaps with `Physics.OverlapSphere` and `Physics.OverlapEntityAt`, and queue force, impulse, teleport and linear velocity commands through `RigidBody`.
 - `Physics.ContactEventCount` and `Physics.ContactEventAt` read the script owner's latest fixed-step contact inbox. `ContactEventAt` returns the other entity, not the contact phase or geometry.
 - `Scene.Spawn`, `Entity.AddComponent`, `MeshRenderer.CopyFrom`, `Collider.SetBox` and `RigidBody.SetMass` support runtime object setup. `Input.WasLeftClicked` detects a left-click edge. Each slot can use `Timer.Delay`, `Timer.Repeat`, `Timer.Ready` and `Timer.Cancel`; the spawn demo uses a repeating timer for timed batches.

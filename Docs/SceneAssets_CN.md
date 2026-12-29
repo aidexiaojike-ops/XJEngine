@@ -73,6 +73,16 @@ $entry = $registry.PSObject.Properties[$key].Value
 
 加载场景时，资产引用通过[渲染资源管理器](RenderResources_CN.md)解析。缓存键、修订号和材质作用域只在运行时使用。撤销材质编辑时，先核对 `.xjmat` 是否恢复，再检查重新实例化时使用的材质引用。
 
+## 实体与相机如何恢复
+
+[编辑器场景控制器](../Editor/Private/Controllers/XJEditorSceneController.cpp) 使用 `InstantiateInto` 保留场景地址，重建实体时重新建立 UUID 映射。若加载失败，先检查 `TargetSceneModified` 再决定是否需要恢复。另见[运行场景的切换流程](SceneRuntime_CN.md)。
+
+| 操作 | 组件与身份 |
+| --- | --- |
+| [XJEntityFactory](../Core/Private/ECS/XJEntityFactory.cpp) | `Create` 创建空实体，`CreateWithTransform` 附加 Transform。恢复时使用带 UUID 的版本。场景负责注册和销毁，工厂不持有实体。 |
+| [XJCameraFactory](../Core/Private/Camera/XJCameraFactory.cpp) 的 `Create` | 新相机默认局部位置为 `(0, 1.5, 3)`，视野 60°，近远裁剪面为 0.1 和 100。运行时没有主相机时用它创建 `GameCamera`。 |
+| `AddCamera` 与 `RestoreCamera` | 前者保留已有 Transform，缺失时补建。后者只按存档恢复相机，包含非零组件 UUID、启用状态、模式、目标和半径。两者都拒绝重复添加相机。 |
+
 ## 回归检查
 
 ```powershell

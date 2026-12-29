@@ -7,7 +7,7 @@
 namespace XJ
 {
     class XJEntity;
-    class XJGlfwWindow;
+    struct XJInputState;
 
     class XJCameraSystem : public XJSystem
     {
@@ -19,7 +19,7 @@ namespace XJ
                 float cameraRotateSpeed = 0.25f);
 
             // Runtime/game 入口：具体算法委托给共享 XJCameraController。
-            void UpdateCameraControl(float deltaTime, XJGlfwWindow* window, XJEntity* cameraEntity);
+            void UpdateCameraControl(float deltaTime, const XJInputState& input, XJEntity* cameraEntity);
             void OnMouseScroll(float yOffset, XJEntity* cameraEntity);
 
             XJCameraController& GetController() { return mController; }

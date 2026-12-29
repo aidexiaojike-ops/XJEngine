@@ -31,6 +31,7 @@ namespace XJ
             bool IsMouseButtonPressed(MouseButton button) const;
             bool IsMouseButtonReleased(MouseButton button) const;
 
+            bool WindowFocused = false;
             glm::vec2 MousePosition = glm::vec2(0.0f, 0.0f);// 鼠标位置，左上角为(0,0)，右下角为窗口大小
             glm::vec2 MouseDelta{0.0f};      // 本帧相对上一帧的位移
             glm::vec2 ScrollDelta{0.0f};     // 本帧滚轮增量
@@ -50,11 +51,11 @@ namespace XJ
             bool mMouseButtonsReleased[MOUSE_BUTTON_LAST + 1] = { false };
     };
 
-    // 输入单例：主循环每帧 Update()，游戏系统在 OnUpdate/OnFixedUpdate 里查询。
+    // 每个应用独立采集输入，系统只读本帧快照。
     class XJInput
     {
         public:
-            static XJInput& XJGetInstance();
+            XJInput() = default;
 
             void SetWindow(XJGlfwWindow* window);
             void Update(float deltaTime);// 每帧调用一次：轮询 GLFW，计算边沿与增量。
@@ -65,15 +66,8 @@ namespace XJ
             XJInput& operator=(const XJInput&) = delete;
 
         private:
-            XJInput() = default;
-
             XJGlfwWindow* mWindow = nullptr;
             XJInputState mInputState;
-
-            bool mPrevKeysHeld[KEY_LAST + 1] = { false };
-            bool mPrevMouseButtonsHeld[MOUSE_BUTTON_LAST + 1] = { false };
-            glm::vec2 mPrevMousePosition{0.0f};
-            bool mHasPrevMousePosition = false;
     };
 
 }

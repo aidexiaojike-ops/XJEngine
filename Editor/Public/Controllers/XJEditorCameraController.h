@@ -6,7 +6,7 @@
 namespace XJ
 {
     class XJEntity;
-    class XJGlfwWindow;
+    struct XJInputState;
 
     class XJEditorCameraController
     {
@@ -18,7 +18,7 @@ namespace XJ
                 float cameraRotateSpeed = 0.25f);
 
             // Editor Scene Preview 的调用入口，后续 editor-only 规则可集中加在这里。
-            void UpdateCameraControl(float deltaTime, XJGlfwWindow* window, XJEntity* cameraEntity);
+            void UpdateCameraControl(float deltaTime, const XJInputState& input, XJEntity* cameraEntity);
             void OnMouseScroll(float yOffset, XJEntity* cameraEntity);
             void SetOrbitPivot(const glm::vec3& worldPosition);
             void ClearOrbitPivot();

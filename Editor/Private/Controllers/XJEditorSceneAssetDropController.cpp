@@ -1,4 +1,5 @@
 #include "Controllers/XJEditorSceneAssetDropController.h"
+#include "ECS/XJEntityFactory.h"
 
 #include "Asset/XJAssetRegistry.h"
 #include "Asset/Instantiation/XJSceneInstantiator.h"
@@ -64,7 +65,7 @@ namespace XJ
             return true;
         }
         
-        XJEntity* entity = scene.CreateEntityWithTransform(metaOpt->Name);//创建实例添加tansform组件
+        XJEntity* entity = XJEntityFactory::CreateWithTransform(scene, metaOpt->Name);
         if (!entity)
             return false;
 

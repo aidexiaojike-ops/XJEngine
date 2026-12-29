@@ -24,6 +24,7 @@ namespace XJ
 {
     class XJNode;
     class XJEntity;
+    class XJEntityFactory;
 
     class XJScene
     {
@@ -44,6 +45,23 @@ namespace XJ
             void DestroyEntityImmediate(const XJEntity* entity);
 
             friend class XJEntity;///< 允许 XJEntity 访问场景内部成员
+
+            // 允许实体工厂调用场景内部的实体注册接口。
+            friend class XJEntityFactory;
+
+            // 创建并注册一个基础实体。
+            //
+            // 只负责：
+            // 1. UUID 检查。
+            // 2. 创建 EnTT Entity。
+            // 3. 注册 XJEntity。
+            // 4. 建立 UUID 映射。
+            // 5. 添加到根节点。
+            //
+            // 不负责添加 Transform 等业务组件。
+            XJEntity* CreateEntityInternal(const XJUUID& uuid, const std::string& name);
+
+
             entt::sigh<void(XJEntity&)> mBeforeEntityDestroy;///< 实体销毁前信号
             std::unordered_set<entt::entity> mDestroyingEntities;///< 正在销毁的实体集合，防止重复销毁
 
@@ -53,7 +71,7 @@ namespace XJ
             
         public:
             // 只允许外部读取 registry，不能直接 create/destroy。
-            // 实体生命周期必须走 XJScene::CreateEntity / DestroyEntity，保证 mEcsRegistry、mEntities、Node 层级同步。
+            // 工厂通过 Scene 注册实体，销毁仍由 Scene 负责，保证索引和层级同步。
             const entt::registry& XJGetEcsRegistry() const { return mEcsRegistry; }//获取注册表
             std::weak_ptr<void> GetLifetimeToken() const { return mLifetimeToken; }
 

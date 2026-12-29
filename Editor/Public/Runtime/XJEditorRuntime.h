@@ -8,6 +8,7 @@
 
 namespace XJ
 {
+    struct XJInputState;
     class XJGlfwWindow;
     class XJRenderContext;
     class XJScene;
@@ -43,7 +44,7 @@ namespace XJ
             void DetachScene(XJScene* scene);
 
             void BeginUI();
-            void Update(float deltaTime);
+            void Update(float deltaTime, const XJInputState& input);
             void EndUI();
             void Render();
 

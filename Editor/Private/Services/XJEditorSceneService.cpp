@@ -1,4 +1,6 @@
 #include "Services/XJEditorSceneService.h"
+#include "Camera/XJCameraFactory.h"
+#include "ECS/XJEntityFactory.h"
 #include "Geometry/XJRayIntersection.h"
 #include <optional>
 
@@ -1522,12 +1524,20 @@ namespace XJ
                 return XJ_INVALID_EDITOR_ENTITY_ID;
         }
 
-        auto* entity = scene.CreateEntity(name.empty() ? "Empty Entity" : name);
+        auto* entity = XJEntityFactory::Create(scene, name.empty() ? "Empty Entity" : name);
         if (!entity)
             return XJ_INVALID_EDITOR_ENTITY_ID;
 
         if (parent)
+        {
             parent->XJAddChild(entity);
+            // 挂载失败时清理新实体，避免在根节点留下意外对象。
+            if (entity->XJGetParent() != parent)
+            {
+                scene.DestroyEntity(entity);
+                return XJ_INVALID_EDITOR_ENTITY_ID;
+            }
+        }
 
         return static_cast<XJEditorEntityId>(entity->XJGetUUID());
     }
@@ -1551,23 +1561,8 @@ namespace XJ
                 return true;
             }
 
-            case XJEditorComponentType::Camera://添加摄像机也要添加transform
-            {
-                if (entity->HasComponent<XJCameraComponent>())
-                    return false;
-
-                if (!entity->HasComponent<XJTransformComponent>())
-                {
-                    auto& transform = entity->AddComponent<XJTransformComponent>();
-                    transform.SetLocalTRSEuler({0, 0, 0}, {0, 0, 0}, {1, 1, 1});
-                }
-
-                auto& camera = entity->AddComponent<XJCameraComponent>();
-                camera.XJSetFov(60.0f);
-                camera.XJSetNear(0.1f);
-                camera.XJSetFar(100.0f);
-                return true;
-            }
+            case XJEditorComponentType::Camera:
+                return XJCameraFactory::AddCamera(*entity);
 
             case XJEditorComponentType::SceneAssetRef:
             {

@@ -1,4 +1,5 @@
 #include "Asset/Instantiation/XJSceneInstantiator.h"
+#include "ECS/XJEntityFactory.h"
 #include "Asset/XJAssetRegistry.h"
 #include "Asset/Loader/XJScriptAssetLoader.h"
 #include "Asset/XJScriptAsset.h"
@@ -6,7 +7,7 @@
 #include "Asset/XJModelAsset.h"
 
 #include "ECS/Component/Material/XJSurfaceMaterialComponent.h"
-#include "ECS/Component/XJCameraComponent.h"
+#include "Camera/XJCameraFactory.h"
 #include "ECS/Component/XJSceneAssetComponents.h"
 #include "ECS/Component/XJTransformComponent.h"
 #include "ECS/Component/XJLightComponent.h"
@@ -187,7 +188,7 @@ namespace XJ
             {
                 for (const auto& node : prepared.Asset->Nodes)
                 {
-                    auto* entity = scene.CreateEntity(node.Name);
+                    auto* entity = XJEntityFactory::CreateWithTransform(scene, node.Name);
                     if (!entity)
                         throw std::runtime_error("could not create node entity");
                 
@@ -198,7 +199,7 @@ namespace XJ
                     auto& generated = entity->AddComponent<XJGeneratedModelNodeComponent>();
                     generated.InstanceRoot = root.XJGetUUID();
                 
-                    auto& transform = entity->AddComponent<XJTransformComponent>();
+                    auto& transform = entity->GetComponent<XJTransformComponent>();
                     if (transform.SetLocalTRS(node.Translation, node.Rotation, node.Scale) !=
                         XJTransformStatus::Success)
                         throw std::runtime_error("could not apply node transform");
@@ -592,7 +593,10 @@ namespace XJ
 
     XJEntity* XJSceneInstantiator::CreateEntity(const XJSceneEntityData& data, XJScene& scene, XJSceneInstantiateContext& ctx)
     {
-        auto* entity = scene.CreateEntityWithUUID(data.UUID, data.Name);
+        // 保留序列化 UUID，空实体不额外添加 Transform。
+        auto* entity = data.HasTransform
+            ? XJEntityFactory::CreateWithUUIDAndTransform(scene, data.UUID, data.Name)
+            : XJEntityFactory::CreateWithUUID(scene, data.UUID, data.Name);
         if (!entity)
             return nullptr;
         entity->SetActiveSelf(data.ActiveSelf);
@@ -633,8 +637,11 @@ namespace XJ
                 return nullptr;
             }
         
-            if (data.HasCamera)
-                ApplyCamera(data, *entity);
+            if (data.HasCamera && !XJCameraFactory::RestoreCamera(*entity, data.Camera))
+            {
+                scene.DestroyEntity(entity);
+                return nullptr;
+            }
         
             if (data.HasLight)
                 ApplyLight(data, *entity);
@@ -692,11 +699,11 @@ namespace XJ
             if (!material)
                 return nullptr;    
 
-            root = scene.CreateEntity(prepared->Asset->mName);
+            root = XJEntityFactory::CreateWithTransform(scene, prepared->Asset->mName);
             if (!root)
                 return nullptr;    
 
-            auto& transform = root->AddComponent<XJTransformComponent>();
+            auto& transform = root->GetComponent<XJTransformComponent>();
             if (transform.SetLocalPosition(position) != XJTransformStatus::Success)
                 throw std::invalid_argument("invalid model instance position");    
 
@@ -922,21 +929,6 @@ namespace XJ
         }
         
         return comp.XJGetMeshCount() == submeshCount;
-    }
-
-    void XJSceneInstantiator::ApplyCamera(const XJSceneEntityData& data, XJEntity& entity)
-    {
-        auto& cam = entity.AddComponent<XJCameraComponent>();
-        if (data.Camera.UUID != 0)
-            cam.XJSetUUID(data.Camera.UUID);
-
-        cam.XJSetEnabled(data.Camera.Enabled);
-        cam.XJSetFov(data.Camera.Fov);
-        cam.XJSetNear(data.Camera.NearClip);
-        cam.XJSetFar(data.Camera.FarClip);
-        cam.XJSetCameraMode(data.Camera.Orbit ? CameraMode::Orbit : CameraMode::Free);
-        cam.XJSetTarget(data.Camera.Target);
-        cam.XJSetRadius(data.Camera.Radius);
     }
 
     bool XJSceneInstantiator::ApplyHierarchy(const XJSceneAsset& asset, XJSceneInstantiateContext& ctx)

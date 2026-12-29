@@ -1,5 +1,6 @@
 #include "Camera/XJCameraController.h"
 #include "Camera/XJCameraMath.h"
+#include "Input/XJInput.h"
 
 #include "ECS/XJEntity.h"
 #include "ECS/Component/XJCameraComponent.h"
@@ -51,11 +52,7 @@ namespace XJ
         : mMouseSensitivity(mouseSensitivity),
           mCameraMoveSpeed(cameraMoveSpeed),
           mCameraZoomSpeed(cameraZoomSpeed),
-          mCameraRotateSpeed(cameraRotateSpeed),
-          mLastMousePos(0.0f, 0.0f),
-          mFirstMouseDrag(true),
-          mLeftButtonDown(false),
-          mRightButtonDown(false)
+          mCameraRotateSpeed(cameraRotateSpeed)
     {
     }
 
@@ -73,19 +70,35 @@ namespace XJ
 
     void XJCameraController::UpdateCameraControl(
         float deltaTime,
-        XJGlfwWindow* window,
+        const XJInputState& input,
         XJEntity* cameraEntity)
     {
-        if (!window || !cameraEntity || !XJEntity::HasComponent<XJCameraComponent>(cameraEntity))
+        if (!cameraEntity || !XJEntity::HasComponent<XJCameraComponent>(cameraEntity))
             return;
+
+        // 两种相机共用本帧位移，拖动开始时跳过第一次移动。
+        if (!input.IsMouseButtonDown(MOUSE_BUTTON_LEFT) && !input.IsMouseButtonDown(MOUSE_BUTTON_RIGHT))
+        {
+            mFirstMouseDrag = true;
+            return;
+        }
+
+        if (glm::length(input.MouseDelta) < 0.1f)
+            return;
+
+        if (mFirstMouseDrag)
+        {
+            mFirstMouseDrag = false;
+            return;
+        }
 
         auto& cameraComp = cameraEntity->GetComponent<XJCameraComponent>();
         CameraMode mode = cameraComp.XJGetCameraMode();
 
         if (mode == CameraMode::Free)
-            UpdateFreeCamera(deltaTime, window, cameraEntity);
+            UpdateFreeCamera(input, cameraEntity);
         else if (mode == CameraMode::Orbit)
-            UpdateOrbitCamera(deltaTime, window, cameraEntity);
+            UpdateOrbitCamera(input, cameraEntity);
     }
 
     void XJCameraController::OnMouseScroll(float yOffset, XJEntity* cameraEntity)
@@ -124,8 +137,7 @@ namespace XJ
     }
 
     void XJCameraController::UpdateFreeCamera(
-        float deltaTime,
-        XJGlfwWindow* window,
+        const XJInputState& input,
         XJEntity* cameraEntity)
     {
         if (!XJEntity::HasComponent<XJTransformComponent>(cameraEntity))
@@ -133,37 +145,8 @@ namespace XJ
 
         auto& transformComp = cameraEntity->GetComponent<XJTransformComponent>();
 
-        bool leftDown = window->IsMouseDown(MOUSE_BUTTON_LEFT);
-        bool rightDown = window->IsMouseDown(MOUSE_BUTTON_RIGHT);
-
-        if (!leftDown && !rightDown)
-        {
-            mFirstMouseDrag = true;
-            mLeftButtonDown = false;
-            mRightButtonDown = false;
-
-            glm::vec2 mousePos;
-            window->XJGetMousePos(mousePos);
-            mLastMousePos = mousePos;
-            return;
-        }
-
-        glm::vec2 mousePos;
-        window->XJGetMousePos(mousePos);
-
-        glm::vec2 mouseDelta = mousePos - mLastMousePos;
-        mLastMousePos = mousePos;
-
-        if (glm::length(mouseDelta) < 0.1f)
-            return;
-
-        if (mFirstMouseDrag)
-        {
-            mFirstMouseDrag = false;
-            return;
-        }
-
-        if (leftDown)
+        const glm::vec2 mouseDelta = input.MouseDelta;
+        if (input.IsMouseButtonDown(MOUSE_BUTTON_LEFT))
         {
             glm::vec3 position, oldForward;
             if (!ReadCameraPose(transformComp, position, oldForward)) return;
@@ -179,7 +162,7 @@ namespace XJ
             transformComp.TrySetWorldPose(glm::dvec3{position}, CameraMath::RotationFromForward(newForward));
         }
 
-        if (rightDown)
+        if (input.IsMouseButtonDown(MOUSE_BUTTON_RIGHT))
         {
             glm::vec3 position, forward;
             if (!ReadCameraPose(transformComp, position, forward)) return;
@@ -197,8 +180,7 @@ namespace XJ
     }
 
     void XJCameraController::UpdateOrbitCamera(
-        float deltaTime,
-        XJGlfwWindow* window,
+        const XJInputState& input,
         XJEntity* cameraEntity)
     {
         if (!XJEntity::HasComponent<XJTransformComponent>(cameraEntity))
@@ -207,37 +189,8 @@ namespace XJ
         auto& cameraComp = cameraEntity->GetComponent<XJCameraComponent>();
         auto& transformComp = cameraEntity->GetComponent<XJTransformComponent>();
 
-        bool leftDown = window->IsMouseDown(MOUSE_BUTTON_LEFT);
-        bool rightDown = window->IsMouseDown(MOUSE_BUTTON_RIGHT);
-
-        if (!leftDown && !rightDown)
-        {
-            mFirstMouseDrag = true;
-            mLeftButtonDown = false;
-            mRightButtonDown = false;
-
-            glm::vec2 mousePos;
-            window->XJGetMousePos(mousePos);
-            mLastMousePos = mousePos;
-            return;
-        }
-
-        glm::vec2 mousePos;
-        window->XJGetMousePos(mousePos);
-
-        glm::vec2 mouseDelta = mousePos - mLastMousePos;
-        mLastMousePos = mousePos;
-
-        if (glm::length(mouseDelta) < 0.1f)
-            return;
-
-        if (mFirstMouseDrag)
-        {
-            mFirstMouseDrag = false;
-            return;
-        }
-
-        if (leftDown)
+        const glm::vec2 mouseDelta = input.MouseDelta;
+        if (input.IsMouseButtonDown(MOUSE_BUTTON_LEFT))
         {
             glm::vec3 position, forward;
             if (!ReadCameraPose(transformComp, position, forward)) return;
@@ -245,7 +198,7 @@ namespace XJ
                        cameraComp.XJGetRadius());
         }
 
-        if (rightDown)
+        if (input.IsMouseButtonDown(MOUSE_BUTTON_RIGHT))
         {
             float radius = cameraComp.XJGetRadius() + mouseDelta.y * -mCameraZoomSpeed;
             if (radius < 0.1f)

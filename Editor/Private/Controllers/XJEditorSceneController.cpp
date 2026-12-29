@@ -1,4 +1,5 @@
 #include "Controllers/XJEditorSceneController.h"
+#include "Runtime/XJSceneManager.h"
 
 #include "Asset/Importer/XJMaterialImporter.h"
 #include "Asset/Register/XJAssetBootstrap.h"
@@ -1380,32 +1381,13 @@ namespace XJ
         if(!mScene || !sceneAsset || !mAssetRegistry)
             return false;
 
-        XJSceneInstantiateContext nextContext;
-        nextContext.Registry = mAssetRegistry;
-
-        // 新场景复用同一个 GPU ResourceManager。
-        nextContext.Resources = mInstantiateContext.Resources;
-
-        nextContext.SourceScene = {
-            sceneHandle,
-            XJAssetType::Scene
-        };
-
-
-        // EntityMap 仅供实例化过程使用。开始潜在的 Scene 替换前，先清除旧裸指针。
-        mInstantiateContext.EntityMap.clear();
-
-        if (!XJSceneInstantiator::Instantiate(*sceneAsset, *mScene, &nextContext))
-        {
-            if (outSceneModified)
-                *outSceneModified = nextContext.TargetSceneModified;
-            return false;
-        }
-
-        mInstantiateContext = std::move(nextContext);
+        // 视口和工具借用当前场景，切换时保留其地址及原有回滚流程。
+        mInstantiateContext.Registry = mAssetRegistry;
+        const bool loaded = XJSceneManager::InstantiateInto(
+            *sceneAsset, sceneHandle, *mScene, mInstantiateContext);
         if (outSceneModified)
-            *outSceneModified = true;
-        return true;
+            *outSceneModified = mInstantiateContext.TargetSceneModified;
+        return loaded;
     }
 
     void XJEditorSceneController::NotifyAfterMutation()

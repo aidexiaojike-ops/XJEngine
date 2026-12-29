@@ -58,6 +58,12 @@ namespace XJ
                 const XJInputState& input,
                 bool enabled)
             {
+                if (!enabled || !input.WindowFocused)
+                {
+                    Reset();
+                    return;
+                }
+
                 KeyboardSnapshot snapshot;
                 snapshot.LeftPressed = input.IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
                 for (const auto& [name, key] : mKeys)
@@ -66,7 +72,7 @@ namespace XJ
                     snapshot.Pressed[key] = input.IsKeyPressed(key);
                     snapshot.Released[key] = input.IsKeyReleased(key);
                 }
-                PublishKeyboard(snapshot, enabled);
+                PublishKeyboard(snapshot, true);
             }
 
             void PublishKeyboard(const KeyboardSnapshot& input, bool enabled)

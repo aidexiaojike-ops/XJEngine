@@ -1,4 +1,5 @@
 #include "Asset/Serialization/XJSceneAssetSerializer.h"
+#include "ECS/XJEntityFactory.h"
 
 #include "ECS/Component/Material/XJSurfaceMaterialComponent.h"
 #include "ECS/Component/XJCameraComponent.h"
@@ -710,7 +711,7 @@ namespace XJ
         std::unordered_map<XJUUID, XJEntity*> entities;
         for (const auto& data : asset.Entities)
         {
-            auto* entity = scene.CreateEntityWithUUID(data.UUID, data.Name);
+            auto* entity = XJEntityFactory::CreateWithUUID(scene, data.UUID, data.Name);
             if (!entity) return false;
             entity->SetActiveSelf(data.ActiveSelf);
             entities.emplace(data.UUID, entity);

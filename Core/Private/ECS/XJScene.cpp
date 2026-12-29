@@ -1,7 +1,7 @@
 #include "ECS/XJScene.h"
 
 #include "ECS/XJEntity.h"
-#include "ECS/Component/XJTransformComponent.h"
+#include "ECS/XJEntityFactory.h"
 
 #include <spdlog/spdlog.h>
 
@@ -22,12 +22,26 @@ namespace XJ
         mRootNode.reset();
         mLifetimeToken.reset();
     }
-    // CreateEntity：根据名称创建一个实体
-    // 如果没有提供名称，将使用默认名称 "Entity"
-    XJEntity* XJScene::CreateEntity(const std::string &name)
+
+    // 保留 Scene 原有入口，统一由工厂决定 UUID 和基础组件的创建方式。
+    XJEntity* XJScene::CreateEntity(const std::string& name)
     {
-         // 调用带 UUID 参数的创建函数，传递默认的空名称
-        return CreateEntityWithUUID(XJUUID(), name);
+        return XJEntityFactory::Create(*this, name);
+    }
+
+    XJEntity* XJScene::CreateEntityWithUUID(const XJUUID& id, const std::string& name)
+    {
+        return XJEntityFactory::CreateWithUUID(*this, id, name);
+    }
+
+    XJEntity* XJScene::CreateEntityWithTransform(const std::string& name)
+    {
+        return XJEntityFactory::CreateWithTransform(*this, name);
+    }
+
+    XJEntity* XJScene::CreateEntityWithUUIDAndTransform(const XJUUID& id, const std::string& name)
+    {
+        return XJEntityFactory::CreateWithUUIDAndTransform(*this, id, name);
     }
 
     XJEntity* XJScene::FindEntityByUUID(const XJUUID &id) const
@@ -45,80 +59,95 @@ namespace XJ
         return GetEntity(it->second);// 如果没有找到对应的实体，返回空指针
     }
 
-    // CreateEntityWithUUID：根据指定的 UUID 和名称创建实体
-    // 此方法会给实体添加一个默认的 Transform 组件，并返回该实体的指针
-    XJEntity* XJScene::CreateEntityWithUUID(const XJUUID &id, const std::string &name) 
+    XJEntity* XJScene::CreateEntityInternal(const XJUUID& id, const std::string& name)
     {
-
-        if(mDestroyingAll)
+        // 场景正在销毁全部实体时，禁止创建新实体。
+        if (mDestroyingAll)
         {
-            spdlog::error("CreateEntityWithUUID failed: scene is destroying all entities, uuid={}, name='{}'", static_cast<uint64_t>(id), name);
+            spdlog::error(
+                "Cannot create entity while scene is being destroyed.");
+
             return nullptr;
         }
-        // UUID 是序列化、层级恢复、编辑器选择的稳定身份。重复 UUID 会让查找和父子关系恢复混乱。
+
+        // UUID 必须有效，并且在当前场景内唯一。
         if (!id || mEntitiesByUUID.contains(id))
         {
             spdlog::error(
-                "CreateEntityWithUUID failed: duplicate uuid={}, name='{}'",
+                "Invalid or duplicate entity UUID={}, name='{}'",
                 static_cast<uint64_t>(id),
                 name);
+
             return nullptr;
         }
-        // 使用 ECS 注册表创建一个新的实体
+
+        // 创建 EnTT 底层实体。
         entt::entity enttEntity = mEcsRegistry.create();
 
-        auto entity = std::make_shared<XJEntity>(enttEntity, this);
-        auto [it, inserted] = mEntities.emplace(enttEntity, entity);
+        bool entityInserted = false;
+        bool uuidInserted = false;
 
-        if (!inserted)
+        try
         {
-            // 理论上 entt::create 不应返回 mEntities 已存在的 id。
-            // 如果发生，必须回滚 registry，避免 registry 和 mEntities 脱同步。
-            spdlog::critical(
-                "CreateEntityWithUUID failed: entity id already exists in mEntities, entt={}",
-                static_cast<uint32_t>(enttEntity));
+            // 创建引擎自己的实体包装对象。
+            auto entity = std::make_shared<XJEntity>(enttEntity, this);
+
+            // 注册到场景实体容器。
+            entityInserted = mEntities.emplace(enttEntity, entity).second;
+
+            if (!entityInserted)
+            {
+                spdlog::error(
+                    "Entity registration failed.");
+
+                mEcsRegistry.destroy(enttEntity);
+
+                return nullptr;
+            }
+
+            // 建立 UUID 到 EnTT Entity 的映射。
+            uuidInserted = mEntitiesByUUID.emplace(id, enttEntity).second;
+
+            if (!uuidInserted)
+            {
+                mEntities.erase(enttEntity);
+                mEcsRegistry.destroy(enttEntity);
+
+                return nullptr;
+            }
+
+            // 初始化实体基础信息。
+            entity->XJSetUUID(id);
+
+            entity->XJSetName(name.empty() ? "Entity" : name);
+
+            // 默认挂载到场景根节点。
+            if (mRootNode)
+            {
+                mRootNode->XJAddChild(entity.get());
+            }
+
+            // 场景结构发生变化。
+            ++mStructureRevision;
+
+            return entity.get();
+        }
+        catch (...)
+        {
+            // 创建过程发生异常时，清理已经注册的数据。
+            // 保证场景和 EnTT 的实体记录一致。
+
+            if (uuidInserted)
+                mEntitiesByUUID.erase(id);
+
+            if (entityInserted)
+                mEntities.erase(enttEntity);
 
             if (mEcsRegistry.valid(enttEntity))
                 mEcsRegistry.destroy(enttEntity);
 
-            return nullptr;
+            throw;
         }
-        XJEntity* xjEntity = it->second.get();
-
-        auto [uuidIt, uuidInserted] = mEntitiesByUUID.emplace(id, enttEntity);
-        if (!uuidInserted)
-        {
-            mEntities.erase(it);
-            mEcsRegistry.destroy(enttEntity);
-            return nullptr;
-        }
-
-        if (mRootNode)
-            mRootNode->XJAddChild(xjEntity); // 设置该实体的父节点为场景的根节点
-        // 为实体设置唯一的 UUID（如果未提供名称则使用默认值）
-        xjEntity->XJSetUUID(id);
-        xjEntity->XJSetName(name.empty() ? "Entity" : name);
-        ++mStructureRevision;
-
-        return xjEntity;
-    }
-
-    XJEntity* XJScene::CreateEntityWithTransform(const std::string& name)
-    {
-        XJEntity* entity = CreateEntity(name);
-        if (entity)
-            entity->AddComponent<XJTransformComponent>(); // 给实体添加默认的 Transform 组件
-    
-        return entity;
-    }
-    
-    XJEntity* XJScene::CreateEntityWithUUIDAndTransform(const XJUUID& id, const std::string& name)
-    {
-        XJEntity* entity = CreateEntityWithUUID(id, name);
-        if (entity)
-            entity->AddComponent<XJTransformComponent>();
-
-        return entity;
     }
 
      // DestroyEntity：立即销毁指定实体。不要在 registry.view().each() 内调用。

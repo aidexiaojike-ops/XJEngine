@@ -4,7 +4,6 @@
 #include "Controllers/XJEditorCameraManager.h"
 #include "ECS/XJReservedUUID.h"
 #include "ECS/XJScene.h"
-#include "Edit/XJGlfwWindow.h"
 #include "Render/XJEditorRenderResources.h"
 #include "Render/System/XJBaseMaterialSystem.h"
 #include "Render/System/XJSurfaceMaterialSystem.h"
@@ -25,7 +24,6 @@ namespace XJ
     class XJEditorViewportSystem::Impl//
     {
         public:
-            XJGlfwWindow* Window = nullptr;
             XJRenderContext* RenderContext = nullptr;
             XJRenderTarget* MainRenderTarget = nullptr;
             XJEditorRenderResources* Resources = nullptr;
@@ -58,8 +56,7 @@ namespace XJ
     {
         Shutdown();
 
-        if (!info.Window ||
-            !info.RenderContext ||
+        if (!info.RenderContext ||
             !info.MainRenderTarget ||
             !info.UIState ||
             !info.Resources ||
@@ -71,7 +68,6 @@ namespace XJ
             return false;
         }
 
-        mImpl->Window = info.Window;
         mImpl->RenderContext = info.RenderContext;
         mImpl->MainRenderTarget = info.MainRenderTarget;
         mImpl->Resources = info.Resources;
@@ -193,22 +189,14 @@ namespace XJ
             mImpl->GamePreview->DrawUI();
     }
 
-    void XJEditorViewportSystem::Update(float deltaTime)
+    void XJEditorViewportSystem::Update(float deltaTime, const XJInputState& input)
     {
         if (!mImpl->Initialized)
             return;
 
         mImpl->CameraManager.ValidateCameraPointers();
 
-        mImpl->CameraManager.UpdatePreviewCameraControl(
-            deltaTime,
-            mImpl->Window);
-    }
-
-    void XJEditorViewportSystem::OnMouseScroll(float yOffset)
-    {
-        if (mImpl->Initialized)
-            mImpl->CameraManager.OnMouseScroll(yOffset);
+        mImpl->CameraManager.UpdatePreviewCameraControl(deltaTime, input);
     }
 
     void XJEditorViewportSystem::SetPreviewOrbitPivotFromRay(
@@ -259,7 +247,6 @@ namespace XJ
 
         mImpl->CameraController.reset();
 
-        mImpl->Window = nullptr;
         mImpl->RenderContext = nullptr;
         mImpl->MainRenderTarget = nullptr;
         mImpl->Resources = nullptr;

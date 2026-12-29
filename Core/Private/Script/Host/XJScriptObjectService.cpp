@@ -1,4 +1,5 @@
 #include "XJScriptObjectService.h"
+#include "ECS/XJEntityFactory.h"
 #include "ECS/Component/XJTransformComponent.h"
 #include "ECS/Component/XJColliderComponent.h"
 #include "ECS/Component/XJRigidBodyComponent.h"
@@ -15,7 +16,7 @@ public:
 
     XJScriptEntityRef Spawn(std::string_view name, XJScriptVec3 p) override {
         if (name.empty() || !p.IsFinite()) return {};
-        auto* e = scene.CreateEntityWithTransform(std::string(name));
+        auto* e = XJEntityFactory::CreateWithTransform(scene, std::string(name));
         if (!e) return {};
         if (e->GetComponent<XJTransformComponent>().SetLocalPosition({p.X,p.Y,p.Z}) != XJTransformStatus::Success) {
             scene.DestroyEntity(e);

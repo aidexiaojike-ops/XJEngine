@@ -342,6 +342,7 @@ add_executable(XJTransformComponentTests
     ${CMAKE_CURRENT_SOURCE_DIR}/Script/XJTransformComponentTests.cpp
     ${PROJECT_SOURCE_DIR}/Core/Private/ECS/Component/XJTransformComponent.cpp
     ${PROJECT_SOURCE_DIR}/Core/Private/ECS/XJScene.cpp
+    ${PROJECT_SOURCE_DIR}/Core/Private/ECS/XJEntityFactory.cpp
     ${PROJECT_SOURCE_DIR}/Core/Private/ECS/XJNode.cpp
     ${PROJECT_SOURCE_DIR}/Core/Private/ECS/XJUUID.cpp
 )

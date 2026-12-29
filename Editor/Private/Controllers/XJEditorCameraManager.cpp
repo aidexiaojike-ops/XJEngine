@@ -1,4 +1,6 @@
 #include "Controllers/XJEditorCameraManager.h"
+#include "Camera/XJCameraFactory.h"
+#include "Input/XJInput.h"
 
 #include "Asset/XJSceneRuntimeUtil.h"
 #include "ECS/XJEntity.h"
@@ -37,28 +39,15 @@ namespace XJ
         if (!scene)
             return nullptr;
 
-        const XJUUID previewCameraUuid(static_cast<uint64_t>(previewCameraEntityId));
-
-        for (const auto& [enttEntity, entity] : scene->GetEntities())
+        const XJUUID previewCameraUuid(previewCameraEntityId);
+        if (auto* existing = scene->FindEntityByUUID(previewCameraUuid))
         {
-            if (entity && entity->XJGetUUID() == previewCameraUuid)
-                return entity.get();
+            // 重用现有预览视角，不覆盖同 UUID 的其他实体。
+            return existing->HasAllComponent<XJTransformComponent, XJCameraComponent>()
+                ? existing : nullptr;
         }
 
-        XJEntity* previewCamera = scene->CreateEntityWithUUIDAndTransform(previewCameraUuid, "PreviewCamera");
-
-        if (!previewCamera)
-            return nullptr;
-
-        auto& transform = previewCamera->GetComponent<XJTransformComponent>();
-        transform.SetLocalTRSEuler({0.0, 1.5, 3.0}, {0.0, 0.0, 0.0}, {1.0, 1.0, 1.0});
-
-        auto& camera = previewCamera->AddComponent<XJCameraComponent>();
-        camera.XJSetFov(65.0f);
-        camera.XJSetNear(0.1f);
-        camera.XJSetFar(100.0f);
-
-        return previewCamera;
+        return XJCameraFactory::Create(*scene, "PreviewCamera", previewCameraUuid, 65.0f);
     }
 
     void XJEditorCameraManager::SetupCamerasForScene(XJScene* scene, uint64_t previewCameraEntityId)
@@ -144,25 +133,6 @@ namespace XJ
         ApplyCameraBindings();
     }
 
-    void XJEditorCameraManager::OnMouseScroll(float yOffset)
-    {
-        if (!mScenePreview || !mScenePreview->IsHovered())
-            return;
-        
-        if (mScenePreview->IsGizmoCapturingInput())
-            return;
-
-        if (!mCameraController)
-            return;
-
-        XJEntity* previewCamera = ResolveEntity(mPreviewCameraId);
-        if (!previewCamera ||
-            !XJEntity::HasComponent<XJCameraComponent>(previewCamera))
-            return;
-
-        mCameraController->OnMouseScroll(yOffset, previewCamera);
-    }
-
     void XJEditorCameraManager::SetPreviewOrbitPivotFromRay(
         const glm::vec3& rayOrigin,
         const glm::vec3& rayDirection,
@@ -195,12 +165,12 @@ namespace XJ
 
     void XJEditorCameraManager::UpdatePreviewCameraControl(
         float deltaTime,
-        XJGlfwWindow* window)
+        const XJInputState& input)
     {
         if (!mScenePreview || !mScenePreview->ShouldControlCamera())
             return;
 
-        if (!mCameraController || !window)
+        if (!mCameraController)
             return;
 
         XJEntity* previewCamera = ResolveEntity(mPreviewCameraId);
@@ -208,7 +178,11 @@ namespace XJ
             !XJEntity::HasComponent<XJCameraComponent>(previewCamera))
             return;
 
-        mCameraController->UpdateCameraControl(deltaTime, window, previewCamera);
+        // 滚轮只作用于悬停的 Scene，拖动仍允许在聚焦时继续。
+        if (mScenePreview->IsHovered() && input.ScrollDelta.y != 0.0f)
+            mCameraController->OnMouseScroll(input.ScrollDelta.y, previewCamera);
+
+        mCameraController->UpdateCameraControl(deltaTime, input, previewCamera);
     }
 
     XJEntity* XJEditorCameraManager::GetPreviewCamera() const

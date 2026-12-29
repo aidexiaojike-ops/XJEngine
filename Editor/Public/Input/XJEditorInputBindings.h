@@ -30,6 +30,8 @@ namespace XJ
             bool Init(
                 const XJEditorInputBindingsInitInfo& info);
             
+            bool AllowGameInput() const;
+
             // 所有 UI drop target 绘制后调用，清理无人消费的外部拖放。
             void EndUIFrame();
             

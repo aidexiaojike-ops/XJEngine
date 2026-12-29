@@ -13,10 +13,10 @@ namespace XJ
 
     void XJEditorCameraController::UpdateCameraControl(
         float deltaTime,
-        XJGlfwWindow* window,
+        const XJInputState& input,
         XJEntity* cameraEntity)
     {
-        mController.UpdateCameraControl(deltaTime, window, cameraEntity);
+        mController.UpdateCameraControl(deltaTime, input, cameraEntity);
     }
 
     void XJEditorCameraController::OnMouseScroll(float yOffset, XJEntity* cameraEntity)

@@ -57,6 +57,7 @@ namespace XJ
             bool IsKeyDown(int key) const;//获取键盘按键状态，供Vulkan使用
             bool IsKeyUp(int key) const;//获取键盘按键
 
+            bool IsWindowFocused() const { return mGLFWwindow && glfwGetWindowAttrib(mGLFWwindow, GLFW_FOCUSED) == GLFW_TRUE; }
             bool IsWindowMinimized() const {return mGLFWwindow && glfwGetWindowAttrib(mGLFWwindow, GLFW_ICONIFIED) != 0; }//窗口最小化
             VkExtent2D XJGetFramebufferExtent() const;
     };

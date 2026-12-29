@@ -4,6 +4,7 @@
 #include "Edit/SpdlogDebug.h"
 #include "Edit/XJGlfwWindow.h"
 #include "XJApplicationContext.h"
+#include "Input/XJInput.h"
 #include "Diagnostics/XJPerformanceData.h"
 // XJApplication.h
 #include "Render/XJRenderContext.h" // 确保包含
@@ -46,6 +47,8 @@ namespace XJ
 
             XJGlfwWindow* XJGetWindow() const { return mWindow.get(); }
 
+            const XJInputState& XJGetInputState() const { return mInput.GetInputState(); }
+
             // 命令行 --project <path> 指定的项目根目录；为空表示未指定。
             std::filesystem::path XJGetProjectPath() const { return mProjectPath; }
             const std::filesystem::path& XJGetLaunchWorkingDirectory() const { return mLaunchWorkingDirectory; }
@@ -79,6 +82,7 @@ namespace XJ
             void UnLoadScene();//卸载场景
 
             std::unique_ptr<SpdlogDebug>       mSpdlogDebug;//日志对象
+            XJInput mInput;
             AppSettings mAppSettings;//应用程序设置
 
           

@@ -148,7 +148,7 @@ cmake --build build --config Debug --parallel 8
 ctest --test-dir build -C Debug -R '^XJAssetPackageRoundTrip$' --output-on-failure --no-tests=error
 ```
 
-[资产缓存与打包指南](Docs/AssetPackaging_CN.md) 包含三个工具的命令和格式限制。`XJGameStartup` 另行验证 Vulkan 初始化与默认场景实例化，成功后立即退出，尚未运行游戏主循环。
+[资产缓存与打包指南](Docs/AssetPackaging_CN.md) 包含三个工具的命令和格式限制。另行运行 `XJGameStartup` 可验证 Vulkan 初始化、场景加载和一帧脚本与物理更新。示例记录运行时实体数后卸载场景，尚未实现持续游戏循环。
 
 ## 编辑器工作流
 
@@ -275,7 +275,10 @@ File / extracted package -> XJAssetManager (CPU) -> XJRenderResourceManager -> G
 - 世界求值检查父链环和非有限数值；以双精度计算后，GPU 与拾取消费端进一步检查 float 可表示性。
 - 相机使用世界位置/旋转，本地前方为 `-Z`、上方为 `+Y`。View Matrix 读取不修改 ECS 或轨道参数，Free/Orbit 控制器提交带校验的世界姿态修改。
 - 场景写入使用 **v5**，包含模型实例引用；读取支持 v2 至 v5。加载 v2/v3 时仍会迁移旧 yaw/pitch 相机姿态，但能读取旧场景版本不代表能自动把旧的 GLB Mesh 引用转成 Model 实例。
+- [XJSceneManager](Core/Private/Runtime/XJSceneManager.cpp) 统一管理 Play 与独立启动的运行场景。`CloneScene` 使用未保存的编辑快照，`LoadScene` 按资产句柄加载。新场景成功启动后才替换原场景。编辑器打开场景则用 `InstantiateInto` 原地重建。详见[运行时场景、脚本与输入](Docs/SceneRuntime_CN.md)。
+- `XJEntityFactory` 统一创建空实体或带 Transform 的实体。`XJCameraFactory` 区分新建相机、给已有实体添加相机和按场景文件恢复相机。
 - `XJSystemScheduler` 提供事务式 Start/Stop、带逐帧上限的固定步进和延迟运行时修改安全点；`XJInput` 提供键盘/鼠标保持、按下、释放快照与轴向查询。
+- 每个应用独立采集 `XJInput`。失焦时清空输入并消费滚轮量，恢复焦点后首帧按当前状态建立基准。已按住的键不会重复触发按下事件。
 - 调度器按 `PrePhysics → Physics → PostPhysics → Default` 顺序执行更新，同一阶段内保持注册顺序。创建仍按注册顺序执行，销毁顺序相反。
 
 ### 物理
@@ -346,7 +349,7 @@ File / extracted package -> XJAssetManager (CPU) -> XJRenderResourceManager -> G
 
 - 管线：Lexer → Parser → 语义分析 → 编译器 → 字节码验证器 → Runtime。执行受指令预算、调用深度、类型/溢出检查、故障隔离、堆栈跟踪和重入保护约束。
 - `XJScriptValue` 支持 bool/int/float/string、`Vec3` 与 `EntityRef`。向量支持算术、标量乘除、分量写入、复合赋值和前后缀增减。
-- `XJScriptSystem` 调用 `OnCreate`、`OnUpdate`、`OnFixedUpdate` 和 `OnDestroy`；每实体可挂载多个可启停脚本槽，使用稳定 UUID 与 `[[FieldId("...")]]` 字段覆盖。
+- `XJScriptSystem` 将调度器回调转交给每个运行场景的 `XJScriptManager`。`XJScriptFactory` 按槽创建独立实例，先初始化字节码默认值，再根据公开字段的稳定 `[[FieldId("...")]]` 应用覆盖值。脚本支持 `OnCreate`、`OnUpdate`、`OnFixedUpdate` 和 `OnDestroy`。
 - `XJScriptHostNativeInvoker` 注入实体、Transform、输入、物理与日志服务，携带 Owner/槽/帧/阶段上下文。脚本可通过 `Physics.Raycast` 做射线检测，通过 `Physics.OverlapSphere` 与 `Physics.OverlapEntityAt` 枚举球形重叠结果，并通过 `RigidBody` 提交力、冲量、传送和线速度命令。
 - `Physics.ContactEventCount` 和 `Physics.ContactEventAt` 读取脚本所属实体在最近一个固定步收到的接触事件。`ContactEventAt` 返回接触的另一方实体，不返回接触阶段或几何信息。
 - `Scene.Spawn`、`Entity.AddComponent`、`MeshRenderer.CopyFrom`、`Collider.SetBox` 和 `RigidBody.SetMass` 支持运行时生成与配置实体。脚本可用 `Input.WasLeftClicked` 读取左键边沿，也可使用槽内的 `Timer.Delay`、`Timer.Repeat`、`Timer.Ready`、`Timer.Cancel`；生成示例使用重复计时器按间隔生成实体。

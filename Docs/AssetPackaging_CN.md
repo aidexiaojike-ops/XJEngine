@@ -32,7 +32,7 @@ if ($LASTEXITCODE -ne 0) { throw 'XJGameStartup failed' }
 | --- | --- |
 | [XJPack](../Examples/Private/XJPack.cpp) | 生成新包。输入目录下的**所有普通文件**都会入包，包括未注册文件。分享前先检查临时文件和私人内容。要打包本地编辑器项目，可把输入改为 `bin/Resource`。 |
 | [XJPackageCheck](../Examples/Private/XJPackageCheck.cpp) | 解包至 `Check/Resource`，输出 `Package and CPU cache checks passed`。覆盖六类资产读取、缓存复用、依赖失效、失败重试、脚本诊断和注册项移除。 |
-| [XJGameStartup](../Examples/Private/XJGameStartup.cpp) | 解包至 `Startup/Resource`，打开 640 × 360 的 GLFW 窗口，初始化 Vulkan，实例化场景 `268435457`，构造脚本系统后退出。看到 `Opened scene` 即可确认场景打开。示例尚未运行调度器、物理模拟或游戏循环。 |
+| [XJGameStartup](../Examples/Private/XJGameStartup.cpp) | 解包到 `Startup/Resource`，打开 640 × 360 的 GLFW 窗口并初始化 Vulkan。用 `LoadScene` 打开 `268435457`，发布输入并推进 1/60 秒的[运行时更新](SceneRuntime_CN.md)，然后卸载。`Opened scene` 记录更新后的实体数，可能包含模型生成节点或补建的相机，不能直接与源场景的对象数比较。 |
 
 两个读包工具仅在各自进程中切换工作目录，都使用[示例注册表](../Resource/Config/AssetRegistry.json)的固定句柄。换用其他项目时，需同时修改检查工具的样本和启动场景 ID。即使资产包有效，也可能因样本不同而检查失败。
 

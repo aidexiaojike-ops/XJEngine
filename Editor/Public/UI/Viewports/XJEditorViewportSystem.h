@@ -14,7 +14,7 @@
 
 namespace XJ
 {
-    class XJGlfwWindow;
+    struct XJInputState;
     class XJRenderContext;
     class XJRenderTarget;
     class XJScene;
@@ -28,7 +28,6 @@ namespace XJ
 
     struct XJEditorViewportSystemInitInfo
     {
-        XJGlfwWindow* Window = nullptr;
         XJRenderContext* RenderContext = nullptr;
         XJRenderTarget* MainRenderTarget = nullptr;
         XJEditorRenderResources* Resources = nullptr;
@@ -50,8 +49,7 @@ namespace XJ
             void DetachScene(XJScene* scene);
 
             void DrawUI();
-            void Update(float deltaTime);
-            void OnMouseScroll(float yOffset);
+            void Update(float deltaTime, const XJInputState& input);
             void SetPreviewOrbitPivotFromRay(
                 const glm::vec3& rayOrigin,
                 const glm::vec3& rayDirection,

@@ -10,7 +10,7 @@
 2. Focus **Game Preview** and click the left mouse button. [SpawnMesh.xjs](../Resource/Script/SpawnMesh.xjs) copies Mesh Renderer slots attached directly to the template, then adds a dynamic rigid body and box collider to each new entity. A model instance's full hierarchy stays on the template.
 3. Pause while the objects fall. Check their positions, resume, then stop. The spawned entities should disappear when the editor returns to the edit scene.
 
-For issues specific to Play, inspect the runtime copy in [XJEditorPlayController::Start](../Editor/Private/Runtime/XJEditorPlayController.cpp). The same UUID can identify different entity objects in the two scenes.
+[XJEditorPlayController::Start](../Editor/Private/Runtime/XJEditorPlayController.cpp) checks the editor state and registry identity, then calls [XJSceneManager::CloneScene](../Core/Private/Runtime/XJSceneManager.cpp). Step into `StartScene` to inspect the candidate. The same UUID can identify different objects in each scene.
 
 ## Startup checkpoints
 
@@ -21,7 +21,7 @@ For issues specific to Play, inspect the runtime copy in [XJEditorPlayController
 | Camera selection | Uses the primary camera or creates a fallback `GameCamera` in the copy | If the view changes unexpectedly, verify that the primary camera survived the snapshot. |
 | System registration | Prepares physics, scripts and extension systems in order. The scheduler starts and stops them. | Look for a factory returning null or a failed registration. |
 
-Play reads script definitions through the project’s `XJAssetManager`. Worlds can share compilation results while keeping their own script instances. Check `IsCompiled()` and diagnostics even when `LoadScript` returns an asset. The standalone [XJGameStartup example](AssetPackaging.md) only constructs the script system and skips the update phases below.
+Play and standalone startup share the [runtime scene manager](SceneRuntime.md). The editor clones an in-memory snapshot. [XJGameStartup](AssetPackaging.md) loads a handle from the packaged registry and runs the script and physics phases below for one frame.
 
 ## When scripts can observe physics results
 
@@ -36,7 +36,7 @@ The [scheduler](../Core/Private/ECS/System/XJSystemScheduler.cpp) runs one `OnUp
 
 For example, a script that pushes a door and immediately reads its Transform sees the pose from before the step. Inspect the door's world pose after `WriteBackTransforms()` to see the effect of the force.
 
-Before Play starts, the controller applies the timestep and step budget from [project physics settings](SceneAssets.md#project-physics-settings) through `SetConfig`, resetting the accumulator. Scripts and physics share this schedule. The scheduler rejects changes while running or when settings are invalid, preserving the previous configuration. Restart the editor after manual file edits.
+Before Play starts, the scene manager applies the timestep and step budget from [project physics settings](SceneAssets.md#project-physics-settings) through `SetConfig`, resetting the accumulator. Scripts and physics share this schedule. The scheduler rejects changes while running or when settings are invalid, preserving the previous configuration. Restart the editor after manual file edits.
 
 The [default configuration](../Core/Public/ECS/System/XJSystemScheduler.h) uses 60 fixed steps per second, caps frame delta at 0.25 seconds and allows up to eight steps per frame. Starting with an empty accumulator, a 0.2-second frame produces about 12 steps of work. The scheduler runs eight at most, discards excess whole steps and retains the fractional remainder. If you see `Fixed update budget exceeded`, compare frame time with physics step time to locate the slowdown.
 
@@ -44,7 +44,7 @@ The [default configuration](../Core/Public/ECS/System/XJSystemScheduler.h) uses 
 
 - **Deferred deletion.** The scheduler runs a safe point after the regular update pass and after each fixed pass. Resolve entities by scene and UUID again after a safe point to avoid stale pointers.
 - **Pause.** The controller keeps the runtime scene and suspends scheduler updates. It still synchronizes script slots and flushes queued entity deletions.
-- **Stop.** The scheduler stops systems in reverse creation order. Physics remains available during script destruction callbacks. The controller releases scripts, the service holding the physics pointer, physics itself and the runtime scene, then clears the runtime camera ID.
+- **Stop.** The controller calls `UnloadScene()`. The scheduler stops systems in reverse creation order, keeping physics available during script teardown. The manager caches the final script statistics and releases the runtime. The controller returns to Edit once the scene is gone.
 
 ## Regression checks
 

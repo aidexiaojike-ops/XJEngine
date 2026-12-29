@@ -1,7 +1,6 @@
 #include "XJApplication.h"
 #include "Edit/SpdlogDebug.h"
 #include "ECS/XJScene.h"  // 新增：提供XJScene完整定义
-#include "Input/XJInput.h"
 
 #include <Windows.h>
 #include <filesystem>
@@ -41,7 +40,7 @@ namespace XJ
         OnConfiguration(&mAppSettings);
 
         mWindow = std::make_unique<XJGlfwWindow>(mAppSettings.windowWidth, mAppSettings.windowHeight, mAppSettings.title);
-        XJInput::XJGetInstance().SetWindow(mWindow.get());
+        mInput.SetWindow(mWindow.get());
 
          // 创建渲染上下文（假设构造函数接受窗口指针）
         mRenderContext = std::make_unique<XJRenderContext>(mWindow.get());
@@ -87,6 +86,7 @@ namespace XJ
 
         // 用户资源释放后，再销毁渲染上下文和窗口。
         mRenderContext.reset();
+        mInput.SetWindow(nullptr);
         mWindow.reset();
 
         // 最后清空全局上下文，避免后续代码拿到悬垂指针。
@@ -113,7 +113,7 @@ namespace XJ
             mFrameIndex++;
 
             // 每帧轮询输入状态，供运行时系统在 OnUpdate/OnFixedUpdate 中查询。
-            XJInput::XJGetInstance().Update(deltaTime);
+            mInput.Update(deltaTime);
 
             OnUIBegin(); // UI 渲染开始
             

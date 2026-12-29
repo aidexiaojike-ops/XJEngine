@@ -4,68 +4,58 @@
 
 namespace XJ
 {
-    XJInput& XJInput::XJGetInstance()
-    {
-        static XJInput instance;
-        return instance;
-    }
-
     void XJInput::SetWindow(XJGlfwWindow* window)
     {
+        if (mWindow == window)
+            return;
+
         mWindow = window;
+        mInputState = {};
     }
 
     void XJInput::Update(float deltaTime)
     {
-        (void)deltaTime; // 输入快照为纯轮询，deltaTime 预留用于未来平滑处理。
-
-        XJInputState next;
-
+        (void)deltaTime;
         if (!mWindow)
+            return;
+
+        // 失焦时也要清空窗口累计的滚轮，避免切回来后突然缩放。
+        const glm::vec2 scroll = mWindow->XJConsumeScrollDelta();
+        if (!mWindow->IsWindowFocused())
         {
-            mInputState = std::move(next);
+            mInputState = {};
             return;
         }
 
-        // ---- 键盘：轮询 held，与上一帧比较得到 pressed / released ----
-        // 从 KEY_SPACE(32) 开始：GLFW 对 < GLFW_KEY_SPACE 的 key 会触发
-        // GLFW_INVALID_ENUM 错误回调（此处绑定 spdlog error），逐帧刷日志导致卡顿。
-        for(int key = KEY_SPACE; key <= KEY_LAST; ++key)
+        // 首次采集和恢复焦点时只建立基准，按住的键不产生新的按下事件。
+        const bool hasPrevious = mInputState.WindowFocused;
+        mInputState.WindowFocused = true;
+        mInputState.ScrollDelta = scroll;
+
+        // GLFW 不接受小于 KEY_SPACE 的键值。
+        for (int key = KEY_SPACE; key <= KEY_LAST; ++key)
         {
-            bool isHeld = mWindow->IsKeyDown(key);
-            next.mKeysHeld[key] = isHeld;
-            next.mKeysPressed[key] = isHeld && !mPrevKeysHeld[key];
-            next.mKeysReleased[key] = !isHeld && mPrevKeysHeld[key];
-            mPrevKeysHeld[key] = isHeld;
+            const bool held = mWindow->IsKeyDown(key);
+            const bool previous = mInputState.mKeysHeld[key];
+            mInputState.mKeysPressed[key] = hasPrevious && held && !previous;
+            mInputState.mKeysReleased[key] = hasPrevious && !held && previous;
+            mInputState.mKeysHeld[key] = held;
         }
 
-        // ---- 鼠标按键 ----
-        for(int button = 0; button <= MOUSE_BUTTON_LAST; ++button)
+        for (int button = 0; button <= MOUSE_BUTTON_LAST; ++button)
         {
-            bool isHeld = mWindow->IsMouseDown(static_cast<MouseButton>(button));
-            next.mMouseButtonsHeld[button] = isHeld;
-            next.mMouseButtonsPressed[button] = isHeld && !mPrevMouseButtonsHeld[button];
-            next.mMouseButtonsReleased[button] = !isHeld && mPrevMouseButtonsHeld[button];
-            mPrevMouseButtonsHeld[button] = isHeld;
+            const bool held = mWindow->IsMouseDown(static_cast<MouseButton>(button));
+            const bool previous = mInputState.mMouseButtonsHeld[button];
+            mInputState.mMouseButtonsPressed[button] = hasPrevious && held && !previous;
+            mInputState.mMouseButtonsReleased[button] = hasPrevious && !held && previous;
+            mInputState.mMouseButtonsHeld[button] = held;
         }
 
-        // ---- 鼠标位置与增量 ----
-        glm::vec2 mousePos{0.0f};
-        mWindow->XJGetMousePos(mousePos);
-        next.MousePosition = mousePos;
-
-        if(mHasPrevMousePosition)
-            next.MouseDelta = mousePos - mPrevMousePosition;
-        else
-            next.MouseDelta = glm::vec2(0.0f);
-
-        mPrevMousePosition = mousePos;
-        mHasPrevMousePosition = true;
-
-        // ---- 滚轮（由窗口累积后消费） ----
-        next.ScrollDelta = mWindow->XJConsumeScrollDelta();
-
-        mInputState = std::move(next);
+        const glm::vec2 previousPosition = mInputState.MousePosition;
+        mWindow->XJGetMousePos(mInputState.MousePosition);
+        mInputState.MouseDelta = hasPrevious
+            ? mInputState.MousePosition - previousPosition
+            : glm::vec2(0.0f);
     }
 
     bool XJInputState::IsKeyDown(Key key) const

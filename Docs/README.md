@@ -9,6 +9,7 @@ Start with the [Windows quick start](../README.md#quick-start) to build the edit
 | Why is a saved scene missing from Git? How does a model recover its hierarchy? | [Projects, assets and scenes](SceneAssets.md) | Match the PlayerMove handle across three files |
 | How do I build a `.xjpak` and verify startup? | [Asset caching and packaging](AssetPackaging.md) | Pack the sample, check cache behavior and open the default scene |
 | Which scene runs during Play? What still runs while paused? | [Play lifecycle and system scheduling](PlayLifecycle.md) | Spawn entities, pause, resume and stop |
+| What happens when loading fails or window focus changes? | [Runtime scenes, scripts and input](SceneRuntime.md) | Trace input, scripts and physics through one frame |
 | How do I change gravity and the timestep? | [Project physics settings](SceneAssets.md#project-physics-settings) | Compare the active project’s `Physics.json` with the scheduler settings |
 | Why won't the door swing? How does a joint find its other endpoint? | [Physics worlds and joints](Physics.md) | Inspect Door, DoorFrame and their collision wireframes |
 | Why does a color edit affect another object? Why did a cache lookup miss? | [Render resources and material scopes](RenderResources.md) | Compare instances across two material scopes |

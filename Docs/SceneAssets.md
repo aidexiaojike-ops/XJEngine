@@ -73,6 +73,16 @@ Follow the data through the [registry scanner](../Core/Private/Asset/Register/XJ
 
 Scene loading resolves asset references through the [render resource manager](RenderResources.md). Cache keys, revisions and material scopes exist only at runtime. When investigating a material undo, verify the restored `.xjmat` before checking the reference used during reinstantiation.
 
+## Restoring entities and cameras
+
+The [editor scene controller](../Editor/Private/Controllers/XJEditorSceneController.cpp) uses `InstantiateInto` to keep the scene address stable while rebuilding entities and their UUID map. Check `TargetSceneModified` after failure to determine whether restoration is needed. See also [runtime scene switching](SceneRuntime.md).
+
+| Operation | Components and identity |
+| --- | --- |
+| [XJEntityFactory](../Core/Private/ECS/XJEntityFactory.cpp) | `Create` makes an empty entity. `CreateWithTransform` adds a Transform. Use the UUID variants for restoration. The scene registers and destroys entities. The factory holds no ownership. |
+| [XJCameraFactory](../Core/Private/Camera/XJCameraFactory.cpp) `Create` | A new camera defaults to local position `(0, 1.5, 3)`, 60° FOV and clip planes 0.1 and 100. Runtime startup uses this path for a fallback `GameCamera` when no primary camera exists. |
+| `AddCamera` and `RestoreCamera` | The former keeps the existing Transform or adds one if missing. The latter restores only the camera, including a nonzero saved component UUID, enabled state, mode, target and radius. Both reject duplicate cameras. |
+
 ## Regression checks
 
 ```powershell

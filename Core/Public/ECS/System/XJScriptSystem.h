@@ -1,29 +1,21 @@
 #ifndef XJ_SCRIPT_SYSTEM_H
 #define XJ_SCRIPT_SYSTEM_H
 
-#include "Asset/Loader/XJScriptAssetLoader.h"
 #include "ECS/XJSystem.h"
-#include "Script/Runtime/XJScriptRuntime.h"
-#include "Diagnostics/XJPerformanceData.h"
+#include "Script/Runtime/XJScriptManager.h"
 
 #include <memory>
 #include <unordered_map>
-//负责为 RuntimeScene 创建脚本实例并驱动生命周期
+
 namespace XJ
 {
-    class XJAssetRegistry;
-    class XJAssetManager;
-    class XJScene;
-    struct XJInputState;
-    class IXJScriptPhysicsService;
-
-    
+    // 对接调度器，脚本槽位和生命周期由当前场景的 Manager 管理。
     class XJScriptSystem final
         : public XJSystem
     {
         public:
 
-            ~XJScriptSystem() override;
+            ~XJScriptSystem() override = default;
 
             void BeginStatisticsFrame(uint64_t frameId);
             XJScriptStatistics GetStatistics() const;
@@ -51,8 +43,7 @@ namespace XJ
                 XJScriptNativeInvoker* nativeInvoker = nullptr,
                 std::shared_ptr<IXJScriptPhysicsService> physicsService = nullptr);
         private:
-            class Impl;
-            std::unique_ptr<Impl> mImpl;
+            XJScriptManager mManager;
     };
 }
 

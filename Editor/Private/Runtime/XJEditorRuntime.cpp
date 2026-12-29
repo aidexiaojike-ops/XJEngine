@@ -24,10 +24,6 @@
 #include "UI/Viewports/XJEditorViewportSystem.h"
 #include "UI/Viewports/XJGamePreview.h"
 #include "Input/XJEditorInputBindings.h"
-#include "Input/XJInput.h"
-
-#include <imgui.h>
-#include <GLFW/glfw3.h>
 
 #include "Runtime/XJEditorPlayState.h"
 #include "UI/XJEditorUIState.h"
@@ -522,7 +518,6 @@ namespace XJ
         //编辑器UI
         mImpl->Viewports = std::make_unique<XJEditorViewportSystem>();
         XJEditorViewportSystemInitInfo viewportInfo{
-            .Window = mImpl->Window,
             .RenderContext = mImpl->RenderContext,
             .MainRenderTarget = mImpl->FrameRenderer->GetRenderTarget(),
             .Resources = mImpl->Resources.get(),
@@ -698,7 +693,7 @@ namespace XJ
             mImpl->UI->BeginFrame();
     }
 
-    void XJEditorRuntime::Update(float deltaTime)
+    void XJEditorRuntime::Update(float deltaTime, const XJInputState& input)
     {
         if (!mImpl->Initialized)
             return;
@@ -772,46 +767,8 @@ namespace XJ
 
         if (mImpl->PlayController)
         {
-            bool allowGameInput = false;
-
-            if (mImpl->Window &&
-                mImpl->Viewports &&
-                ImGui::GetCurrentContext())
-            {
-                XJGamePreview* game =
-                    mImpl->Viewports->GetGamePreview();
-
-                GLFWwindow* window =
-                    mImpl->Window->XJGetImplWindowPointer();
-
-                const bool windowFocused =
-                    window &&
-                    glfwGetWindowAttrib(
-                        window,
-                        GLFW_FOCUSED) == GLFW_TRUE;
-
-                const bool popupOpen =
-                    ImGui::IsPopupOpen(
-                        nullptr,
-                        ImGuiPopupFlags_AnyPopupId |
-                        ImGuiPopupFlags_AnyPopupLevel);
-
-                // Game 是 ImGui 窗口，不能直接用 WantCaptureKeyboard
-                // 作为唯一否决条件，否则聚焦 Game 时也可能始终禁用输入。
-                // 当前采用保守策略：任何活动控件都阻断游戏键盘。
-                allowGameInput =
-                    game &&
-                    game->IsGameInputFocused() &&
-                    windowFocused &&
-                    !ImGui::GetIO().WantTextInput &&
-                    !ImGui::IsAnyItemActive() &&
-                    !popupOpen;
-            }
-
-            mImpl->PlayController->PublishScriptInput(
-                XJInput::XJGetInstance().GetInputState(),
-                allowGameInput);
-
+            const bool allowGameInput = mImpl->Input && mImpl->Input->AllowGameInput();
+            mImpl->PlayController->PublishScriptInput(input, allowGameInput);
             mImpl->PlayController->Update(deltaTime);
             ui.PhysicsStats = mImpl->PlayController->GetPhysicsStatistics();
             if (!ui.ShowSceneWire || !mImpl->Scene) {
@@ -839,7 +796,7 @@ namespace XJ
             mImpl->Workspace->Update();
 
         if (mImpl->Viewports)
-            mImpl->Viewports->Update(deltaTime);
+            mImpl->Viewports->Update(deltaTime, input);
 
         if (mImpl->Resources && ++mImpl->ResourceCollectFrame >= 300)
         {

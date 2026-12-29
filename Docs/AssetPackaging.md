@@ -32,7 +32,7 @@ if ($LASTEXITCODE -ne 0) { throw 'XJGameStartup failed' }
 | --- | --- |
 | [XJPack](../Examples/Private/XJPack.cpp) | Creates a new archive from **every regular file** under the supplied resource directory, including unregistered files. Inspect the directory for private or temporary files before sharing. Use `bin/Resource` for local editor content. |
 | [XJPackageCheck](../Examples/Private/XJPackageCheck.cpp) | Extracts to `Check/Resource` and logs `Package and CPU cache checks passed`. Exercises all six asset readers, cache reuse, dependency invalidation, retry, script diagnostics and registry removal. |
-| [XJGameStartup](../Examples/Private/XJGameStartup.cpp) | Extracts to `Startup/Resource`, opens a 640 × 360 GLFW window, initializes Vulkan, instantiates scene `268435457`, constructs the script system and exits. Look for `Opened scene`. It runs no scheduler, physics simulation or game loop. |
+| [XJGameStartup](../Examples/Private/XJGameStartup.cpp) | Extracts to `Startup/Resource`, opens a 640 × 360 GLFW window and initializes Vulkan. It loads `268435457` with `LoadScene`, publishes input, advances one [runtime update](SceneRuntime.md) of 1/60 second and unloads. `Opened scene` reports the post-update entity count, which can include generated model nodes or a fallback camera in addition to source objects. |
 
 The two consumers set the working directory in their own processes. Both use handles from the [sample registry](../Resource/Config/AssetRegistry.json). For a different project, replace the checker fixtures and startup scene ID. A valid archive can fail a sample-specific check.
 

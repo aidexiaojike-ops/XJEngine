@@ -2,11 +2,12 @@
 
 #include "Controllers/XJEditorExternalDropController.h"
 #include "Edit/XJGlfwWindow.h"
-#include "Event/XJEventObserver.h"
-#include "Event/XJMouseEvent.h"
+#include "UI/Viewports/XJGamePreview.h"
 #include "UI/Viewports/XJEditorViewportSystem.h"
 #include "UI/Viewports/XJScenePreview.h"
 #include "Workspace/XJEditorWorkspace.h"
+
+#include <imgui.h>
 
 namespace XJ
 {
@@ -17,7 +18,6 @@ namespace XJ
             XJEditorWorkspace* Workspace = nullptr;
             XJEditorViewportSystem* Viewports = nullptr;
 
-            std::unique_ptr<XJEventObserver> Observer;
             XJEditorExternalDropController ExternalDropController;
 
             bool Initialized = false;
@@ -45,16 +45,6 @@ namespace XJ
         mImpl->Window = info.Window;
         mImpl->Workspace = info.Workspace;
         mImpl->Viewports = info.Viewports;
-
-        mImpl->Observer = std::make_unique<XJEventObserver>();
-
-        mImpl->Observer->OnEvent<XJMouseScrollEvent>(
-            [this](const XJMouseScrollEvent& event)
-            {
-                if (mImpl->Viewports)
-                    mImpl->Viewports->OnMouseScroll(
-                        event.mYOffset);
-            });
 
         mImpl->Window->SetDropCallback(
             [this](int count, const char** paths)
@@ -112,6 +102,19 @@ namespace XJ
         return true;
     }
 
+    bool XJEditorInputBindings::AllowGameInput() const
+    {
+        if (!mImpl->Initialized || !ImGui::GetCurrentContext())
+            return false;
+
+        // Game 本身也是 ImGui 窗口，不能仅凭 WantCaptureKeyboard 拦截输入。
+        const XJGamePreview* game = mImpl->Viewports->GetGamePreview();
+        return game && game->IsGameInputFocused() &&
+               !ImGui::GetIO().WantTextInput &&
+               !ImGui::IsAnyItemActive() &&
+               !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+    }
+
     void XJEditorInputBindings::EndUIFrame()
     {
         if (!mImpl->Initialized ||!mImpl->Workspace)
@@ -140,9 +143,6 @@ namespace XJ
                 preview->SetEntityPickCallback({});
             }
         }
-
-        // Observer 析构会从全局 EventDispatcher 注销。
-        mImpl->Observer.reset();
 
         mImpl->Window = nullptr;
         mImpl->Workspace = nullptr;
