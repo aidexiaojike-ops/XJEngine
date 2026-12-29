@@ -534,7 +534,7 @@ ctest --test-dir build -C Release --output-on-failure
 - Windows SDK/DLL 构建流程仍需针对 Linux/macOS 适配。
 - Lit 为基础前向光照；完整 PBR、阴影、后处理和骨骼动画尚未实现。
 - Model 导入支持二进制 `.glb` 的静态三角形几何，不计算蒙皮、形态目标或动画，不把 GLB 内嵌材质导入为可编辑的引擎材质，也不支持为生成节点逐个覆盖材质。剪切等无法表示为本地 TRS 的矩阵会被拒绝。物理 **Render Mesh** 和脚本 `MeshRenderer.CopyFrom` 使用实体自身的几何，不合并 Model 根的生成子节点。
-- Export/Package 尚未实现，编辑器运行需要所选项目的 `Resource/` 目录。
+- 编辑器仍需读取所选项目的 `Resource/` 目录，暂不支持一键导出项目。可使用[命令行工具 XJPack](Docs/AssetPackaging_CN.md) 将该目录打包为 `.xjpak` 资产包。
 - 资源所有权与较大场景行为仍需持续验证，不承诺固定实体数量、加载并发能力或帧率。
 
 ## 路线图
@@ -555,7 +555,8 @@ ctest --test-dir build -C Release --output-on-failure
 - [ ] BaseColor、LinearDepth、WorldNormal 和 Lighting 视口模式
 - [ ] PBR、阴影与后处理
 - [ ] 动画与更广泛的核心/渲染集成测试
-- [x] 可信项目的 `.xjpak` 打包、解包验证与独立场景启动示例
+- [x] 可信项目的命令行 `.xjpak` 资产打包、解包验证与独立场景启动示例
+- [ ] 在编辑器中一键导出项目
 - [ ] 独立游戏主循环和非 Windows 构建支持
 - [ ] 持续审查所有权、性能分析与 API 文档
 

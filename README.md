@@ -534,7 +534,7 @@ Open **Display → Performance stats** in Scene or Game. Both show the same [dev
 - The Windows SDK/DLL build setup still needs platform-specific adaptation for Linux/macOS.
 - Lit is basic forward lighting; full PBR, shadows, post-processing and skeletal animation are not implemented.
 - Model import supports binary `.glb` and static triangle geometry. It does not evaluate skins, morph targets or animation, import embedded glTF materials as editable engine materials, or support per-generated-node material overrides. Matrices that cannot be represented as local TRS, such as shear, are rejected. Physics `Render Mesh` and script `MeshRenderer.CopyFrom` use geometry on the entity itself; they do not merge a Model root's generated descendants.
-- Export/Package is not implemented; the editor needs the selected project's `Resource/` directory.
+- The editor still requires the selected project's `Resource/` directory and does not yet offer one-click project export. The [XJPack command-line tool](Docs/AssetPackaging.md) can package that directory into a `.xjpak` asset archive.
 - Resource ownership and larger-scene behavior still need continued validation. No fixed entity-count, loading-concurrency or frame-rate guarantees are made.
 
 ## Roadmap
@@ -555,7 +555,8 @@ Status, not a release schedule:
 - [ ] BaseColor, LinearDepth, WorldNormal and Lighting viewport modes
 - [ ] PBR, shadows and post-processing
 - [ ] Animation and broader core/render integration tests
-- [x] `.xjpak` packaging, extraction checks and standalone scene startup for trusted projects
+- [x] Command-line `.xjpak` asset packaging, extraction checks and a standalone scene startup example for trusted projects
+- [ ] One-click project export from the editor
 - [ ] Standalone game loop and non-Windows build support
 - [ ] Continued ownership review, profiling and API documentation
 
