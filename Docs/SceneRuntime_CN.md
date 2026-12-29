@@ -13,10 +13,17 @@
 | `LoadScene` | 通过项目 CPU 缓存读取已注册的场景句柄。独立启动示例使用此入口。 | 句柄无效、加载失败或启动失败时，原运行场景继续保留。 |
 | `CloneScene` | Play 从当前编辑场景构建快照，包含未保存的修改，排除停用实体。副本拥有独立的材质作用域和实体映射。 | 新场景启动成功后，编辑器才进入 Playing。 |
 | `InstantiateInto` | 在调用方持有的场景中原地重建实体，保留编辑器工具借用的场景地址。该入口不启动调度器。 | 检查 `TargetSceneModified`。失败可能发生在替换前的校验阶段，也可能发生在旧实体已清空之后。重建后要重新获取实体引用。 |
+| `InstantiatePrefab` | 在帧间向活动场景[追加模板副本](Prefabs_CN.md)，返回新根节点，不替换原场景。 | 管理器忙碌或没有活动场景时返回空指针。追加失败只清理本次新建的实体。 |
 
 [StartScene](../Core/Private/Runtime/XJSceneManager.cpp) 先准备候选场景，校验物理配置和脚本编译结果，选择相机，再注册系统并启动调度器。全部成功后才替换活动世界。切换成功后重新调用 `GetScene()` 和 `GetCamera()`。即使 UUID 相同，原指针也可能已经失效。
 
 扩展系统工厂应在加载前或卸载后注册。在系统回调中嵌套加载或克隆会返回 false，卸载请求会被忽略。宿主应自行记录切换请求，在帧间执行。管理器不会自动排队重试。
+
+## 应用宿主如何驱动一帧
+
+[XJApplication](../Core/Private/XJApplication.cpp) 持有窗口、输入采集器和渲染上下文。主循环轮询事件、采集输入、写入帧号与时间，再依次调用 `OnBeginFrame`、`OnUpdate`、`OnEndFrame`、`OnRender`。应用级 `bPaused` 只跳过 `OnUpdate`，与编辑器的 [Play 暂停](PlayLifecycle_CN.md) 分开处理。
+
+[XJEditorApplication](../Src/XJEditorApplication.cpp) 在帧首尾调用 `BeginUI`、`EndUI`，并在 `OnDestroy` 中关闭编辑器。宿主释放场景和渲染资源后，应用再销毁渲染上下文和窗口。下面的独立示例直接驱动场景管理器。
 
 ## 推进一帧
 

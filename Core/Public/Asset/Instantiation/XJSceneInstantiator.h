@@ -101,11 +101,17 @@ namespace XJ
         public:
             static bool Instantiate(const XJSceneAsset& asset, XJScene& outScene, XJSceneInstantiateContext* context = nullptr);
             static XJEntity* FindInstantiatedEntity(const XJSceneInstantiateContext& ctx, XJUUID id);//根据场景实例化上下文和实体 ID 查找已经实例化的运行时实体
+            // 追加模板，不替换当前场景。返回本次新建的根实体。
+            static XJEntity* AppendPrefab(XJScene& scene, const XJSceneAsset& asset,
+                                          const glm::dvec3& position, const XJSceneInstantiateContext& context);
+            static XJEntity* AppendPrefab(XJScene& scene, XJAssetHandle handle,
+                                          const glm::dvec3& position, const XJSceneInstantiateContext& context);
             static XJEntity* AppendModelInstance(XJScene& scene, const XJAssetRef& model, const glm::dvec3& position, XJSceneInstantiateContext& context);
             static bool SetModelRenderer(XJScene& scene, XJEntity& root, XJAssetRef model, XJAssetRef material, XJSceneInstantiateContext& context);
             static void RemoveModelRenderer(XJScene& scene, XJEntity& root);
         
         private:
+            static bool CreateEntities(const XJSceneAsset& asset, XJScene& scene, XJSceneInstantiateContext& context);
             static bool ValidateAsset(const XJSceneAsset& asset, XJSceneInstantiateContext& context);
             static XJEntity* CreateEntity(const XJSceneEntityData& data, XJScene& scene, XJSceneInstantiateContext& context);//根据场景实体数据创建一个运行时实体，并应用其组件数据
             static void ApplyTransform(const XJSceneEntityData& data, XJEntity& entity);//将场景实体数据中的变换信息应用到运行时实体的变换组件上

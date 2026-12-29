@@ -23,6 +23,7 @@ XJEngine 是一个基于 Vulkan 和 EnTT 的实验性 C++20 游戏引擎与编�
 - [开发文档](Docs/README_CN.md)
 - [构建配置](#构建配置)
 - [编辑器工作流](#编辑器工作流)
+  - [创建与放置 Prefab](Docs/Prefabs_CN.md)
   - [导入与放置 GLB 模型](#导入与放置-glb-模型)
   - [视口渲染模式与线框](#视口渲染模式与线框)
 - [引擎架构](#引擎架构)
@@ -90,6 +91,7 @@ cmake --build build --config Release
 
 | 配置项 | 用途 | 默认值 |
 |--------|------|--------|
+| `XJ_BUILD_EDITOR` | 构建 Editor、ImGui 和 XJEngine，准备可编辑的默认项目 | `ON` |
 | `XJ_BUILD_TESTS` | 构建并注册第一方 CTest 测试 | `OFF` |
 | `XJ_BUILD_ASSET_EXAMPLES` | 构建 `XJPack`、`XJPackageCheck` 和 `XJGameStartup`，同时开启测试时注册资产包往返测试 | `OFF` |
 | `XJ_VULKAN_SDK_LOCAL_DIR` | 本地 Windows SDK 缓存 | `ThirdParty/VulkanSDK` |
@@ -105,6 +107,8 @@ cmake -S . -B build -DXJ_VULKAN_DOWNLOAD_TIMEOUT=3600
 `XJ_BUILD_EXAMPLES`、`XJ_ENABLE_VALIDATION` 和 `XJ_USE_IMGUI` **不是**当前项目提供的构建选项。
 
 ### 输出与项目路径
+
+下表适用于默认编辑器构建。使用 `-DXJ_BUILD_EDITOR=OFF` 时，可执行文件与运行库输出到构建目录的 `bin/`，跳过编辑器相关测试和默认项目复制。详见[关闭编辑器构建](Docs/AssetPackaging_CN.md#关闭编辑器构建)。
 
 | 路径 | 用途 |
 |------|------|
@@ -143,7 +147,7 @@ Git 会忽略 `bin/`。默认启动时保存的脚本、场景和材质都留在
 从仓库根目录执行以下命令。测试将仓库的 `Resource/` 打包为 `.xjpak`，解包到新目录，再验证注册表、六类资产和 CPU 缓存。默认编辑器项目中的 `bin/Resource/` 改动不会自动包含在内。
 
 ```powershell
-cmake -S . -B build -DXJ_BUILD_ASSET_EXAMPLES=ON -DXJ_BUILD_TESTS=ON
+cmake -S . -B build -DXJ_BUILD_EDITOR=ON -DXJ_BUILD_ASSET_EXAMPLES=ON -DXJ_BUILD_TESTS=ON
 cmake --build build --config Debug --parallel 8
 ctest --test-dir build -C Debug -R '^XJAssetPackageRoundTrip$' --output-on-failure --no-tests=error
 ```
@@ -158,6 +162,12 @@ ctest --test-dir build -C Debug -R '^XJAssetPackageRoundTrip$' --output-on-failu
 2. 在 **Inspector** 中编辑组件值、材质参数、相机、灯光和脚本槽。Hierarchy 支持创建、删除、重命名与切换实体启用状态。父级停用会影响子级；停用实体不会被克隆到 Play 场景。
 3. 在 **Content Browser** 中管理资产。将 Mesh 拖入 Scene Preview 创建单网格实体，将 Model 拖入则创建模型实例。外部文件拖放由导入控制器处理。
 4. 场景保存为 `.xjscene`。场景和材质编辑使用基于快照的 Undo/Redo，最多保留 100 条历史。
+
+### 创建与放置 Prefab
+
+1. 在 Edit 模式选中层级根节点。右键单击 **Content Browser** 中的目标文件夹，选择 **Create Asset → Prefab from Selection**。导出沿用 `.xjscene` v5 格式。关节若指向子树外部，需先断开或改选共同父节点。
+2. 将 [Player.xjscene](Resource/Prefabs/Player.xjscene) 或其他场景资产拖入 **Scene Preview**，在落点追加副本。双击则打开场景。多根场景会增加一个分组根节点，保留原有相对位置。
+3. 每次追加都会生成新的实体、组件和脚本槽 ID，内部关节指向同一副本中的端点。保存后副本独立于模板层级。运行时可在帧间调用 `XJSceneManager::InstantiatePrefab`。参见[操作示例与回滚规则](Docs/Prefabs_CN.md)。
 
 ### 导入与放置 GLB 模型
 
@@ -382,6 +392,7 @@ XJEngine/
 │   ├── Material/            # .xjmat 材质
 │   ├── Script/              # .xjs 示例与元数据
 │   ├── Scenes/              # .xjscene 场景
+│   ├── Prefabs/             # 可拖入场景的 .xjscene 模板
 │   └── Config/              # 资产注册表与初始 UI 模板
 ├── Tests/                   # 第一方 CTest 目标
 ├── ThirdParty/              # 内置依赖与可选本地 Vulkan SDK 缓存
@@ -466,6 +477,7 @@ ctest --test-dir build -C Release --output-on-failure
 - ECS 脚本生命周期、运行时槽同步、延迟销毁、实体会话隔离、宿主 Transform、输入焦点/阶段规则与日志配额。
 - 四元数/TRS 数学、父级继承、失败写入原子性、相机控制/只读查询、世界空间灯光/拾取/包围盒与场景 v2/v3 → v4 迁移。
 - Local/World 验收行为、字段隔离、反射/有损缩放、拒绝反馈与 Undo/Redo 保留。
+- [XJPrefabTests](Tests/Asset/XJPrefabTests.cpp) 覆盖子树导出、重复追加、关节重映射、脚本槽隔离、中途失败回滚与多根场景分组。
 - [XJMaterialStateTests](Tests/Render/XJMaterialStateTests.cpp) 验证材质上传、缓存命中、弱引用过期、失效后重新获取、模型网格与纹理键区分，以及采样器创建失败后的重试。
 - [XJGPUResourceLifetimeTests](Tests/Render/XJGPUResourceLifetimeTests.cpp) 先阻止 GPU 完成提交，检查资源是否被提前释放，再验证回收顺序、上传命令所有权、多线程入队和退出清理。测试会在可用时启用 Khronos 验证层。缺少合适的 Vulkan 环境时，CTest 将返回码 77 标记为跳过。
 - `XJViewportDisplayTests` 验证两个视口收到相同的设备统计快照，并检查 Game 的 Wireframe 请求不会改变 Scene 模式。

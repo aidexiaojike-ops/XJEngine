@@ -181,6 +181,16 @@ namespace XJ
         return true;
     }
 
+    XJEntity* XJSceneManager::InstantiatePrefab(XJAssetHandle handle, const glm::dvec3& position)
+    {
+        // 只在帧间追加，避免在脚本或物理系统遍历组件时修改场景。
+        if (mBusy || !mActive)
+            return nullptr;
+
+        SceneOperation operation(mBusy);
+        return XJSceneInstantiator::AppendPrefab(mActive->Scene, handle, position, mActive->Context);
+    }
+
     void XJSceneManager::UnloadScene()
     {
         if (mBusy || !mActive)

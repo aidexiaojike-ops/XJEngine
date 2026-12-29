@@ -58,7 +58,7 @@ int main(int argc, char* argv[])
     {
         try
         {
-            // 异常退出时仍尝试释放 Vulkan / ImGui / scene 等资源。
+            // 异常退出时仍释放宿主资源和渲染上下文。
             app->Stop();
         }
         catch (const std::exception& e)

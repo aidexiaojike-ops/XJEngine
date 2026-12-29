@@ -3,7 +3,6 @@
 #include "Edit/FileUtil.h"//获取文件工具类
 #include "Graphic/XJVulkanVertex.h"//获取几何体工具类
 #include "Graphic/XJVulkanDescriptorSet.h"//获取描述符集信息
-#include "XJApplication.h"//获取应用程序上下文信息
 
 #include "Graphic/XJVulkanFrameBuffer.h"//获取帧缓冲信息
 #include "Render/XJRenderTarget.h"//获取渲染目标信息
@@ -24,8 +23,7 @@ namespace XJ
     void XJBaseMaterialSystem::OnInit(XJVulkanRenderPass *renderPass)
     {
 
-        XJ::XJRenderContext *kRenderContext = XJApplication::XJGetAppContext()->renderContext;//获取渲染上下文信息
-        XJ::XJVulkanPhysicalDevices *kPhysicalDevices = kRenderContext->XJGetPhysicalDevices();//获取物理设备信息
+        XJ::XJVulkanPhysicalDevices *kPhysicalDevices = mRenderContext->XJGetPhysicalDevices();//获取物理设备信息
         XJ::XJVulkanDevice* kDevice = XJGetDevice();//获取逻辑设备信息
 
         VkPhysicalDevice physicalDevice  = kPhysicalDevices->XJGetPhysicalDevice();
@@ -218,7 +216,6 @@ namespace XJ
     {
         if (renderTarget && renderTarget->GetViewOptions().Mode == XJRenderViewMode::Wireframe) return;
         //entt::each
-        // XJAppContext *kAppContext = XJApplication::XJGetAppContext();
         XJScene *scene = XJGetScene();
 
         if(!scene){return;}//如果场景不存在，直接返回
@@ -258,14 +255,13 @@ namespace XJ
 
       
         //steup global params
-        XJ::XJRenderContext *kRenderContext = XJApplication::XJGetAppContext()->renderContext;
         //更新推送常量  旋转矩阵
         //透视投影矩阵   CameraCompionent 里设置投影矩阵和视图矩阵
         glm::mat4 projMat = XJGetProjMat(renderTarget);
         glm::mat4 viewMat = XJGetViewMat(renderTarget);
         
         // 将投影和视图矩阵赋值给全局UBO
-        const uint32_t frameSlot = XJApplication::XJGetAppContext()->renderFrameSlot;
+        const uint32_t frameSlot = mRenderContext->GetFrameSlot();
             
         // 先更新当前帧槽位的 CPU UBO，再上传到对应 GPU buffer。
         // 每个 in-flight 帧槽位一份 buffer，避免覆盖 GPU 仍在读取的上一帧数据。

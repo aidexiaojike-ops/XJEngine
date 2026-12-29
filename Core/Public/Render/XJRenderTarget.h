@@ -30,6 +30,7 @@ namespace XJ
             std::vector<std::shared_ptr<XJVulkanFrameBuffer>> mFrameBuffers;
             std::vector<std::shared_ptr<XJMaterialSystem>> mMaterialSystemList;
 
+            XJRenderContext& mRenderContext;
             XJVulkanRenderPass *mRenderPass = nullptr;
             std::vector<VkClearValue> mClearValues;//清除值数组
             // 构造失败或未初始化时也保持确定值，避免 UB。
@@ -62,8 +63,9 @@ namespace XJ
 
 
         public:
-            XJRenderTarget(XJVulkanRenderPass *rederPass);//构造函数重载，允许直接传入帧缓冲数量和尺寸
-            XJRenderTarget(XJVulkanRenderPass *rederPass,uint32_t bufferCount, VkExtent2D extent);//构造函数重载，允许直接传入帧缓冲数量和尺寸
+            XJRenderTarget(XJRenderContext& context, XJVulkanRenderPass* renderPass);
+            XJRenderTarget(XJRenderContext& context, XJVulkanRenderPass* renderPass,
+                           uint32_t bufferCount, VkExtent2D extent);
             ~XJRenderTarget();
            
             bool UpdateIfNeeded();
@@ -96,7 +98,9 @@ namespace XJ
                 }
 
                 std::shared_ptr<XJMaterialSystem> system = std::make_shared<T>(std::forward<Args>(args)...);//实例化材质系统
-                system->OnInit(mRenderPass);//初始化
+                system->mRenderContext = &mRenderContext;
+                system->SetScene(mScene);
+                system->OnInit(mRenderPass);
                 mMaterialSystemList.push_back(system);//添加
             }
 

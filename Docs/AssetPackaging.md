@@ -9,7 +9,7 @@
 Use PowerShell at the repository root with the [Windows prerequisites](../README.md#quick-start). Both switches default to OFF. The [example targets](../Examples/CMakeLists.txt) link Core and have their own entry points. Building XJPack also builds the project's shaders.
 
 ```powershell
-cmake -S . -B build -DXJ_BUILD_ASSET_EXAMPLES=ON -DXJ_BUILD_TESTS=ON
+cmake -S . -B build -DXJ_BUILD_EDITOR=ON -DXJ_BUILD_ASSET_EXAMPLES=ON -DXJ_BUILD_TESTS=ON
 cmake --build build --config Debug --parallel 8
 ctest --test-dir build -C Debug -R '^XJAssetPackageRoundTrip$' --output-on-failure --no-tests=error
 ```
@@ -35,6 +35,18 @@ if ($LASTEXITCODE -ne 0) { throw 'XJGameStartup failed' }
 | [XJGameStartup](../Examples/Private/XJGameStartup.cpp) | Extracts to `Startup/Resource`, opens a 640 × 360 GLFW window and initializes Vulkan. It loads `268435457` with `LoadScene`, publishes input, advances one [runtime update](SceneRuntime.md) of 1/60 second and unloads. `Opened scene` reports the post-update entity count, which can include generated model nodes or a fallback camera in addition to source objects. |
 
 The two consumers set the working directory in their own processes. Both use handles from the [sample registry](../Resource/Config/AssetRegistry.json). For a different project, replace the checker fixtures and startup scene ID. A valid archive can fail a sample-specific check.
+
+## Build without the editor
+
+Use a separate build tree with MinGW. Disabling `XJ_BUILD_EDITOR` skips Editor, ImGui, the XJEngine executable, default project seeding and editor-dependent tests. Platform and Core still use GLFW and Vulkan.
+
+```powershell
+cmake -S . -B build/standalone -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Debug -DXJ_BUILD_EDITOR=OFF -DXJ_BUILD_TESTS=ON -DXJ_BUILD_ASSET_EXAMPLES=ON
+cmake --build build/standalone --parallel 8
+ctest --test-dir build/standalone --output-on-failure --no-tests=error
+```
+
+Use `.\build\standalone\bin\` in place of `.\bin\` for the three tools above. The pack input remains `Resource/` and shaders still build into `Resource/Shader/`. To append the [Player prefab](Prefabs.md) from the package, include `Prefabs/Player.xjscene`, its sidecar, the registry and referenced assets.
 
 ## Project ownership and revisions
 

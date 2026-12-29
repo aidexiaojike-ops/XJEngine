@@ -23,6 +23,7 @@ XJEngine is an experimental C++20 game engine and editor built on Vulkan and EnT
 - [Developer guides](Docs/README.md)
 - [Build Configuration](#build-configuration)
 - [Editor Workflow](#editor-workflow)
+  - [Create and place prefabs](Docs/Prefabs.md)
   - [Import and place GLB models](#import-and-place-glb-models)
   - [Viewport render modes and wireframes](#viewport-render-modes-and-wireframes)
 - [Architecture](#architecture)
@@ -90,6 +91,7 @@ The resolved SDK must contain `Include/vulkan/vulkan.h`, `Lib/vulkan-1.lib`, `Bi
 
 | Setting | Purpose | Default |
 |---------|---------|---------|
+| `XJ_BUILD_EDITOR` | Build Editor, ImGui and XJEngine and seed the editable default project | `ON` |
 | `XJ_BUILD_TESTS` | Build and register first-party CTest tests | `OFF` |
 | `XJ_BUILD_ASSET_EXAMPLES` | Build `XJPack`, `XJPackageCheck` and `XJGameStartup`. Enable tests too for the package round trip. | `OFF` |
 | `XJ_VULKAN_SDK_LOCAL_DIR` | Local Windows SDK cache | `ThirdParty/VulkanSDK` |
@@ -105,6 +107,8 @@ cmake -S . -B build -DXJ_VULKAN_DOWNLOAD_TIMEOUT=3600
 `XJ_BUILD_EXAMPLES`, `XJ_ENABLE_VALIDATION`, and `XJ_USE_IMGUI` are **not** current project build options.
 
 ### Output and project paths
+
+The table assumes the default editor build. With `-DXJ_BUILD_EDITOR=OFF`, executables and runtime libraries go to `bin/` inside the build directory. Editor tests and default project seeding are skipped. See [Build without the editor](Docs/AssetPackaging.md#build-without-the-editor).
 
 | Path | Purpose |
 |------|---------|
@@ -143,7 +147,7 @@ For the default build, UI state lives in `Saved/Config/` beside `bin/`. On first
 Run these commands from the repository root. The test packs the repository's `Resource/` tree into a `.xjpak`, extracts it to a fresh directory and checks the registry, six asset types and CPU caching. Edits under the default editor project's `bin/Resource/` stay outside this test.
 
 ```powershell
-cmake -S . -B build -DXJ_BUILD_ASSET_EXAMPLES=ON -DXJ_BUILD_TESTS=ON
+cmake -S . -B build -DXJ_BUILD_EDITOR=ON -DXJ_BUILD_ASSET_EXAMPLES=ON -DXJ_BUILD_TESTS=ON
 cmake --build build --config Debug --parallel 8
 ctest --test-dir build -C Debug -R '^XJAssetPackageRoundTrip$' --output-on-failure --no-tests=error
 ```
@@ -158,6 +162,12 @@ See [Asset caching and packaging](Docs/AssetPackaging.md) for commands and forma
 2. Use **Inspector** for component values, material parameters, cameras, lights and script slots. Hierarchy supports entity creation, deletion, renaming and toggling an entity's active state. Parent inactivity affects descendants, and inactive entities are omitted from the Play clone.
 3. Use **Content Browser** for asset operations. Drag a Mesh into Scene Preview for a single mesh entity, or drag a Model to create a model instance. External file drops are handled separately by the import controller.
 4. Save scenes as `.xjscene`. Scene and material edits participate in snapshot-based Undo/Redo, with up to 100 history entries.
+
+### Create and place prefabs
+
+1. Select a hierarchy root in Edit mode. Right-click the destination folder in **Content Browser** and choose **Create Asset → Prefab from Selection**. Export uses the v5 `.xjscene` format. Disconnect joints targeting entities outside the subtree or select a common parent.
+2. Drag [Player.xjscene](Resource/Prefabs/Player.xjscene) or another scene asset into **Scene Preview** to append a copy at the drop point. Double-click to open the scene. Multiple roots get a new group that preserves their relative positions.
+3. Each append assigns new entity, component and script slot IDs and redirects internal joints to the copied endpoints. Saved copies are independent of subsequent template hierarchy edits. At runtime, call `XJSceneManager::InstantiatePrefab` between frames. See [examples and rollback behavior](Docs/Prefabs.md).
 
 ### Import and place GLB models
 
@@ -382,6 +392,7 @@ XJEngine/
 │   ├── Material/            # .xjmat materials
 │   ├── Script/              # .xjs examples and metadata
 │   ├── Scenes/              # .xjscene scenes
+│   ├── Prefabs/             # Reusable .xjscene templates
 │   └── Config/              # Asset registry and initial UI template
 ├── Tests/                   # First-party CTest targets
 ├── ThirdParty/              # Bundled dependencies; optional local Vulkan SDK cache
@@ -466,6 +477,7 @@ Coverage includes:
 - ECS script lifecycle, live slot synchronization, deferred destruction, entity session isolation, host transforms, input focus/phase rules and log quotas.
 - Quaternion/TRS math, parent inheritance, failed-write atomicity, camera controls/read-only queries, world lighting/picking/bounds and scene v2/v3-to-v4 migration.
 - Local/World acceptance behavior, field isolation, reflected/lossy scale, rejection feedback and Undo/Redo preservation.
+- [XJPrefabTests](Tests/Asset/XJPrefabTests.cpp) covers subtree export, repeated placement, joint remapping, script slot isolation, partial rollback and multi-root grouping.
 - [XJMaterialStateTests](Tests/Render/XJMaterialStateTests.cpp) checks material uploads, cache hits, weak-reference expiry, invalidation, distinct model mesh and texture keys, and retries after sampler creation fails.
 - [XJGPUResourceLifetimeTests](Tests/Render/XJGPUResourceLifetimeTests.cpp) holds back GPU completion to check for premature release, then verifies release order, upload ownership, concurrent producers and final cleanup. It enables the Khronos validation layer when available. CTest reports exit code 77 as skipped if no suitable Vulkan environment is available.
 - `XJViewportDisplayTests` checks that both viewports receive the same device counters and that a Game Wireframe request leaves the Scene mode unchanged.

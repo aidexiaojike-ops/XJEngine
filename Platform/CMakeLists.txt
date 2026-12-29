@@ -67,7 +67,6 @@ target_link_libraries(Platform
     PUBLIC
         Vulkan::Vulkan
         glfw
-        imgui
         glm::glm-header-only
         spdlog
         stb

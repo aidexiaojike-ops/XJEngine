@@ -1,6 +1,5 @@
 #include "Render/XJRenderer.h"
 
-#include "XJApplication.h"
 #include "Graphic/XJVulkanQueue.h"
 #include "Graphic/XJVulkanPipeline.h"
 #include "Graphic/VulkanCommon.h"
@@ -10,10 +9,10 @@
 
 namespace XJ
 {
-    XJRenderer::XJRenderer(/* args */)
+    XJRenderer::XJRenderer(XJRenderContext& renderContext)
+        : mRenderContext(renderContext)
     {
-        XJ::XJRenderContext *kRenderContext = XJApplication::XJGetAppContext()->renderContext;
-        XJ::XJVulkanDevice* kDevice = kRenderContext->XJGetDevice();
+        XJ::XJVulkanDevice* kDevice = mRenderContext.XJGetDevice();
          // 创建同步对象
         mImageAvailableSemaphores.resize(RENDERER_NUM_BUFFER);
         // mAcquireFences.resize(RENDERER_NUM_BUFFER);     // 新增：图像获取围栏
@@ -39,8 +38,7 @@ namespace XJ
     
     XJRenderer::~XJRenderer()
     {
-        XJ::XJRenderContext *kRenderContext = XJApplication::XJGetAppContext()->renderContext;
-        XJ::XJVulkanDevice* kDevice = kRenderContext->XJGetDevice();
+        XJ::XJVulkanDevice* kDevice = mRenderContext.XJGetDevice();
         for(int i = 0; i < RENDERER_NUM_BUFFER; i++)
         {
             vkDestroySemaphore(kDevice->XJGetDevice(), mImageAvailableSemaphores[i], nullptr);
@@ -55,10 +53,9 @@ namespace XJ
     {
         XJFrameAcquireResult result{};
 
-        XJ::XJRenderContext *kRenderCxt = XJ::XJApplication::XJGetAppContext()->renderContext;
-        XJ::XJVulkanDevice *kDevice = kRenderCxt->XJGetDevice();
-        XJ::XJVulkanSwapchain *kSwapchain = kRenderCxt->XJGetSwapchain();
-        XJApplication::XJGetAppContext()->renderFrameSlot = mCurrentBuffer;
+        XJ::XJVulkanDevice *kDevice = mRenderContext.XJGetDevice();
+        XJ::XJVulkanSwapchain *kSwapchain = mRenderContext.XJGetSwapchain();
+        mRenderContext.mFrameSlot = mCurrentBuffer;
         
         // 等待上一帧的提交围栏完成  
         //VkResult fenceResult = vkWaitForFences(kDevice->XJGetDevice(), RENDERER_NUM_BUFFER, mSubmitFences.data(), VK_TRUE, UINT64_MAX);//等待上一帧的提交围栏完成
@@ -159,9 +156,8 @@ namespace XJ
     {
         XJFramePresentResult result{};
 
-        XJ::XJRenderContext *kRenderCxt = XJ::XJApplication::XJGetAppContext()->renderContext;
-        XJ::XJVulkanDevice *kDevice = kRenderCxt->XJGetDevice();
-        XJ::XJVulkanSwapchain *kSwapchain = kRenderCxt->XJGetSwapchain();
+        XJ::XJVulkanDevice *kDevice = mRenderContext.XJGetDevice();
+        XJ::XJVulkanSwapchain *kSwapchain = mRenderContext.XJGetSwapchain();
 
         const auto vkDevice = kDevice->XJGetDevice();
         // The graphics fence does not prove that Present consumed its semaphore.

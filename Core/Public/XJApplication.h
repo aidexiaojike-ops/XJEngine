@@ -3,16 +3,13 @@
 
 #include "Edit/SpdlogDebug.h"
 #include "Edit/XJGlfwWindow.h"
-#include "XJApplicationContext.h"
 #include "Input/XJInput.h"
 #include "Diagnostics/XJPerformanceData.h"
-// XJApplication.h
-#include "Render/XJRenderContext.h" // 确保包含
+#include "Render/XJRenderContext.h"
 
+#include <chrono>
 #include <filesystem>
-//应用程序基类
-struct ImDrawData;
-class GLFWwindow;
+#include <memory>
 
 namespace XJ
 {
@@ -30,7 +27,6 @@ namespace XJ
         public:
             XJApplication();
             virtual ~XJApplication();
-            static XJAppContext* XJGetAppContext() { return &sAppContext; }
 
             std::chrono::steady_clock::time_point XJGetStartTimePoint() const { return mStartTimePoint; }
 
@@ -57,29 +53,19 @@ namespace XJ
         protected:
             virtual void OnConfiguration(AppSettings *appSettings){}
             virtual void OnInit(){}
-            virtual void OnUpdate(float deltaTime){}
-            virtual void OnRender(){}
-            virtual void OnDestroy(){}
-            //场景
-            virtual void OnSceneInit(XJScene *scene){}//场景初始化
-            virtual void OnSceneDestroy(XJScene *scene){}//场景销毁
-            //UI
-            virtual void OnUIBegin() {}
-            virtual void OnUIEnd() {}
-            virtual void OnUIRender(VkCommandBuffer) {}
-            virtual void OnUIDestroy() {}
-            
+            virtual void OnBeginFrame() {}
+            virtual void OnUpdate(float deltaTime) {}
+            virtual void OnEndFrame() {}
+            virtual void OnRender() {}
+            virtual void OnDestroy() {}
+
             std::chrono::steady_clock::time_point mStartTimePoint;//程序开始时间点
             std::chrono::steady_clock::time_point mLastTimePoint;//上次更新时间点
-            std::unique_ptr<XJRenderContext> mRenderContext; // 渲染上下文
-
-            std::unique_ptr<XJGlfwWindow>      mWindow;//窗口对象
-            std::unique_ptr<XJScene>      mScene;//场景对象
+            std::unique_ptr<XJGlfwWindow> mWindow;
+            std::unique_ptr<XJRenderContext> mRenderContext;
         private:
             void ConfigureWorkingDirectory();
             void ParseArgs(int argc, char* argv[]);//解析命令行参数
-            bool LoadScene(const std::string &filePath = "");//是否加载场景，加载场景 文件夹
-            void UnLoadScene();//卸载场景
 
             std::unique_ptr<SpdlogDebug>       mSpdlogDebug;//日志对象
             XJInput mInput;
@@ -93,7 +79,6 @@ namespace XJ
             std::filesystem::path mProjectPath;// --project 指定的项目根目录
             std::filesystem::path mLaunchWorkingDirectory;//解析相对 --project 时使用的原始启动目录
 
-            static XJAppContext sAppContext;//全局应用程序上下文
             XJCompletedFrameStatistics mCompletedFrameStatistics;//已完成帧统计数据
 
 

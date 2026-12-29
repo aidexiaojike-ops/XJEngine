@@ -60,7 +60,7 @@ namespace XJ
             return false;
         }
 
-        mRenderer = std::make_shared<XJRenderer>();
+        mRenderer = std::make_shared<XJRenderer>(renderContext);
 
         if (!ReallocateCommandBuffers())
         {
@@ -146,8 +146,7 @@ namespace XJ
             attachments,
             subpasses);
 
-        mRenderTarget = std::make_shared<XJRenderTarget>(
-            mRenderPass.get());
+        mRenderTarget = std::make_shared<XJRenderTarget>(*mRenderContext, mRenderPass.get());
 
         mRenderTarget->SetColorClearValue(
             0,

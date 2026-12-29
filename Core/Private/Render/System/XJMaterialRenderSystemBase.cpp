@@ -4,7 +4,6 @@
 #include "Render/Material/XJMaterialPipelineRuntimeDescriptor.h"
 #include "Render/Resource/XJMaterial.h"
 #include "Render/XJRenderTarget.h"
-#include "XJApplication.h"
 #include "ECS/Component/XJTransformComponent.h"
 #include "ECS/XJEntity.h"
 
@@ -86,11 +85,11 @@ namespace XJ
                 camera->GetComponent<XJTransformComponent>().ReadWorldPosition(context.CameraPosition);
         }
 
-        if (XJApplication* app = XJGetApp())
+        if (mRenderContext)
         {
-            context.FrameId = static_cast<uint32_t>(app->XJGetFrameIndex());
-            context.FrameSlot = XJApplication::XJGetAppContext()->renderFrameSlot;
-            context.Time = app->XJGetStartTimeSecond();
+            context.FrameId = static_cast<uint32_t>(mRenderContext->GetFrameId());
+            context.FrameSlot = mRenderContext->GetFrameSlot();
+            context.Time = mRenderContext->GetTime();
         }
 
         return context;

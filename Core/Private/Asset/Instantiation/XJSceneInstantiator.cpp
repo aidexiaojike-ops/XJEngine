@@ -32,6 +32,7 @@
 #include <unordered_set>
 
 #include <algorithm>
+#include <cmath>
 
 namespace XJ
 {
@@ -531,64 +532,180 @@ namespace XJ
         if (!ValidateAsset(asset, preparedContext))
             return false;
 
-        // Instantiate 是“用资产重建目标 scene”，不是追加。
-        // 追加语义以后应单独提供 AppendInstantiate，避免重复 UUID 生成重复实体。
         preparedContext.TargetSceneModified = true;
         ctx->TargetSceneModified = true;
         outScene.DestroyAllEntity();
-
-        for (const auto& entityData : asset.Entities)
-        {
-            auto* entity = CreateEntity(entityData, outScene, preparedContext);
-
-            if (!entity)
-            {
-                spdlog::error(
-                    "Scene instantiate failed: entity UUID={} could not be created.",
-                    static_cast<uint64_t>(
-                        entityData.UUID));
-
-                outScene.DestroyAllEntity();
-                preparedContext.EntityMap.clear();
-                return false;
-            }
-
-            preparedContext.EntityMap[entityData.UUID] = entity;
-        }
-
-        if (!ApplyHierarchy(asset, preparedContext))
-        {
-            spdlog::error(
-                "Scene instantiate failed: hierarchy could not be restored.");
-            
-            outScene.DestroyAllEntity();
-            preparedContext.EntityMap.clear();
+        if (!CreateEntities(asset, outScene, preparedContext))
             return false;
-        }
 
-        for (const auto& data : asset.Entities)
-        {
-            if (!data.ModelInstance)
-                continue;
-        
-            auto* root = preparedContext.EntityMap.at(data.UUID);
-            const auto& prepared = preparedContext.ModelCache.at(data.ModelInstance->Model.Handle);
-            auto material = CreateMaterialForSlot({data.ModelInstance->Material}, 0, preparedContext);
-        
-            if (!PopulateModel(outScene, *root, prepared, material))
-            {
-                outScene.DestroyAllEntity();
-                preparedContext.EntityMap.clear();
-                return false;
-            }
-        }
-
-        // EntityMap 只用于本次层级恢复，不能在 Context 中长期保存实体裸指针。
         preparedContext.EntityMap.clear();
         preparedContext.PreparedMeshes.clear();
-        // Scene 和全部资源都成功后，才提交 Context。
         *ctx = std::move(preparedContext);
         return true;
+    }
+
+    bool XJSceneInstantiator::CreateEntities(
+        const XJSceneAsset& asset, XJScene& scene, XJSceneInstantiateContext& ctx)
+    {
+        // 删除父节点会递归删除子节点，回滚时按 UUID 重新查询。
+        auto rollback = [&](const std::string& reason)
+        {
+            spdlog::error("Scene instantiation failed: {}", reason);
+            for (const auto& [id, created] : ctx.EntityMap)
+            {
+                if (created)
+                    scene.DestroyEntity(scene.FindEntityByUUID(id));
+            }
+            ctx.EntityMap.clear();
+            return false;
+        };
+
+        // 整场景加载和 Prefab 追加共用组件、层级和模型创建逻辑。
+        try
+        {
+            for (const auto& data : asset.Entities)
+            {
+                auto& entity = ctx.EntityMap[data.UUID];
+                entity = CreateEntity(data, scene, ctx);
+                if (!entity)
+                    return rollback("could not create entity " + data.Name);
+            }
+
+            if (!ApplyHierarchy(asset, ctx))
+                return rollback("could not restore hierarchy");
+
+            for (const auto& data : asset.Entities)
+            {
+                if (!data.ModelInstance)
+                    continue;
+
+                auto* root = ctx.EntityMap.at(data.UUID);
+                const auto& prepared = ctx.ModelCache.at(data.ModelInstance->Model.Handle);
+                auto material = CreateMaterialForSlot({data.ModelInstance->Material}, 0, ctx);
+                if (!PopulateModel(scene, *root, prepared, material))
+                    return rollback("could not populate model " + data.Name);
+            }
+            return true;
+        }
+        catch (const std::exception& e)
+        {
+            return rollback(e.what());
+        }
+    }
+
+    XJEntity* XJSceneInstantiator::AppendPrefab(
+        XJScene& scene, XJAssetHandle handle, const glm::dvec3& position,
+        const XJSceneInstantiateContext& context)
+    {
+        auto* assets = context.Resources ? context.Resources->GetAssets() : nullptr;
+        if (!assets || &assets->GetRegistry() != context.Registry)
+            return nullptr;
+
+        const auto asset = assets->LoadScene(handle);
+        return asset ? AppendPrefab(scene, *asset, position, context) : nullptr;
+    }
+
+    XJEntity* XJSceneInstantiator::AppendPrefab(
+        XJScene& scene, const XJSceneAsset& asset, const glm::dvec3& position,
+        const XJSceneInstantiateContext& context)
+    {
+        if (asset.Entities.empty())
+        {
+            spdlog::warn("Cannot instantiate empty scene '{}' as a prefab.", asset.mName);
+            return nullptr;
+        }
+        if (scene.IsExecutingScript() ||
+            !std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z))
+            return nullptr;
+
+        // 每个实例单独准备材质，网格、纹理和 CPU 资产仍由项目缓存共享。
+        XJSceneInstantiateContext local;
+        local.Registry = context.Registry;
+        local.Resources = context.Resources;
+        local.SourceScene = context.SourceScene;
+        local.RequireCompiledScripts = context.RequireCompiledScripts;
+        if (!ValidateAsset(asset, local))
+            return nullptr;
+
+        // 先建立完整映射，允许子节点、关节目标排在父节点之后。
+        std::unordered_map<XJUUID, XJUUID> ids;
+        size_t rootCount = 0;
+        for (const auto& data : asset.Entities)
+        {
+            ids.emplace(data.UUID, XJUUID{});
+            if (data.Parent == 0)
+                ++rootCount;
+        }
+
+        XJSceneAsset instance;
+        instance.Entities = asset.Entities;
+        XJUUID rootId{0};
+        for (auto& data : instance.Entities)
+        {
+            data.UUID = ids.at(data.UUID);
+            data.Children.clear(); // ApplyHierarchy 按 Parent 恢复层级。
+            if (data.Parent != 0)
+                data.Parent = ids.at(data.Parent);
+            else
+                rootId = data.UUID;
+
+            // 组件和脚本槽位属于实例，资产句柄与字段 ID 保持不变。
+            if (data.HasTransform) data.Transform.UUID = XJUUID{};
+            if (data.HasMeshRenderer) data.MeshRenderer.UUID = XJUUID{};
+            if (data.HasCamera) data.Camera.UUID = XJUUID{};
+            if (data.HasLight) data.Light.UUID = XJUUID{};
+            if (data.HasRigidBody) data.RigidBody.UUID = XJUUID{};
+            if (data.HasCollider) data.Collider.UUID = XJUUID{};
+            if (data.HasCharacterController) data.CharacterControllerUUID = XJUUID{};
+            if (data.ModelInstance) data.ModelInstance->UUID = XJUUID{};
+            if (data.Joint)
+            {
+                data.Joint->UUID = XJUUID{};
+                auto& other = data.Joint->Settings.OtherEntity;
+                if (other != 0)
+                    other = ids.at(other);
+            }
+            if (data.HasScript)
+            {
+                data.Script.UUID = XJUUID{};
+                std::unordered_set<XJUUID> slots;
+                for (auto& slot : data.Script.Slots)
+                {
+                    if (slot.SlotId == 0 || !slots.insert(slot.SlotId).second)
+                        return nullptr;
+                    slot.SlotId = XJUUID{};
+                }
+            }
+        }
+
+        // 多根场景以原场景原点为锚点，保留各根节点间的相对位置。
+        if (rootCount > 1)
+        {
+            rootId = XJUUID{};
+            for (auto& data : instance.Entities)
+                if (data.Parent == 0)
+                    data.Parent = rootId;
+
+            auto& root = instance.Entities.emplace_back();
+            root.UUID = rootId;
+            root.Name = asset.mName.empty() ? "Prefab" : asset.mName;
+        }
+
+        auto* root = instance.FindEntity(rootId);
+        if (!root)
+            return nullptr;
+        root->HasTransform = true;
+        if (!CreateEntities(instance, scene, local))
+            return nullptr;
+
+        auto* entity = local.EntityMap.at(rootId);
+        auto& transform = entity->GetComponent<XJTransformComponent>();
+        if (transform.SetLocalPosition(position) != XJTransformStatus::Success)
+        {
+            scene.DestroyEntity(entity);
+            return nullptr;
+        }
+        return entity;
     }
 
     XJEntity* XJSceneInstantiator::CreateEntity(const XJSceneEntityData& data, XJScene& scene, XJSceneInstantiateContext& ctx)

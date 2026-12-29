@@ -13,10 +13,17 @@ One [XJSceneManager](../Core/Public/Runtime/XJSceneManager.h) manages one active
 | `LoadScene` | Loads a registered scene handle through the project's CPU cache. The standalone example uses this route. | An invalid handle, failed load or failed startup leaves the active runtime in place. |
 | `CloneScene` | Play builds a snapshot of the current edit scene, including unsaved changes and excluding inactive entities. The copy gets its own material scope and entity map. | The editor enters Playing only after the new runtime starts. |
 | `InstantiateInto` | Rebuilds a caller-owned scene in place, preserving the scene address for editor tools. It does not start a scheduler. | Inspect `TargetSceneModified`. Validation may fail before replacement, or failure may follow removal of the old entities. Reacquire entity references after a rebuild. |
+| `InstantiatePrefab` | [Append a copy](Prefabs.md) between frames. The active scene stays in place and the call returns the new root. | Returns null while busy or without an active scene. A failed append rolls back only that attempt. |
 
 [StartScene](../Core/Private/Runtime/XJSceneManager.cpp) prepares a candidate, validates physics settings and compiled scripts, selects a camera, registers systems and starts the scheduler. Only then does the candidate replace the active world. After a successful switch, query `GetScene()` and `GetCamera()` again. A matching UUID does not extend the lifetime of an old pointer.
 
 Register extension factories before loading or after unloading. During a system callback, a nested load or clone returns false and an unload request is ignored. Record the desired change in the host and apply it between frames. The manager does not queue it for you.
+
+## Application frame lifecycle
+
+[XJApplication](../Core/Private/XJApplication.cpp) owns the window, input collector and render context. It polls events, samples input, publishes frame ID and time, then calls `OnBeginFrame`, `OnUpdate`, `OnEndFrame` and `OnRender` in order. Application-level `bPaused` skips only `OnUpdate`. The editor handles [Play pause](PlayLifecycle.md) separately.
+
+[XJEditorApplication](../Src/XJEditorApplication.cpp) calls `BeginUI` and `EndUI` at the frame boundaries and shuts down the editor in `OnDestroy`. The host releases scenes and render resources before the application destroys the render context and window. The standalone example below drives the scene manager directly.
 
 ## Run one frame
 

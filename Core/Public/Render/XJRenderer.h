@@ -27,6 +27,7 @@ namespace XJ
     class XJRenderer
     {
         private:
+            XJRenderContext& mRenderContext;
             uint32_t mCurrentBuffer = 0; // 当前缓冲区索引
 
             VkSampleCountFlagBits mSampleCount = VK_SAMPLE_COUNT_1_BIT; // 多重采样数量
@@ -38,7 +39,7 @@ namespace XJ
 
             uint64_t mPresentGeneration = 0;
         public:
-            XJRenderer(/* args */);
+            explicit XJRenderer(XJRenderContext& renderContext);
             ~XJRenderer();
           
             XJFrameAcquireResult XJRendererBegin(const std::vector<VkCommandBuffer>& commandBuffers);

@@ -11,6 +11,7 @@
 namespace XJ
 {
     class XJAssetRegistry;
+    class XJEntity;
 
     class XJEditorAssetService
     {
@@ -18,7 +19,9 @@ namespace XJ
             static XJEditorAssetDetailsView BuildAssetDetailsView(const XJAssetRegistry& assetRegistry, XJAssetHandle handle);// 根据资产注册表与资产句柄，构建一份便于UI展示的资产详情视图
             static bool RenameAsset(XJAssetRegistry& assetRegistry, XJAssetHandle handle, const std::string& newName, const std::filesystem::path& registryPath);// 重命名资产源文件并同步资产注册表
             static XJAssetHandle CreateMaterialAsset(XJAssetRegistry& assetRegistry, const std::filesystem::path& directory, const std::filesystem::path& registryPath);// 创建材质资产并注册
-            static XJAssetHandle CreateSceneAsset(XJAssetRegistry& assetRegistry, const std::filesystem::path& directory, const std::filesystem::path& registryPath);// 创建场景资产并注册
+            static XJAssetHandle CreateSceneAsset(XJAssetRegistry& assetRegistry,
+                const std::filesystem::path& directory, const std::filesystem::path& registryPath,
+                const XJEntity* prefabRoot = nullptr);
             static XJAssetHandle CreateScriptAsset(XJAssetRegistry& assetRegistry, const std::filesystem::path& directory, const std::filesystem::path& registryPath);
             static bool SaveScriptSource(XJAssetRegistry& assetRegistry, XJAssetHandle handle,
                                          const std::string& source, std::string& outError,

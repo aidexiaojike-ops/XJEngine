@@ -11,7 +11,6 @@ namespace XJ
     struct XJInputState;
     class XJGlfwWindow;
     class XJRenderContext;
-    class XJScene;
     class XJEditorFrameRenderer;
     class XJEditorWorkspace;
     class XJEditorViewportSystem;
@@ -40,18 +39,16 @@ namespace XJ
             XJEditorRuntime& operator=(const XJEditorRuntime&) = delete;
 
             bool Init(const XJEditorRuntimeInitInfo& info);
-            bool AttachScene(XJScene& scene);
-            void DetachScene(XJScene* scene);
 
             void BeginUI();
             void Update(float deltaTime, const XJInputState& input);
             void EndUI();
             void Render();
 
-            void ShutdownUI();
             void Shutdown();
 
         private:
+            void ShutdownUI();
             class Impl;
             std::unique_ptr<Impl> mImpl;
     };

@@ -41,7 +41,7 @@ namespace XJ
             return false;
 
         VkExtent2D extent{mWidth, mHeight};
-        mRenderTarget = std::make_shared<XJRenderTarget>(mRenderPass.get(), 1, extent);
+        mRenderTarget = std::make_shared<XJRenderTarget>(*renderContext, mRenderPass.get(), 1, extent);
         mNeedDescriptorUpdate = true;
         return true;
     }

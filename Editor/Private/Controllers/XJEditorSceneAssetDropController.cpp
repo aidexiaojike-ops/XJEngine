@@ -29,7 +29,8 @@ namespace XJ
         XJEditorUIState& uiState)
     {
         if (payload.Handle == 0 ||
-            (payload.Type != XJAssetType::Model && payload.Type != XJAssetType::Mesh))
+            (payload.Type != XJAssetType::Model && payload.Type != XJAssetType::Mesh &&
+             payload.Type != XJAssetType::Scene))
             return false;
                 
         const auto metaOpt = assetRegistry.GetMeta(payload.Handle);
@@ -47,14 +48,15 @@ namespace XJ
         }
         instantiateContext.Registry = &assetRegistry;
 
-        if (payload.Type == XJAssetType::Model)
+        if (payload.Type == XJAssetType::Model || payload.Type == XJAssetType::Scene)
         {
-            auto* root = XJSceneInstantiator::AppendModelInstance(
-                scene,
-                {payload.Handle, XJAssetType::Model},
-                glm::dvec3{CalculateSpawnPositionFromDropRay(scene, payload)},
-                instantiateContext);
-            
+            // 双击打开场景，拖入视口则只追加副本，沿用现有撤销和重做。
+            const glm::dvec3 position{CalculateSpawnPositionFromDropRay(scene, payload)};
+            auto* root = payload.Type == XJAssetType::Scene
+                ? XJSceneInstantiator::AppendPrefab(scene, payload.Handle, position, instantiateContext)
+                : XJSceneInstantiator::AppendModelInstance(
+                    scene, {payload.Handle, XJAssetType::Model}, position, instantiateContext);
+
             if (!root)
                 return false;
             

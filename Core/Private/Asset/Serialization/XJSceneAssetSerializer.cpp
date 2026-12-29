@@ -908,6 +908,37 @@ namespace XJ
         return asset;
     }
 
+    std::shared_ptr<XJSceneAsset> XJSceneAssetSerializer::BuildPrefab(const XJEntity& root)
+    {
+        if (!root.IsValid() || IsGeneratedModelNode(&root) || root.XJGetUUID() == XJ_PREVIEW_CAMERA_UUID)
+            return nullptr;
+
+        auto asset = std::make_shared<XJSceneAsset>();
+        asset->mName = root.XJGetName();
+        std::vector<const XJEntity*> pending{&root};
+        while (!pending.empty())
+        {
+            const auto* entity = pending.back();
+            pending.pop_back();
+            auto& data = asset->Entities.emplace_back(BuildEntityData(*entity));
+            if (entity == &root)
+                data.Parent = 0;
+
+            // 模型内部节点由模型资产重建，不能再作为普通子实体落盘。
+            std::erase(data.Children, XJUUID{XJ_PREVIEW_CAMERA_UUID});
+            const auto& children = entity->XJGetChildren();
+            for (auto it = children.rbegin(); it != children.rend(); ++it)
+            {
+                auto* child = dynamic_cast<const XJEntity*>(*it);
+                if (child && !IsGeneratedModelNode(child) && child->XJGetUUID() != XJ_PREVIEW_CAMERA_UUID)
+                    pending.push_back(child);
+            }
+        }
+
+        // 外部实体不会随模板复制，跨子树的关节必须先解除。
+        return asset->ValidateJoints() ? asset : nullptr;
+    }
+
     XJSceneEntityData XJSceneAssetSerializer::BuildEntityData(const XJEntity& entity)
     {
         XJSceneEntityData data;

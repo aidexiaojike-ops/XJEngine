@@ -14,15 +14,13 @@ target_include_directories(Editor
         ${CMAKE_CURRENT_SOURCE_DIR}/Public
     PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/Private
-        ${CMAKE_SOURCE_DIR}/Core/Public      # ← 新增：内部使用 Core 头文件
 )
 
 target_link_libraries(Editor
     PUBLIC
-       Platform          # 提供 imgui、VulkanCommon、GLFW
+       Core
        imgui
     PRIVATE
-       Core         # 提供 XJScene、XJEntity、XJComponent 等核心数据结构    
        nlohmann_json
 )
 

@@ -13,6 +13,13 @@
     "source": "Mesh/Cube.glb",
     "type": 7
   },
+  "1503957021190697477": {
+    "handle": 1503957021190697477,
+    "imported": "",
+    "name": "Player",
+    "source": "Prefabs/Player.xjscene",
+    "type": 4
+  },
   "2208031170186802523": {
     "handle": 2208031170186802523,
     "imported": "",

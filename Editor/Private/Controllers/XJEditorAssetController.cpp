@@ -125,6 +125,12 @@ namespace XJ
                 createdHandle = XJEditorAssetService::CreateMaterialAsset(*mAssetRegistry, request.Directory, mRegistryPath);
             else if (request.Type == XJEditorCreateAssetType::Scene)
                 createdHandle = XJEditorAssetService::CreateSceneAsset(*mAssetRegistry, request.Directory, mRegistryPath);
+            else if (request.Type == XJEditorCreateAssetType::Prefab && mScene && !uiState.WorkspaceReadOnly)
+            {
+                if (auto* root = mScene->FindEntityByUUID(request.PrefabRoot))
+                    createdHandle = XJEditorAssetService::CreateSceneAsset(
+                        *mAssetRegistry, request.Directory, mRegistryPath, root);
+            }
             else if (request.Type == XJEditorCreateAssetType::Script)
                 createdHandle = XJEditorAssetService::CreateScriptAsset(*mAssetRegistry, request.Directory, mRegistryPath);
             // 创建成功时自动选中新资产，并清除实体选中和高亮

@@ -20,6 +20,9 @@ namespace XJ
             
             static std::shared_ptr<XJSceneAsset> BuildFromScene(const XJScene& scene, bool activeOnly = false);
             
+            // 将选中的实体子树保存为可独立加载的场景模板。
+            static std::shared_ptr<XJSceneAsset> BuildPrefab(const XJEntity& root);
+
             static XJSceneEntityData BuildEntityData(const XJEntity& entity);//从 单个运行时实体（XJEntity） 构建 XJSceneEntityData（序列化表示）
     };
 

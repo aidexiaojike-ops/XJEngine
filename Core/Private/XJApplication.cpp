@@ -1,18 +1,13 @@
 #include "XJApplication.h"
 #include "Edit/SpdlogDebug.h"
-#include "ECS/XJScene.h"  // 新增：提供XJScene完整定义
 
 #include <Windows.h>
 #include <filesystem>
 #include <string>
 #include <string_view>
-#include <thread>
 
 namespace XJ
 {
-
-    XJAppContext XJApplication::sAppContext{};//全局应用程序上下文
-
 
     XJApplication::XJApplication() = default;
     XJApplication::~XJApplication() = default;
@@ -35,20 +30,14 @@ namespace XJ
         mSpdlogDebug = std::make_unique<SpdlogDebug>();//创建日志对象
         spdlog::info("应用程序启动");
 
-        sAppContext.renderThreadId = std::this_thread::get_id();
-        
         OnConfiguration(&mAppSettings);
 
         mWindow = std::make_unique<XJGlfwWindow>(mAppSettings.windowWidth, mAppSettings.windowHeight, mAppSettings.title);
         mInput.SetWindow(mWindow.get());
 
-         // 创建渲染上下文（假设构造函数接受窗口指针）
         mRenderContext = std::make_unique<XJRenderContext>(mWindow.get());
-        sAppContext.renderContext = mRenderContext.get();
-
-        sAppContext.app = this;
-        OnInit();//调用初始化函数
-        LoadScene();//加载场景
+        // 场景由各自的宿主创建，主循环不预设编辑场景。
+        OnInit();
 
         mStartTimePoint = std::chrono::steady_clock::now();//记录程序开始时间点
     }
@@ -63,38 +52,23 @@ namespace XJ
         // 在这里可以添加应用程序停止时的清理代码
         spdlog::info("应用程序停止");
 
-        auto runShutdownStage = [](const char* name, auto&& stage)
+        try
         {
-            try
-            {
-                stage();
-            }
-            catch (const std::exception& e)
-            {
-                spdlog::error("{} failed during shutdown: {}", name, e.what());
-            }
-            catch (...)
-            {
-                spdlog::error("{} failed during shutdown with an unknown exception.", name);
-            }
-        };
-
-        // 每个阶段独立执行，单个失败不能阻断 Vulkan/window 的最终清理。
-        runShutdownStage("OnUIDestroy", [this]() { OnUIDestroy(); });
-        runShutdownStage("UnLoadScene", [this]() { UnLoadScene(); });
-        runShutdownStage("OnDestroy", [this]() { OnDestroy(); });
+            OnDestroy();
+        }
+        catch (const std::exception& e)
+        {
+            spdlog::error("OnDestroy failed during shutdown: {}", e.what());
+        }
+        catch (...)
+        {
+            spdlog::error("OnDestroy failed during shutdown with an unknown exception.");
+        }
 
         // 用户资源释放后，再销毁渲染上下文和窗口。
         mRenderContext.reset();
         mInput.SetWindow(nullptr);
         mWindow.reset();
-
-        // 最后清空全局上下文，避免后续代码拿到悬垂指针。
-        sAppContext.scene = nullptr;
-        sAppContext.renderContext = nullptr;
-        sAppContext.app = nullptr;
-        sAppContext.renderFrameSlot = 0;
-        sAppContext.renderThreadId = {};
     }
 
     void XJApplication::MainLoop()
@@ -115,15 +89,11 @@ namespace XJ
             // 每帧轮询输入状态，供运行时系统在 OnUpdate/OnFixedUpdate 中查询。
             mInput.Update(deltaTime);
 
-            OnUIBegin(); // UI 渲染开始
-            
-            if(!bPaused)
-            {
+            mRenderContext->SetFrameInfo(mFrameIndex, XJGetStartTimeSecond());
+            OnBeginFrame();
+            if (!bPaused)
                 OnUpdate(deltaTime);
-            }
-            
-            OnUIEnd();// UI 渲染结束
-
+            OnEndFrame();
             OnRender();
 
             mCompletedFrameStatistics = {mFrameIndex, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - statisticsFrameStart).count()};
@@ -197,28 +167,4 @@ namespace XJ
             }
         }
     }
-
-    bool XJApplication::LoadScene(const std::string &filePath)//是否加载场景，加载场景 文件夹
-    {
-        if(mScene){UnLoadScene();};//是否有场景 有就卸载 
-        mScene = std::make_unique<XJScene>();//创建一个空场景
-        // mScene->OnInit();
-        OnSceneInit(mScene.get());//初始
-        sAppContext.scene = mScene.get();
-        return true;
-    }
-    void XJApplication::UnLoadScene()//卸载场景
-    {
-        if(mScene)
-        {
-           
-            OnSceneDestroy(mScene.get());//卸载场景
-            mScene.reset();//释放内存
-            sAppContext.scene = nullptr;//设置场景为空
-        }
-    }
-
-    //void XJApplication::OnSceneDestroy(XJScene *scene)
-    //{
-    //}
 }

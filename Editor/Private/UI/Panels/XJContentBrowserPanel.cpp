@@ -273,7 +273,7 @@ namespace XJ
                 }
                 if (!isRenaming &&
                     (meta.Type == XJAssetType::Mesh || meta.Type == XJAssetType::Model ||
-                     meta.Type == XJAssetType::Script) &&
+                     meta.Type == XJAssetType::Scene || meta.Type == XJAssetType::Script) &&
                     ImGui::BeginDragDropSource())
                 {
                     XJEditorAssetDragPayload payload{};
@@ -297,6 +297,10 @@ namespace XJ
                      
                         if (ImGui::MenuItem("Scene"))
                             RequestCreateAsset(XJEditorCreateAssetType::Scene, targetDirectory);
+
+                        if (ImGui::MenuItem("Prefab from Selection", nullptr, false,
+                            !mState.WorkspaceReadOnly && mState.Selection.SelectedEntity != XJ_INVALID_EDITOR_ENTITY_ID))
+                            RequestCreateAsset(XJEditorCreateAssetType::Prefab, targetDirectory);
 
                         if (ImGui::MenuItem("Script"))
                             RequestCreateAsset(XJEditorCreateAssetType::Script, targetDirectory);
@@ -605,6 +609,10 @@ namespace XJ
                 if (ImGui::MenuItem("Scene"))
                     RequestCreateAsset(XJEditorCreateAssetType::Scene, folderPath);
 
+                if (ImGui::MenuItem("Prefab from Selection", nullptr, false,
+                    !mState.WorkspaceReadOnly && mState.Selection.SelectedEntity != XJ_INVALID_EDITOR_ENTITY_ID))
+                    RequestCreateAsset(XJEditorCreateAssetType::Prefab, folderPath);
+
                 if (ImGui::MenuItem("Script"))
                     RequestCreateAsset(XJEditorCreateAssetType::Script, folderPath);
             
@@ -815,6 +823,8 @@ namespace XJ
 
         mState.AssetRequests.RequestCreateAsset = true;
         mState.AssetRequests.CreateAsset.Type = type;
+        mState.AssetRequests.CreateAsset.PrefabRoot =
+            type == XJEditorCreateAssetType::Prefab ? mState.Selection.SelectedEntity : 0;
         mState.AssetRequests.CreateAsset.Directory = directory.empty() ? GetCurrentAssetDirectory() : directory;
 
         if (mConfig)

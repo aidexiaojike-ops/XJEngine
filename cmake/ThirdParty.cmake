@@ -8,8 +8,10 @@ endif()
 
 add_subdirectory(${THIRD_PARTY_DIR}/glfw)
 
-set(HAVE_VULKAN TRUE CACHE BOOL "Enable ImGui Vulkan backend")
-add_subdirectory(${THIRD_PARTY_DIR}/imgui)
+if(XJ_BUILD_EDITOR)
+    set(HAVE_VULKAN TRUE CACHE BOOL "Enable ImGui Vulkan backend")
+    add_subdirectory(${THIRD_PARTY_DIR}/imgui)
+endif()
 
 add_subdirectory(${THIRD_PARTY_DIR}/glm)
 add_subdirectory(${THIRD_PARTY_DIR}/tinyobjloader)

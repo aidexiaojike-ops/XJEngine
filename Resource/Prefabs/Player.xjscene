@@ -1,0 +1,147 @@
+{
+  "asset": {
+    "handle": "1503957021190697477",
+    "name": "Player",
+    "type": "Scene"
+  },
+  "objects": [
+    {
+      "active": true,
+      "children": [
+        "4103555374268306999"
+      ],
+      "components": {
+        "characterController": {
+          "enabled": true,
+          "gravityFactor": 9.800000190734863,
+          "halfHeight": 0.6000000238418579,
+          "maxSlopeAngleDegrees": 50.0,
+          "radius": 0.9700000286102295,
+          "snapToGroundDistance": 0.30000001192092896,
+          "stepHeight": 0.30000001192092896,
+          "type": "CharacterControllerComponent",
+          "uuid": "15345710791931484617"
+        },
+        "collider": {
+          "layerId": 32,
+          "shapes": [
+            {
+              "halfHeight": 0.5,
+              "isSensor": false,
+              "localEuler": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "localPos": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "maxHullPoints": 256,
+              "radius": 0.5,
+              "shapeId": 1,
+              "size": [
+                0.5,
+                0.5,
+                0.5
+              ],
+              "type": 0,
+              "useRenderMesh": false
+            }
+          ],
+          "type": "ColliderComponent",
+          "uuid": "3871469376043991715"
+        },
+        "modelInstance": {
+          "material": "asset://3/7727386359093277130",
+          "model": "asset://7/536870913",
+          "type": "ModelInstanceComponent",
+          "uuid": "1373314818028843557"
+        },
+        "script": {
+          "schemaVersion": 2,
+          "slots": [
+            {
+              "enabled": true,
+              "overrides": [],
+              "script": "asset://6/8156790039258714641",
+              "slotId": "17173749080936504253"
+            }
+          ],
+          "type": "ScriptComponent",
+          "uuid": "16176050072430049771"
+        },
+        "transform": {
+          "pos": [
+            0.0,
+            1.5791568756103516,
+            4.612522602081299
+          ],
+          "rot": [
+            -0.0,
+            0.0,
+            -0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "type": "TransformComponent",
+          "uuid": "8118305330547966658"
+        }
+      },
+      "name": "Player",
+      "parent": null,
+      "type": "Entity",
+      "uuid": "6266943021350498907"
+    },
+    {
+      "active": true,
+      "children": [],
+      "components": {
+        "camera": {
+          "enabled": true,
+          "far": 100.0,
+          "fov": 60.0,
+          "near": 0.10000000149011612,
+          "orbit": false,
+          "primary": false,
+          "radius": 6.0,
+          "target": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "type": "CameraComponent",
+          "uuid": "5430459976243129979"
+        },
+        "transform": {
+          "pos": [
+            0.0,
+            2.0062687397003174,
+            11.943375587463379
+          ],
+          "rot": [
+            -0.0,
+            0.0,
+            -0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "type": "TransformComponent",
+          "uuid": "1108702541913844754"
+        }
+      },
+      "name": "Empty Entity",
+      "parent": "6266943021350498907",
+      "type": "Entity",
+      "uuid": "4103555374268306999"
+    }
+  ],
+  "version": 5
+}

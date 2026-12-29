@@ -10,6 +10,12 @@
 2. [XJSceneInstantiator](../Core/Private/Asset/Instantiation/XJSceneInstantiator.cpp) prepares the model and requests each indexed mesh through `AcquireModelMesh`. The manager checks the registered type and path before looking up the GPU mesh. Nodes can share buffers while keeping distinct transforms.
 3. Material slots resolve through `ResolveMaterial`. A zero handle selects the scope's default material. A nonzero reference must identify a registered material. If loading fails, check the handle, type and source file before investigating the fallback textures.
 
+## Who supplies the render context?
+
+The host passes an explicit `XJRenderContext&` to [XJRenderer](../Core/Public/Render/XJRenderer.h) and [XJRenderTarget](../Core/Public/Render/XJRenderTarget.h). The context must outlive both. The target supplies its context and current scene to material systems before `OnInit`. Check target construction and scene binding when a device or scene is missing.
+
+Each [prefab append](Prefabs.md) uses a fresh temporary material scope. Instances can share project-cached GPU meshes and textures. Scopes isolate in-memory materials, while edits saved to the same `.xjmat` still affect later loads.
+
 ## Choose what to share
 
 [Resource keys](../Core/Public/Render/Resource/XJRenderResourceKey.h) describe immutable inputs to a cache lookup. A [material scope](../Core/Public/Render/Resource/XJMaterialScope.h) controls who can observe changes to mutable parameters.

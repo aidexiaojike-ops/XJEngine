@@ -1,5 +1,4 @@
 #include "Render/System/XJMaterialSystem.h"
-#include "XJApplication.h"
 #include "Render/XJRenderTarget.h"
 #include "Render/XJRenderContext.h"
 #include "ECS/Component/XJCameraComponent.h"
@@ -7,36 +6,11 @@
 
 namespace XJ
 {
-    XJApplication *XJMaterialSystem::XJGetApp() const
+    XJVulkanDevice* XJMaterialSystem::XJGetDevice() const
     {
-        XJAppContext *kAppContext = XJApplication::XJGetAppContext();
-        if(kAppContext)
-        {
-            return kAppContext->app;
-        }
-        return nullptr;
+        return mRenderContext ? mRenderContext->XJGetDevice() : nullptr;
     }
-    XJScene *XJMaterialSystem::XJGetScene() const
-    {
-        if(mScene)
-            return mScene;
-            
-        XJAppContext *kAppContext = XJApplication::XJGetAppContext();
-        if(kAppContext)
-        {
-            return kAppContext->scene;
-        }
-        return nullptr;
-    }
-    XJVulkanDevice *XJMaterialSystem::XJGetDevice() const
-    {
-        XJAppContext *kAppContext = XJApplication::XJGetAppContext();
-        if(kAppContext && kAppContext->renderContext)
-        {
-            return kAppContext->renderContext->XJGetDevice();
-        }
-        return nullptr;
-    }
+
     const glm::mat4 XJMaterialSystem::XJGetProjMat(XJRenderTarget *renderTarget) const
     {
         glm::mat4 projMat{1.f};

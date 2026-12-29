@@ -178,7 +178,7 @@ namespace XJ
         public:
             XJGlfwWindow* Window = nullptr;
             XJRenderContext* RenderContext = nullptr;
-            XJScene* Scene = nullptr;
+            std::unique_ptr<XJScene> Scene; // 编辑场景独立于 Play 的运行场景。
             std::optional<uint64_t> CachedPhysicsPreview;
             std::optional<uint64_t> CachedSceneWire;
             XJEditorProjectConfig Config;
@@ -602,59 +602,20 @@ namespace XJ
                 });
         }
 
-        // 必须等所有当前阶段子系统初始化成功后再置 true。
-        mImpl->UIInitialized = true;
-        mImpl->Initialized = true;
-
-
-        spdlog::info("Editor runtime initialized: " "resources, renderer, workspace, UI, " "viewports and input are ready.");
-
-        return true;
-    }
-
-    //场景的生命周期
-    bool XJEditorRuntime::AttachScene(XJScene& scene)
-    {
-        if (!mImpl->Initialized || mImpl->Scene)
-            return false;
-
-        // Viewports 先绑定 scene；Workspace 加载默认场景时会触发 AfterOpen hook。
-        if (!mImpl->Viewports->AttachScene(scene))
-            return false;
-
-        if (!mImpl->Workspace->AttachScene(scene))
+        // 先绑定视口，Workspace 加载默认场景时会触发 AfterOpen 回调。
+        mImpl->Scene = std::make_unique<XJScene>();
+        if (!mImpl->Viewports->AttachScene(*mImpl->Scene) ||
+            !mImpl->Workspace->AttachScene(*mImpl->Scene))
         {
-            mImpl->Viewports->DetachScene(&scene);
+            spdlog::error("Editor scene initialization failed.");
+            Shutdown();
             return false;
         }
 
-        mImpl->Scene = &scene;
+        mImpl->UIInitialized = true;
+        mImpl->Initialized = true;
+        spdlog::info("Editor runtime initialized: resources, renderer, workspace, UI, viewports and input are ready.");
         return true;
-    }
-
-    void XJEditorRuntime::DetachScene(XJScene* scene)
-    {
-        if (!mImpl->Scene)
-            return;
-
-        if (scene && scene != mImpl->Scene)
-            return;
-
-        // 场景即将卸载：若仍在 Play，先退出并让 Game 视口切回编辑器场景。
-        if (mImpl->PlayController &&
-            mImpl->PlayController->GetState() != XJEditorPlayState::Edit)
-            mImpl->StopPlay();
-
-        // 先确认销毁的是当前 scene，再解除 viewport 和 workspace 绑定。
-        if (mImpl->Viewports)
-            mImpl->Viewports->DetachScene(mImpl->Scene);
-
-        if (mImpl->Workspace)
-            mImpl->Workspace->DetachScene(mImpl->Scene);
-
-        mImpl->Scene = nullptr;
-        mImpl->CachedPhysicsPreview.reset();
-        mImpl->CachedSceneWire.reset();
     }
 
     void XJEditorRuntime::BeginUI()
@@ -916,10 +877,13 @@ namespace XJ
             mImpl->PlayController->GetState() != XJEditorPlayState::Edit)
             mImpl->StopPlay();
 
-            // FrameRenderer 持有 Vulkan 资源，必须在 RenderContext
-            // 和 Window 被 XJApplication 销毁之前释放。
+        // 先撤销视口和工作区对场景的借用，再释放场景及其依赖的项目资源。
         ShutdownUI();
-        DetachScene(nullptr);
+        if (mImpl->Workspace && mImpl->Scene)
+            mImpl->Workspace->DetachScene(mImpl->Scene.get());
+        mImpl->Scene.reset();
+        mImpl->CachedPhysicsPreview.reset();
+        mImpl->CachedSceneWire.reset();
 
         if (mImpl->PlayController)
         {

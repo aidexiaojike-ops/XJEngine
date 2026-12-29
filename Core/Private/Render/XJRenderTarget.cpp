@@ -1,5 +1,4 @@
 #include "Render/XJRenderTarget.h"
-#include "XJApplication.h"
 #include "Graphic/XJVulkanFrameBuffer.h"
 #include "Graphic/XJVulkanRenderPass.h"
 #include "Graphic/XJVulkanImage.h"
@@ -13,29 +12,22 @@
 
 namespace XJ
 {
-    XJRenderTarget::XJRenderTarget(XJVulkanRenderPass *rederPass)
+    XJRenderTarget::XJRenderTarget(XJRenderContext& context, XJVulkanRenderPass* renderPass)
+        : mRenderContext(context), mRenderPass(renderPass)
     {
-        if (!rederPass)
+        if (!mRenderPass)
         {
             spdlog::error("XJRenderTarget constructor failed: render pass is null.");
             throw std::invalid_argument("XJRenderTarget requires a valid render pass");
         }
 
-        XJRenderContext* renderContext = XJApplication::XJGetAppContext()->renderContext;
-        if (!renderContext)
-        {
-            spdlog::error("XJRenderTarget constructor failed: render context is null.");
-            throw std::runtime_error("XJRenderTarget requires a valid render context");
-        }
-
-        XJVulkanSwapchain* swapchain = renderContext->XJGetSwapchain();
+        XJVulkanSwapchain* swapchain = mRenderContext.XJGetSwapchain();
         if (!swapchain)
         {
             spdlog::error("XJRenderTarget constructor failed: swapchain is null.");
             throw std::runtime_error("XJRenderTarget requires a valid swapchain");
         }
 
-        mRenderPass = rederPass;
         mBufferCount = static_cast<uint32_t>(swapchain->XJGetSwapchainImages().size());
         mExtent = {swapchain->XJGetWidth(), swapchain->XJGetHeight()};
         bSwapchainTarget = true;
@@ -50,8 +42,9 @@ namespace XJ
         }
         
     }
-    XJRenderTarget::XJRenderTarget(XJVulkanRenderPass *rederPass,uint32_t bufferCount, VkExtent2D extent)
-                :   mRenderPass(rederPass), mBufferCount(bufferCount), mExtent(extent), bSwapchainTarget(false)
+    XJRenderTarget::XJRenderTarget(XJRenderContext& context, XJVulkanRenderPass* renderPass,
+                                   uint32_t bufferCount, VkExtent2D extent)
+        : mRenderContext(context), mRenderPass(renderPass), mBufferCount(bufferCount), mExtent(extent)
     {
         if (!mRenderPass)
         {
@@ -103,24 +96,11 @@ namespace XJ
         if(!mCameraId)
             return nullptr;
 
-        if (mCameraSource)
-            return mCameraSourceLifetime.expired() ? nullptr : mCameraSource->FindEntityByUUID(mCameraId);
-
-        // 优先在自己的 Scene 中解析相机（Play 态下为运行时克隆）；
-        // 未显式注入 Scene 的旧 RenderTarget 回退到全局编辑场景。
-        XJScene* scene = mScene;
-
-        if (!scene)
-        {
-            XJAppContext* appContext = XJApplication::XJGetAppContext();
-            scene = appContext ? appContext->scene : nullptr;
-        }
-
-        if (!scene)
+        // Play 时可单独指定相机所属场景，解绑后不会误用其他场景的同名 UUID。
+        if (!mCameraSource || mCameraSourceLifetime.expired())
             return nullptr;
 
-        // 从当前 scene 按 UUID 查询。实体已删除或 scene 已卸载时自然返回 nullptr。
-        return scene->FindEntityByUUID(mCameraId);
+        return mCameraSource->FindEntityByUUID(mCameraId);
     }
 
     void XJRenderTarget::Init()
@@ -167,8 +147,7 @@ namespace XJ
  
 
 
-        XJRenderContext *kRenderContext = XJApplication::XJGetAppContext()->renderContext;
-        if (!kRenderContext || !kRenderContext->XJGetDevice())
+        if (!mRenderContext.XJGetDevice())
         {
             spdlog::error("Render context or device is null in ReCreate");
             return false;
@@ -178,7 +157,7 @@ namespace XJ
         // 离屏 RenderTarget 通过 Timeline 延迟回收。
         if (bSwapchainTarget)
         {
-            VkResult idleResult = vkDeviceWaitIdle(kRenderContext->XJGetDevice()->XJGetDevice());
+            VkResult idleResult = vkDeviceWaitIdle(mRenderContext.XJGetDevice()->XJGetDevice());
             if (idleResult != VK_SUCCESS)
             {
                 spdlog::error("Swapchain render target wait idle failed: {}", vk_result_string(idleResult));
@@ -187,8 +166,8 @@ namespace XJ
         }
 
 
-        XJVulkanDevice* kDevice = kRenderContext->XJGetDevice();
-        XJVulkanSwapchain* kSwapchain = kRenderContext->XJGetSwapchain();
+        XJVulkanDevice* kDevice = mRenderContext.XJGetDevice();
+        XJVulkanSwapchain* kSwapchain = mRenderContext.XJGetSwapchain();
 
         auto oldFrameBuffers = std::move(mFrameBuffers);
         auto oldDepthImages = std::move(mDepthImages);
@@ -197,7 +176,7 @@ namespace XJ
         mDepthImages.clear();
         mFrameBuffers.reserve(mBufferCount);
 
-        //vkDeviceWaitIdle(kRenderContext->XJGetDevice()->XJGetDevice());//// 等待设备空闲，确保无命令缓冲区使用旧资源
+        //vkDeviceWaitIdle(mRenderContext.XJGetDevice()->XJGetDevice());//// 等待设备空闲，确保无命令缓冲区使用旧资源
         std::vector<Attachment> kAttachments = mRenderPass->XJGetAttachments();
         if(kAttachments.empty())
         {
@@ -352,7 +331,7 @@ namespace XJ
                 int depthIdx = depthAttachmentIndices[0];
                 const Attachment& depthAttach = kAttachments[depthIdx];
                 
-                XJVulkanPhysicalDevices* physicalDevices = kRenderContext->XJGetPhysicalDevices();
+                XJVulkanPhysicalDevices* physicalDevices = mRenderContext.XJGetPhysicalDevices();
                 if (!physicalDevices) {
                     spdlog::error("获取物理设备失败");
                     mFrameBuffers = std::move(oldFrameBuffers);
@@ -502,8 +481,7 @@ namespace XJ
 
         if(bSwapchainTarget)
         {
-             XJRenderContext *renderContext = XJApplication::XJGetAppContext()->renderContext;//`获取渲染上下文
-             XJVulkanSwapchain* swapchain = renderContext->XJGetSwapchain();//获取交换链对象
+             XJVulkanSwapchain* swapchain = mRenderContext.XJGetSwapchain();//获取交换链对象
 
              mCurrentBufferIndex = swapchain->XJGetCurrentImageIndex();//获取当前交换链图片索引
         }
@@ -564,17 +542,16 @@ namespace XJ
             return;
         }
 
-        XJRenderContext* renderContext = XJApplication::XJGetAppContext()->renderContext;
 
         if (bSwapchainTarget)
         {
-            if (!renderContext || !renderContext->XJGetSwapchain())
+            if (!mRenderContext.XJGetSwapchain())
             {
                 spdlog::error("SetExtent failed: render context or swapchain is null.");
                 return;
             }
 
-            XJVulkanSwapchain* swapchain = renderContext->XJGetSwapchain();
+            XJVulkanSwapchain* swapchain = mRenderContext.XJGetSwapchain();
             mBufferCount = static_cast<uint32_t>(swapchain->XJGetSwapchainImages().size());
         }
 
@@ -680,8 +657,8 @@ namespace XJ
     void XJRenderTarget::SetScene(XJScene* scene, XJScene* cameraSource)
     {
         mScene = scene;
-        mCameraSource = cameraSource;
-        mCameraSourceLifetime = cameraSource ? cameraSource->GetLifetimeToken() : std::weak_ptr<void>{};
+        mCameraSource = cameraSource ? cameraSource : scene;
+        mCameraSourceLifetime = mCameraSource ? mCameraSource->GetLifetimeToken() : std::weak_ptr<void>{};
 
         for(auto& system : mMaterialSystemList)
         {
@@ -724,6 +701,7 @@ namespace XJ
             // 使用现有构造函数创建完整的新附件。
             // 临时对象不挂载材质系统，也不绑定 Scene。
             XJRenderTarget candidate(
+                mRenderContext,
                 mRenderPass,
                 mBufferCount,
                 extent);

@@ -758,9 +758,20 @@ namespace XJ
         return handle;
     }
 
-    XJAssetHandle XJEditorAssetService::CreateSceneAsset(XJAssetRegistry& assetRegistry, const std::filesystem::path& directory, const std::filesystem::path& registryPath)
+    XJAssetHandle XJEditorAssetService::CreateSceneAsset(
+        XJAssetRegistry& assetRegistry, const std::filesystem::path& directory,
+        const std::filesystem::path& registryPath, const XJEntity* prefabRoot)
     {
-        std::filesystem::path path = BuildUniqueAssetPath(assetRegistry, directory, "NewScene", ".xjscene");
+        // 模板和普通场景共用文件格式、注册表和打包流程。
+        auto scene = prefabRoot ? XJSceneAssetSerializer::BuildPrefab(*prefabRoot)
+                                : std::make_shared<XJSceneAsset>();
+        if (!scene)
+        {
+            spdlog::error("Cannot create prefab from the selected hierarchy.");
+            return 0;
+        }
+        const auto path = BuildUniqueAssetPath(assetRegistry, directory,
+            prefabRoot ? "NewPrefab" : "NewScene", ".xjscene");
         if (path.empty())
             return 0;
 
@@ -768,13 +779,11 @@ namespace XJ
         if (handle == XJAsset::InvalidHandle)
             return 0;
 
-        XJSceneAsset scene;
-        scene.mType = XJAssetType::Scene;
-        scene.mName = path.stem().string();
-        scene.mPath = path;
-        scene.Entities.clear();
+        scene->mHandle = handle;
+        scene->mName = path.stem().string();
+        scene->mPath = path;
 
-        if (!XJSceneAssetSerializer::SaveToFile(scene, path))
+        if (!XJSceneAssetSerializer::SaveToFile(*scene, path))
         {
             RemoveFileForRollback(path);
             return 0;

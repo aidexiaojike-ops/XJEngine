@@ -73,6 +73,8 @@ $entry = $registry.PSObject.Properties[$key].Value
 
 加载场景时，资产引用通过[渲染资源管理器](RenderResources_CN.md)解析。缓存键、修订号和材质作用域只在运行时使用。撤销材质编辑时，先核对 `.xjmat` 是否恢复，再检查重新实例化时使用的材质引用。
 
+同一份 `.xjscene` 也可作为 [Prefab 模板](Prefabs_CN.md)。打开会重建当前场景，拖入则只追加副本。模板沿用 Scene 类型和注册流程，`Prefabs/` 是目录约定，普通场景也能追加。
+
 ## 实体与相机如何恢复
 
 [编辑器场景控制器](../Editor/Private/Controllers/XJEditorSceneController.cpp) 使用 `InstantiateInto` 保留场景地址，重建实体时重新建立 UUID 映射。若加载失败，先检查 `TargetSceneModified` 再决定是否需要恢复。另见[运行场景的切换流程](SceneRuntime_CN.md)。

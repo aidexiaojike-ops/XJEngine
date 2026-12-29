@@ -24,8 +24,22 @@ namespace XJ
             XJVulkanPhysicalDevices* XJGetPhysicalDevices() const { return mPhysicalDevices.get(); }
             XJVulkanInstance* XJGetInstance() const { return mInstance.get(); }
 
+            // 同一帧内所有渲染目标共享时间和帧号，缓冲槽位由 Renderer 轮换。
+            void SetFrameInfo(uint64_t frameId, float time)
+            {
+                mFrameId = frameId;
+                mTime = time;
+            }
+            uint64_t GetFrameId() const { return mFrameId; }
+            float GetTime() const { return mTime; }
+            uint32_t GetFrameSlot() const { return mFrameSlot; }
+
         private:
-            /* data */
+            friend class XJRenderer;
+            uint64_t mFrameId = 0;
+            float mTime = 0.0f;
+            uint32_t mFrameSlot = 0;
+
 
             std::unique_ptr<XJVulkanInstance>    mInstance;
             std::unique_ptr<XJVulkanSurface>     mSurface;

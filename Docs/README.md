@@ -7,6 +7,7 @@ Start with the [Windows quick start](../README.md#quick-start) to build the edit
 | Question | Guide | Try it |
 | --- | --- | --- |
 | Why is a saved scene missing from Git? How does a model recover its hierarchy? | [Projects, assets and scenes](SceneAssets.md) | Match the PlayerMove handle across three files |
+| How do I reuse a selected hierarchy? | [Create and place prefabs](Prefabs.md) | Drop Player twice and check instance isolation |
 | How do I build a `.xjpak` and verify startup? | [Asset caching and packaging](AssetPackaging.md) | Pack the sample, check cache behavior and open the default scene |
 | Which scene runs during Play? What still runs while paused? | [Play lifecycle and system scheduling](PlayLifecycle.md) | Spawn entities, pause, resume and stop |
 | What happens when loading fails or window focus changes? | [Runtime scenes, scripts and input](SceneRuntime.md) | Trace input, scripts and physics through one frame |
@@ -26,11 +27,13 @@ Start with the [Windows quick start](../README.md#quick-start) to build the edit
 Run the PowerShell commands in these guides from the repository root. Reuse the generator for an existing build directory. Multi-config generators use Debug below. Single-config generators use the build type selected at configure time.
 
 ```powershell
-cmake -S . -B build -DXJ_BUILD_TESTS=ON -DXJ_BUILD_ASSET_EXAMPLES=ON
+cmake -S . -B build -DXJ_BUILD_EDITOR=ON -DXJ_BUILD_TESTS=ON -DXJ_BUILD_ASSET_EXAMPLES=ON
 cmake --build build --config Debug --parallel
 ctest --test-dir build -C Debug --output-on-failure --no-tests=error
 ```
 
 Each guide includes a focused test command. See [Tests/CMakeLists.txt](../Tests/CMakeLists.txt) for target definitions. Check for `Skipped` results, especially on machines without a suitable Vulkan device. Verify window interactions and rendered output in the editor.
+
+To build Core, Platform, examples and tests without the editor, follow [Build without the editor](AssetPackaging.md#build-without-the-editor).
 
 These commands also enable the [asset examples](../Examples/CMakeLists.txt) to register `XJAssetPackageRoundTrip`. Set `-DXJ_BUILD_ASSET_EXAMPLES=OFF` for the regular suite alone.

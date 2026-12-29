@@ -10,6 +10,12 @@
 2. [XJSceneInstantiator](../Core/Private/Asset/Instantiation/XJSceneInstantiator.cpp) 准备模型，按网格索引调用 `AcquireModelMesh`。管理器先检查注册类型和路径，再查询 GPU 网格。多个节点可以共享缓冲区，各自保留独立的变换。
 3. 材质槽通过 `ResolveMaterial` 解析。句柄为零时使用当前作用域的默认材质。非零引用必须指向已注册的材质。加载失败时，先核对句柄、类型和源文件，再检查回退纹理。
 
+## 渲染上下文由谁提供
+
+宿主创建 [XJRenderer](../Core/Public/Render/XJRenderer.h) 和 [XJRenderTarget](../Core/Public/Render/XJRenderTarget.h) 时显式传入 `XJRenderContext&`。上下文必须比它们活得更久。目标在材质系统的 `OnInit` 前传入渲染上下文和当前场景。排查设备或场景为空时，先检查目标构造和场景绑定。
+
+每次[追加 Prefab](Prefabs_CN.md) 都使用独立的临时材质作用域。实例可以共享项目缓存中的 GPU 网格和纹理。作用域隔离内存中的材质实例，保存同一份 `.xjmat` 仍会影响后续资产加载。
+
 ## 如何选择共享范围
 
 [资源键](../Core/Public/Render/Resource/XJRenderResourceKey.h)记录一次缓存查询的输入。[材质作用域](../Core/Public/Render/Resource/XJMaterialScope.h)决定哪些对象能看到同一次参数修改。

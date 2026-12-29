@@ -96,6 +96,7 @@ namespace XJ
             const std::unordered_map<entt::entity, std::shared_ptr<XJEntity>>& GetEntities() const;
 
             auto BeforeEntityDestroy() { return entt::sink{mBeforeEntityDestroy}; }
+            bool IsExecutingScript() const { return mScriptExecutionDepth != 0; }
             uint64_t GetStructureRevision() const { return mStructureRevision; }
 
             // 实体已排队等待销毁，但在下一次安全点前仍存在于 registry。

@@ -1,10 +1,18 @@
 cmake_minimum_required(VERSION 3.10)
 
+# MinGW 首次配置时，刚生成的 CompilerId*/a.exe 可能暂时无法读取。
+# 仅让 CMake 从目标文件识别编译器，后续 ABI 检测和正式链接保持默认行为。
+if(CMAKE_HOST_WIN32 AND CMAKE_GENERATOR STREQUAL "MinGW Makefiles")
+    set(CMAKE_C_COMPILER_ID_FLAGS_ALWAYS "-c")
+    set(CMAKE_CXX_COMPILER_ID_FLAGS_ALWAYS "-c")
+endif()
+
 # ------------------------------------------------------------
 # 项目声明
 # ------------------------------------------------------------
 project(XJEngine LANGUAGES CXX)
 
+option(XJ_BUILD_EDITOR "Build the editor application and its UI dependencies" ON)
 option(XJ_BUILD_TESTS "Build XJEngine first-party tests" OFF)
 option(XJ_BUILD_ASSET_EXAMPLES "Build asset packaging and standalone startup examples" OFF)
 
@@ -21,7 +29,12 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 #
 # Seed the editable project beside the executable from the source template.
 # ------------------------------------------------------------
-set(XJ_RUNTIME_DIR        ${CMAKE_SOURCE_DIR}/bin)
+if(XJ_BUILD_EDITOR)
+    set(XJ_RUNTIME_DIR ${CMAKE_SOURCE_DIR}/bin)
+else()
+    # 独立构建不覆盖编辑器旁的可执行文件和项目资源。
+    set(XJ_RUNTIME_DIR ${CMAKE_BINARY_DIR}/bin)
+endif()
 set(XJ_SHADER_OUTPUT_DIR  ${CMAKE_SOURCE_DIR}/Resource/Shader)
 
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${XJ_RUNTIME_DIR})
@@ -58,13 +71,11 @@ include(${CMAKE_SOURCE_DIR}/cmake/ThirdParty.cmake)
 add_subdirectory(Platform)
 
 # ------------------------------------------------------------
-# Core 模块（可选，如果存在）
+# 只有编辑器依赖 UI。
 # ------------------------------------------------------------
-if(EXISTS ${CMAKE_SOURCE_DIR}/Core/CMakeLists.txt)
-    add_subdirectory(Core)
-    message(STATUS "Core module: ON")
-else()
-    message(STATUS "Core module: OFF (Core/CMakeLists.txt not found)")
+add_subdirectory(Core)
+if(XJ_BUILD_EDITOR)
+    add_subdirectory(Editor)
 endif()
 
 if(XJ_BUILD_TESTS)
@@ -73,15 +84,6 @@ if(XJ_BUILD_TESTS)
     message(STATUS "XJEngine tests: ON")
 else()
     message(STATUS "XJEngine tests: OFF")
-endif()
-# ------------------------------------------------------------
-# Editor  模块（可选，如果存在）
-# ------------------------------------------------------------
-if(EXISTS ${CMAKE_SOURCE_DIR}/Editor/CMakeLists.txt)
-    add_subdirectory(Editor)
-    message(STATUS "Editor module: ON")
-else()
-    message(STATUS "Editor module: OFF (Editor/CMakeLists.txt not found)")
 endif()
 # ------------------------------------------------------------
 # UTF-8
@@ -98,24 +100,11 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang" OR CMAKE_CXX_COMPILER_ID STREQUAL "GCC"
     message(STATUS "GCC/Clang/MinGW: Enabled UTF-8 support (-finput-charset=UTF-8 -fexec-charset=UTF-8)")
 endif()
 # ------------------------------------------------------------
-# 主程序源文件
+# MinGW 大目标文件
 # ------------------------------------------------------------
-file(GLOB ENGINE_SRC
-    ${CMAKE_SOURCE_DIR}/Src/*.cpp
-)
-#代码量过大  添加编译
 if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
    add_compile_options(-Wa,-mbig-obj)
 endif()
-
-add_executable(XJEngine ${ENGINE_SRC})#会打开cmd
-#add_executable(XJEngine WIN32 ${ENGINE_SRC})
-
-target_link_libraries(XJEngine
-    PRIVATE Platform
-    PRIVATE Core # 如果 Core 模块存在，则链接它
-    PRIVATE Editor
-)
 
 # ------------------------------------------------------------
 # 【★ Shader 编译（不进 exe）】
@@ -129,24 +118,25 @@ spirv_compile(
 
 # Shader 必须先于 exe
 add_dependencies(CompileShaders PrepareRuntimeDirs)
-add_custom_target(PrepareDefaultProject
-    COMMAND ${CMAKE_COMMAND}
-        "-Dtemplate_dir=${CMAKE_SOURCE_DIR}/Resource"
-        "-Dproject_dir=${XJ_RUNTIME_DIR}/Resource"
-        -P "${CMAKE_SOURCE_DIR}/cmake/SeedDefaultProject.cmake"
-    VERBATIM
-)
-add_dependencies(PrepareDefaultProject CompileShaders)
-add_dependencies(XJEngine PrepareDefaultProject)
+if(XJ_BUILD_EDITOR)
+    add_executable(XJEngine Src/main.cpp Src/XJEditorApplication.cpp)
+    target_link_libraries(XJEngine PRIVATE Editor)
 
-# ------------------------------------------------------------
-# 【★ Vulkan Runtime DLL】
-# 保证 exe 同目录可运行
-# ------------------------------------------------------------
-copy_vulkan_runtime_dlls(
-    TARGET XJEngine
-    OUTPUT_DIR ${XJ_RUNTIME_DIR}
-)
+    # 只有编辑器需要在 exe 旁准备可编辑的默认项目。
+    add_custom_target(PrepareDefaultProject
+        COMMAND ${CMAKE_COMMAND}
+            "-Dtemplate_dir=${CMAKE_SOURCE_DIR}/Resource"
+            "-Dproject_dir=${XJ_RUNTIME_DIR}/Resource"
+            -P "${CMAKE_SOURCE_DIR}/cmake/SeedDefaultProject.cmake"
+        VERBATIM
+    )
+    add_dependencies(PrepareDefaultProject CompileShaders)
+    add_dependencies(XJEngine PrepareDefaultProject)
+    copy_vulkan_runtime_dlls(
+        TARGET XJEngine
+        OUTPUT_DIR ${XJ_RUNTIME_DIR}
+    )
+endif()
 
 if(XJ_BUILD_ASSET_EXAMPLES)
     add_subdirectory(Examples)

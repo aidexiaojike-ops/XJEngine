@@ -14,6 +14,7 @@ namespace XJ
         None = 0,
         Material,
         Scene,
+        Prefab,
         Script
     };
 
@@ -21,6 +22,7 @@ namespace XJ
     {
         XJEditorCreateAssetType Type = XJEditorCreateAssetType::None;
         std::filesystem::path Directory;
+        uint64_t PrefabRoot = 0;
     };
 
     struct XJEditorRenameAssetRequest

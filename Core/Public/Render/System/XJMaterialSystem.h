@@ -9,7 +9,7 @@ namespace XJ
 {
     class XJVulkanRenderPass;
     class XJRenderTarget;
-    class XJApplication;
+    class XJRenderContext;
     class XJScene;
     class XJVulkanDevice;
     class XJEntity;  // 添加这行
@@ -18,8 +18,7 @@ namespace XJ
 
     class XJMaterialSystem : public XJSystem
     {
-        private:
-            /* data */
+        friend class XJRenderTarget;
         public:
             virtual void OnInit(XJVulkanRenderPass *renderPass) = 0;
             virtual void OnRender(XJVulkanCommandBuffer cmdBuffer, XJRenderTarget* renderTarget) = 0;
@@ -29,13 +28,13 @@ namespace XJ
             void SetScene(XJScene* scene){mScene = scene;}
 
         protected:
-            XJApplication *XJGetApp() const;
-            XJScene *XJGetScene() const;
+            XJScene* XJGetScene() const { return mScene; }
             XJVulkanDevice *XJGetDevice() const;
             const glm::mat4 XJGetProjMat(XJRenderTarget *renderTarget) const;
             const glm::mat4 XJGetViewMat(XJRenderTarget *renderTarget) const;
 
-            XJScene* mScene = nullptr;   // 注入的场景；为空时回退全局场景
+            XJRenderContext* mRenderContext = nullptr; // 由所属 RenderTarget 在 OnInit 前绑定。
+            XJScene* mScene = nullptr;
 
     };
 }

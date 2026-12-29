@@ -73,6 +73,8 @@ Follow the data through the [registry scanner](../Core/Private/Asset/Register/XJ
 
 Scene loading resolves asset references through the [render resource manager](RenderResources.md). Cache keys, revisions and material scopes exist only at runtime. When investigating a material undo, verify the restored `.xjmat` before checking the reference used during reinstantiation.
 
+The same `.xjscene` can be a [prefab](Prefabs.md). Opening rebuilds the current scene, while dropping appends a copy. Templates use the Scene type and registry workflow. `Prefabs/` is a folder convention and ordinary scenes can also be appended.
+
 ## Restoring entities and cameras
 
 The [editor scene controller](../Editor/Private/Controllers/XJEditorSceneController.cpp) uses `InstantiateInto` to keep the scene address stable while rebuilding entities and their UUID map. Check `TargetSceneModified` after failure to determine whether restoration is needed. See also [runtime scene switching](SceneRuntime.md).

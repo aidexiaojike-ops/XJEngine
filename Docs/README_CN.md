@@ -7,6 +7,7 @@
 | 想查的问题 | 从哪里读 | 可以动手验证的例子 |
 | --- | --- | --- |
 | 保存了场景，为什么 Git 看不到？模型重载时如何恢复层级？ | [项目目录、资产与场景](SceneAssets_CN.md) | 用 PlayerMove 的句柄核对三个文件 |
+| 怎样把选中的层级保存为模板并重复放置？ | [创建与放置 Prefab](Prefabs_CN.md) | 拖入两次 Player 并检查实例隔离 |
 | 如何生成 `.xjpak` 并验证独立启动？ | [资产缓存与打包](AssetPackaging_CN.md) | 打包示例项目，检查缓存并打开默认场景 |
 | 点击 Play 后哪份场景在运行？暂停时还会执行什么？ | [Play 生命周期与系统调度](PlayLifecycle_CN.md) | 生成一批实体，再暂停、恢复和停止 |
 | 加载新场景失败会怎样？为什么切回窗口后按键没触发？ | [运行时场景、脚本与输入](SceneRuntime_CN.md) | 跟踪一帧输入、脚本与物理更新 |
@@ -26,11 +27,13 @@
 以下 PowerShell 命令均从仓库根目录执行。已有构建目录时沿用原生成器。多配置生成器使用 Debug，单配置生成器使用配置阶段选定的构建类型。
 
 ```powershell
-cmake -S . -B build -DXJ_BUILD_TESTS=ON -DXJ_BUILD_ASSET_EXAMPLES=ON
+cmake -S . -B build -DXJ_BUILD_EDITOR=ON -DXJ_BUILD_TESTS=ON -DXJ_BUILD_ASSET_EXAMPLES=ON
 cmake --build build --config Debug --parallel
 ctest --test-dir build -C Debug --output-on-failure --no-tests=error
 ```
 
 各专题末尾提供了筛选命令。测试目标见 [Tests/CMakeLists.txt](../Tests/CMakeLists.txt)。检查输出里的 `Skipped`，尤其是依赖 Vulkan 设备的用例。窗口交互和画面仍需在编辑器内核对。
+
+只构建 Core、Platform、示例和非编辑器测试时，使用[关闭编辑器的构建命令](AssetPackaging_CN.md#关闭编辑器构建)。
 
 上面的命令同时启用[资产示例](../Examples/CMakeLists.txt)，以便运行 `XJAssetPackageRoundTrip`。仅构建常规测试时可以设置 `-DXJ_BUILD_ASSET_EXAMPLES=OFF`。

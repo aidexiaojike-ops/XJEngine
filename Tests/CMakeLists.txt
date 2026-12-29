@@ -228,33 +228,35 @@ add_test(
         $<TARGET_FILE:XJScriptSceneSerializationTests>
 )
 
-add_executable(
-    XJEditorScriptAssetTests
-    ${CMAKE_CURRENT_SOURCE_DIR}/Script/XJEditorScriptAssetTests.cpp
-)
+if(XJ_BUILD_EDITOR)
+    add_executable(
+        XJEditorScriptAssetTests
+        ${CMAKE_CURRENT_SOURCE_DIR}/Script/XJEditorScriptAssetTests.cpp
+    )
 
-target_link_libraries(
-    XJEditorScriptAssetTests
-    PRIVATE
-        Editor
-        Core
-)
+    target_link_libraries(
+        XJEditorScriptAssetTests
+        PRIVATE
+            Editor
+            Core
+    )
 
-target_compile_features(
-    XJEditorScriptAssetTests
-    PRIVATE
-        cxx_std_20
-)
+    target_compile_features(
+        XJEditorScriptAssetTests
+        PRIVATE
+            cxx_std_20
+    )
 
-if(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-    target_compile_options(XJEditorScriptAssetTests PRIVATE -Wa,-mbig-obj)
+    if(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        target_compile_options(XJEditorScriptAssetTests PRIVATE -Wa,-mbig-obj)
+    endif()
+
+    add_test(
+        NAME XJEditorScriptAssetTests
+        COMMAND
+            $<TARGET_FILE:XJEditorScriptAssetTests>
+    )
 endif()
-
-add_test(
-    NAME XJEditorScriptAssetTests
-    COMMAND
-        $<TARGET_FILE:XJEditorScriptAssetTests>
-)
 
 add_executable(
     XJScriptSystemTests
@@ -279,6 +281,13 @@ add_test(
         $<TARGET_FILE:XJScriptSystemTests>
 )
 
+add_executable(XJPrefabTests Asset/XJPrefabTests.cpp)
+target_link_libraries(XJPrefabTests PRIVATE Core)
+if(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(XJPrefabTests PRIVATE -Wa,-mbig-obj)
+endif()
+add_test(NAME XJPrefabTests COMMAND $<TARGET_FILE:XJPrefabTests>)
+
 add_executable(XJMaterialStateTests
     ${CMAKE_CURRENT_SOURCE_DIR}/Render/XJMaterialStateTests.cpp
 )
@@ -290,10 +299,6 @@ add_executable(XJGPUResourceLifetimeTests Render/XJGPUResourceLifetimeTests.cpp)
 target_link_libraries(XJGPUResourceLifetimeTests PRIVATE Platform)
 add_test(NAME XJGPUResourceLifetimeTests COMMAND $<TARGET_FILE:XJGPUResourceLifetimeTests>)
 set_tests_properties(XJGPUResourceLifetimeTests PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)
-
-add_executable(XJViewportDisplayTests
-    ${CMAKE_CURRENT_SOURCE_DIR}/Render/XJViewportDisplayTests.cpp
-)
 
 add_executable(XJScriptNativeContractTests
     ${CMAKE_CURRENT_SOURCE_DIR}/Script/XJScriptNativeContractTests.cpp
@@ -313,9 +318,12 @@ add_test(
     COMMAND $<TARGET_FILE:XJScriptNativeContractTests>
 )
 
-target_link_libraries(XJViewportDisplayTests PRIVATE Editor Core)
-target_compile_features(XJViewportDisplayTests PRIVATE cxx_std_20)
-add_test(NAME XJViewportDisplayTests COMMAND $<TARGET_FILE:XJViewportDisplayTests>)
+if(XJ_BUILD_EDITOR)
+    add_executable(XJViewportDisplayTests Render/XJViewportDisplayTests.cpp)
+    target_link_libraries(XJViewportDisplayTests PRIVATE Editor Core)
+    target_compile_features(XJViewportDisplayTests PRIVATE cxx_std_20)
+    add_test(NAME XJViewportDisplayTests COMMAND $<TARGET_FILE:XJViewportDisplayTests>)
+endif()
 
 add_executable(XJScriptValueIntegrationTests
     ${CMAKE_CURRENT_SOURCE_DIR}/Script/XJScriptValueIntegrationTests.cpp
@@ -380,135 +388,137 @@ add_test(
         $<TARGET_FILE:XJTransformComponentTests>
 )
 
-add_executable(XJTransformIntegrationTests
-    ${CMAKE_CURRENT_SOURCE_DIR}/ECS/XJTransformIntegrationTests.cpp
-)
-target_link_libraries(XJTransformIntegrationTests PRIVATE Editor Core)
-target_compile_features(XJTransformIntegrationTests PRIVATE cxx_std_20)
-if(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-    target_compile_options(XJTransformIntegrationTests PRIVATE -Wa,-mbig-obj)
-endif()
-add_test(NAME XJTransformIntegrationTests COMMAND $<TARGET_FILE:XJTransformIntegrationTests>)
-
-add_executable(XJTransformAcceptanceTests ECS/XJTransformAcceptanceTests.cpp)
-target_link_libraries(XJTransformAcceptanceTests PRIVATE Editor Core)
-target_compile_features(XJTransformAcceptanceTests PRIVATE cxx_std_20)
-if(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-    target_compile_options(XJTransformAcceptanceTests PRIVATE -Wa,-mbig-obj)
-endif()
-add_test(NAME XJTransformAcceptanceTests COMMAND $<TARGET_FILE:XJTransformAcceptanceTests>)
-
-add_executable(XJEditorWorldGridLayoutTests
-    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/XJEditorWorldGridLayoutTests.cpp
-    ${PROJECT_SOURCE_DIR}/Editor/Private/Tools/XJEditorWorldGridLayout.cpp
-)
-
-target_include_directories(XJEditorWorldGridLayoutTests
-    PRIVATE
-        ${PROJECT_SOURCE_DIR}/Editor/Public
-)
-
-target_link_libraries(XJEditorWorldGridLayoutTests
-    PRIVATE
-        Platform
-)
-
-target_compile_features(XJEditorWorldGridLayoutTests
-    PRIVATE
-        cxx_std_20
-)
-
-add_test(
-    NAME XJEditorWorldGridLayoutTests
-    COMMAND $<TARGET_FILE:XJEditorWorldGridLayoutTests>
-)
-
-add_executable(XJTransformGizmoGeometryTests
-    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/XJTransformGizmoGeometryTests.cpp
-    ${PROJECT_SOURCE_DIR}/Editor/Private/Tools/XJTransformGizmoGeometry.cpp
-    ${PROJECT_SOURCE_DIR}/Editor/Private/Tools/XJTransformGizmoInteractionMath.cpp
-)
-
-target_include_directories(XJTransformGizmoGeometryTests
-    PRIVATE
-        ${PROJECT_SOURCE_DIR}/Editor/Public
-)
-
-target_link_libraries(XJTransformGizmoGeometryTests
-    PRIVATE
-        Platform
-)
-
-target_compile_features(XJTransformGizmoGeometryTests
-    PRIVATE
-        cxx_std_20
-)
-
-add_test(
-    NAME XJTransformGizmoGeometryTests
-    COMMAND $<TARGET_FILE:XJTransformGizmoGeometryTests>
-)
-
-add_executable(XJGizmoTransactionTests
-    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/XJGizmoTransactionTests.cpp
-)
-
-target_link_libraries(XJGizmoTransactionTests
-    PRIVATE
-        Editor
-        Core
-)
-
-target_compile_features(XJGizmoTransactionTests
-    PRIVATE
-        cxx_std_20
-)
-
-if(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-    target_compile_options(XJGizmoTransactionTests
-        PRIVATE
-            -Wa,-mbig-obj
+if(XJ_BUILD_EDITOR)
+    add_executable(XJTransformIntegrationTests
+        ${CMAKE_CURRENT_SOURCE_DIR}/ECS/XJTransformIntegrationTests.cpp
     )
+    target_link_libraries(XJTransformIntegrationTests PRIVATE Editor Core)
+    target_compile_features(XJTransformIntegrationTests PRIVATE cxx_std_20)
+    if(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        target_compile_options(XJTransformIntegrationTests PRIVATE -Wa,-mbig-obj)
+    endif()
+    add_test(NAME XJTransformIntegrationTests COMMAND $<TARGET_FILE:XJTransformIntegrationTests>)
+
+    add_executable(XJTransformAcceptanceTests ECS/XJTransformAcceptanceTests.cpp)
+    target_link_libraries(XJTransformAcceptanceTests PRIVATE Editor Core)
+    target_compile_features(XJTransformAcceptanceTests PRIVATE cxx_std_20)
+    if(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        target_compile_options(XJTransformAcceptanceTests PRIVATE -Wa,-mbig-obj)
+    endif()
+    add_test(NAME XJTransformAcceptanceTests COMMAND $<TARGET_FILE:XJTransformAcceptanceTests>)
+
+    add_executable(XJEditorWorldGridLayoutTests
+        ${CMAKE_CURRENT_SOURCE_DIR}/Editor/XJEditorWorldGridLayoutTests.cpp
+        ${PROJECT_SOURCE_DIR}/Editor/Private/Tools/XJEditorWorldGridLayout.cpp
+    )
+
+    target_include_directories(XJEditorWorldGridLayoutTests
+        PRIVATE
+            ${PROJECT_SOURCE_DIR}/Editor/Public
+    )
+
+    target_link_libraries(XJEditorWorldGridLayoutTests
+        PRIVATE
+            Platform
+    )
+
+    target_compile_features(XJEditorWorldGridLayoutTests
+        PRIVATE
+            cxx_std_20
+    )
+
+    add_test(
+        NAME XJEditorWorldGridLayoutTests
+        COMMAND $<TARGET_FILE:XJEditorWorldGridLayoutTests>
+    )
+
+    add_executable(XJTransformGizmoGeometryTests
+        ${CMAKE_CURRENT_SOURCE_DIR}/Editor/XJTransformGizmoGeometryTests.cpp
+        ${PROJECT_SOURCE_DIR}/Editor/Private/Tools/XJTransformGizmoGeometry.cpp
+        ${PROJECT_SOURCE_DIR}/Editor/Private/Tools/XJTransformGizmoInteractionMath.cpp
+    )
+
+    target_include_directories(XJTransformGizmoGeometryTests
+        PRIVATE
+            ${PROJECT_SOURCE_DIR}/Editor/Public
+    )
+
+    target_link_libraries(XJTransformGizmoGeometryTests
+        PRIVATE
+            Platform
+    )
+
+    target_compile_features(XJTransformGizmoGeometryTests
+        PRIVATE
+            cxx_std_20
+    )
+
+    add_test(
+        NAME XJTransformGizmoGeometryTests
+        COMMAND $<TARGET_FILE:XJTransformGizmoGeometryTests>
+    )
+
+    add_executable(XJGizmoTransactionTests
+        ${CMAKE_CURRENT_SOURCE_DIR}/Editor/XJGizmoTransactionTests.cpp
+    )
+
+    target_link_libraries(XJGizmoTransactionTests
+        PRIVATE
+            Editor
+            Core
+    )
+
+    target_compile_features(XJGizmoTransactionTests
+        PRIVATE
+            cxx_std_20
+    )
+
+    if(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        target_compile_options(XJGizmoTransactionTests
+            PRIVATE
+                -Wa,-mbig-obj
+        )
+    endif()
+
+    add_test(
+        NAME XJGizmoTransactionTests
+        COMMAND $<TARGET_FILE:XJGizmoTransactionTests>
+    )
+
+    add_executable(XJOutlineNormalsTests
+        ${CMAKE_CURRENT_SOURCE_DIR}/Editor/XJOutlineNormalsTests.cpp
+        ${PROJECT_SOURCE_DIR}/Editor/Private/Tools/XJOutlineNormals.cpp
+    )
+
+    target_include_directories(XJOutlineNormalsTests
+        PRIVATE
+            ${PROJECT_SOURCE_DIR}/Editor/Public
+    )
+
+    target_link_libraries(XJOutlineNormalsTests
+        PRIVATE
+            glm::glm-header-only
+            spdlog
+    )
+
+    target_compile_features(XJOutlineNormalsTests
+        PRIVATE
+            cxx_std_20
+    )
+
+    add_test(
+        NAME XJOutlineNormalsTests
+        COMMAND $<TARGET_FILE:XJOutlineNormalsTests>
+    )
+
+    add_executable(XJPhysicsSettingsTests Physics/XJPhysicsSettingsTests.cpp)
+    target_link_libraries(XJPhysicsSettingsTests PRIVATE Editor Core)
+    target_compile_features(XJPhysicsSettingsTests PRIVATE cxx_std_20)
+    if(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        target_compile_options(XJPhysicsSettingsTests PRIVATE -Wa,-mbig-obj)
+    endif()
+    add_test(NAME XJPhysicsSettingsTests COMMAND $<TARGET_FILE:XJPhysicsSettingsTests>)
 endif()
-
-add_test(
-    NAME XJGizmoTransactionTests
-    COMMAND $<TARGET_FILE:XJGizmoTransactionTests>
-)
-
-add_executable(XJOutlineNormalsTests
-    ${CMAKE_CURRENT_SOURCE_DIR}/Editor/XJOutlineNormalsTests.cpp
-    ${PROJECT_SOURCE_DIR}/Editor/Private/Tools/XJOutlineNormals.cpp
-)
-
-target_include_directories(XJOutlineNormalsTests
-    PRIVATE
-        ${PROJECT_SOURCE_DIR}/Editor/Public
-)
-
-target_link_libraries(XJOutlineNormalsTests
-    PRIVATE
-        glm::glm-header-only
-        spdlog
-)
-
-target_compile_features(XJOutlineNormalsTests
-    PRIVATE
-        cxx_std_20
-)
-
-add_test(
-    NAME XJOutlineNormalsTests
-    COMMAND $<TARGET_FILE:XJOutlineNormalsTests>
-)
-
-add_executable(XJPhysicsSettingsTests Physics/XJPhysicsSettingsTests.cpp)
-target_link_libraries(XJPhysicsSettingsTests PRIVATE Editor Core)
-target_compile_features(XJPhysicsSettingsTests PRIVATE cxx_std_20)
-if(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-    target_compile_options(XJPhysicsSettingsTests PRIVATE -Wa,-mbig-obj)
-endif()
-add_test(NAME XJPhysicsSettingsTests COMMAND $<TARGET_FILE:XJPhysicsSettingsTests>)
 
 add_executable(XJPhysicsWorldTests
     ${CMAKE_CURRENT_SOURCE_DIR}/Physics/XJPhysicsWorldTests.cpp

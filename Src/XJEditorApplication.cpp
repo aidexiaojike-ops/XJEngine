@@ -75,9 +75,7 @@ namespace XJ
 
     void XJEditorApplication::OnInit()
     {
-        XJAppContext* app = XJGetAppContext();
-        XJRenderContext* renderContext = app ? app->renderContext : nullptr;
-
+        XJRenderContext* renderContext = mRenderContext.get();
         if (!XJGetWindow() || !renderContext)
             throw std::runtime_error(
                 "Editor requires window and render context");
@@ -141,18 +139,7 @@ namespace XJ
                 "Editor runtime initialization failed");
     }
 
-    void XJEditorApplication::OnSceneInit(XJScene* scene)
-    {
-        if (!scene || !mEditor.AttachScene(*scene))
-            throw std::runtime_error("Editor scene initialization failed");
-    }
-
-    void XJEditorApplication::OnSceneDestroy(XJScene* scene)
-    {
-        mEditor.DetachScene(scene);
-    }
-
-    void XJEditorApplication::OnUIBegin()
+    void XJEditorApplication::OnBeginFrame()
     {
         mEditor.BeginUI();
     }
@@ -162,7 +149,7 @@ namespace XJ
         mEditor.Update(deltaTime, XJGetInputState());
     }
 
-    void XJEditorApplication::OnUIEnd()
+    void XJEditorApplication::OnEndFrame()
     {
         mEditor.EndUI();
     }
@@ -170,11 +157,6 @@ namespace XJ
     void XJEditorApplication::OnRender()
     {
         mEditor.Render();
-    }
-
-    void XJEditorApplication::OnUIDestroy()
-    {
-        mEditor.ShutdownUI();
     }
 
     void XJEditorApplication::OnDestroy()

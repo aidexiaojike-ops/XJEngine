@@ -9,7 +9,7 @@
 按 [Windows 构建要求](../README_CN.md#快速开始)准备环境，在仓库根目录打开 PowerShell。两个选项默认都关闭。[三个示例目标](../Examples/CMakeLists.txt) 分别提供入口并链接 Core，构建 XJPack 时还会编译项目着色器。
 
 ```powershell
-cmake -S . -B build -DXJ_BUILD_ASSET_EXAMPLES=ON -DXJ_BUILD_TESTS=ON
+cmake -S . -B build -DXJ_BUILD_EDITOR=ON -DXJ_BUILD_ASSET_EXAMPLES=ON -DXJ_BUILD_TESTS=ON
 cmake --build build --config Debug --parallel 8
 ctest --test-dir build -C Debug -R '^XJAssetPackageRoundTrip$' --output-on-failure --no-tests=error
 ```
@@ -35,6 +35,18 @@ if ($LASTEXITCODE -ne 0) { throw 'XJGameStartup failed' }
 | [XJGameStartup](../Examples/Private/XJGameStartup.cpp) | 解包到 `Startup/Resource`，打开 640 × 360 的 GLFW 窗口并初始化 Vulkan。用 `LoadScene` 打开 `268435457`，发布输入并推进 1/60 秒的[运行时更新](SceneRuntime_CN.md)，然后卸载。`Opened scene` 记录更新后的实体数，可能包含模型生成节点或补建的相机，不能直接与源场景的对象数比较。 |
 
 两个读包工具仅在各自进程中切换工作目录，都使用[示例注册表](../Resource/Config/AssetRegistry.json)的固定句柄。换用其他项目时，需同时修改检查工具的样本和启动场景 ID。即使资产包有效，也可能因样本不同而检查失败。
+
+## 关闭编辑器构建
+
+在 MinGW 环境中使用单独的构建目录。关闭 `XJ_BUILD_EDITOR` 后跳过 Editor、ImGui、XJEngine 可执行文件、默认项目复制以及依赖编辑器的测试。Platform 和 Core 仍使用 GLFW 与 Vulkan。
+
+```powershell
+cmake -S . -B build/standalone -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Debug -DXJ_BUILD_EDITOR=OFF -DXJ_BUILD_TESTS=ON -DXJ_BUILD_ASSET_EXAMPLES=ON
+cmake --build build/standalone --parallel 8
+ctest --test-dir build/standalone --output-on-failure --no-tests=error
+```
+
+此时把上方三个工具的路径前缀从 `.\bin\` 改成 `.\build\standalone\bin\`。打包输入仍是仓库 `Resource/`，着色器仍输出到 `Resource/Shader/`。若要在包内追加 [Player 模板](Prefabs_CN.md)，请同时打入 `Prefabs/Player.xjscene`、元数据、注册表和依赖资产。
 
 ## 项目所有权与修订号
 

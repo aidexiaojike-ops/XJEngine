@@ -6,6 +6,7 @@
 #include "Physics/XJPhysicsDiagnostics.h"
 #include "Physics/XJPhysicsSettings.h"
 
+#include <glm/vec3.hpp>
 #include <functional>
 #include <memory>
 #include <vector>
@@ -38,6 +39,7 @@ namespace XJ
             [[nodiscard]]
             bool CloneScene(const XJScene& source, XJRenderResourceManager& resources,
                             const XJPhysicsSettings& settings = {});
+            XJEntity* InstantiatePrefab(XJAssetHandle handle, const glm::dvec3& position);
             void UnloadScene();
 
             // 编辑器复用原场景地址。若实例化已修改目标，调用者可用快照回滚。

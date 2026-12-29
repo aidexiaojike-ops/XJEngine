@@ -5,6 +5,7 @@
 #include "ECS/XJReservedUUID.h"
 #include "ECS/XJScene.h"
 #include "Render/XJEditorRenderResources.h"
+#include "Render/XJRenderTarget.h"
 #include "Render/System/XJBaseMaterialSystem.h"
 #include "Render/System/XJSurfaceMaterialSystem.h"
 #include "Render/System/XJWorldGridMaterialSystem.h"
@@ -149,15 +150,7 @@ namespace XJ
         if (!mImpl->Initialized || mImpl->Scene)
             return false;
 
-        mImpl->Scene = &scene;
-            // 编辑态：两个视口都渲染编辑器场景；Play 时 GamePreview 再切到运行时克隆。
-        mImpl->ScenePreview->SetScene(&scene);
-        mImpl->GamePreview ->SetScene(&scene);
-
-        mImpl->CameraManager.SetupCamerasForScene(
-            &scene,
-            XJ_PREVIEW_CAMERA_UUID);
-
+        AfterOpenScene(scene);
         return true;
     }
 
@@ -172,6 +165,7 @@ namespace XJ
         mImpl->CameraManager.ClearAllCameraReferences();
 
         // 清空注入的场景指针，避免悬垂。
+        mImpl->MainRenderTarget->SetScene(nullptr);
         mImpl->ScenePreview->SetScene(nullptr);
         mImpl->GamePreview->SetScene(nullptr);
         mImpl->Scene = nullptr;
@@ -270,8 +264,9 @@ namespace XJ
         if (!mImpl->Initialized)
             return;
 
+        // 首次挂载和重新打开场景共用同一套绑定。
         mImpl->Scene = &scene;
-
+        mImpl->MainRenderTarget->SetScene(&scene);
         mImpl->ScenePreview->SetScene(&scene);
         mImpl->GamePreview->SetScene(&scene);
 
